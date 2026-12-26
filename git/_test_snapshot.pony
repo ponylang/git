@@ -197,7 +197,13 @@ class \nodoc\ iso _TestExport is UnitTest
     h.assert_true(_Export(snapshot._store(), budget).collect(tree.id) is None)
     ifdef linux then
       let temp = FilePath.mkdtemp(FileAuth(h.env.root), "tmp.git.")?
-      try _rights(h, temp, snapshot)? then h.assert_true(temp.remove()) end
+      try
+        _rights(h, temp, snapshot)?
+      else
+        error
+      then
+        h.assert_true(temp.remove())
+      end
     end
     let exact = _Export(snapshot._store(), budget, 4)
     h.assert_true(exact.collect(tree.id) is None)
@@ -328,6 +334,8 @@ class \nodoc\ iso _TestExportDirectory is UnitTest
         h.assert_true(s.export_directory("dir", dest) is Unsupported)
         h.assert_false(dest.exists())
       end
+    else
+      error
     then
       h.assert_true(temp.remove())
     end
@@ -358,6 +366,8 @@ class \nodoc\ iso _TestSelectedDepth is UnitTest
         h.assert_false(dest.exists())
         h.assert_true(s.export_directory(path, dest) is None)
         h.assert_true(dest.join("empty")?.exists())
+      else
+        error
       then
         h.assert_true(temp.remove())
       end

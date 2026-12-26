@@ -2,6 +2,7 @@
 Push a commit over HTTPS. Use --push to append an entry to an existing
 file. Use --push-notes to append notes to next-release.md and delete
 the selected files in one commit. The example creates next-release.md
-if absent. It recomputes the edit after rejection and checks the branch
-after a lost reply.
+if absent. Use --push-rotate to archive the draft only if it still
+matches the draft that the publishing job read. The example recomputes
+the edit after rejection and checks the branch after a lost reply.
 """

@@ -9,7 +9,7 @@ import sys
 import tempfile
 import threading
 
-from retry import NoteRetry, Retry
+from retry import NoteRetry, Retry, RotationRetry, single_want
 
 
 if not __debug__:
@@ -64,6 +64,8 @@ def test(root, program, retry_program):
     pack_uploads = []
     pack_modes = {"--pack", "pack-commit-full", "pack-full"}
     history_wants = []
+    selected_tag = b"refs/tags/0.8.0"
+    moving = {"move-selection", "refuse-selection", "wrong-selection"}
 
     def rpc(service, *args, data=b""):
         opts = []
@@ -109,6 +111,12 @@ def test(root, program, retry_program):
                 data += b"0000"
             else:
                 data += rpc(service, "--advertise-refs")
+                if case in moving:
+                    # A second discovery would now return a different ID.
+                    git("update-ref", selected_tag, "HEAD")
+                if case == "no-shallow":
+                    assert b" shallow " in data
+                    data = data.replace(b" shallow ", b" unknown ", 1)
                 if case == "boundary":
                     record = b"shallow " + git("rev-parse", "HEAD")
                     assert data.endswith(b"0000")
@@ -157,7 +165,10 @@ def test(root, program, retry_program):
                         data = data.replace(b"deepen 2", b"deepen 1")
                     if case == "subset":
                         data = wants[0] + end
-                if case == "refused":
+                if case == "wrong-selection":
+                    current = git("rev-parse", "HEAD").strip()
+                    result = rpc(service, data=single_want(current, 1))
+                elif case in ("refused", "refuse-selection"):
                     result = b"0010ERR withheld"
                 else:
                     result = rpc(service, data=data)
@@ -165,7 +176,7 @@ def test(root, program, retry_program):
                 history_wants.append(data)
             if mode == "private":
                 private_uploads.append((data, result))
-            if mode in pack_modes:
+            if mode in pack_modes or mode in ("--select", "listing"):
                 pack_uploads.append((data, result))
             self.reply(service, "result", result)
 
@@ -174,7 +185,7 @@ def test(root, program, retry_program):
             assert self.headers["Host"] == "localhost:" + port
             media = "application/x-" + service + "-" + kind
             assert self.headers["Accept"] == media
-            auth = "Basic dGVzdDphOmI=" if mode == "auth" else None
+            auth = "Basic dGVzdDphOmI=" if mode in ("auth", "listing") else None
             assert self.headers.get("Authorization") == auth
             self.close_connection = True
             push = phase == ("git-receive-pack", "result")
@@ -343,14 +354,7 @@ def test(root, program, retry_program):
                         [(want, reply)] = pack_uploads
                         name = args[0].removeprefix(b"ref=").removeprefix(b"id=")
                         direct = git("rev-parse", name).strip()
-                        line = b"want " + direct + b" ofs-delta no-progress"
-                        if action == "--pack":
-                            line += b" shallow"
-                        line += b"\n"
-                        expected = b"%04x" % (len(line) + 4) + line
-                        if action == "--pack":
-                            expected += b"000ddeepen 1\n"
-                        assert want == expected + b"00000009done\n"
+                        assert want == single_want(direct, int(action == "--pack"))
                         assert target.read_bytes() == reply[reply.index(b"PACK"):]
                         git("index-pack", target)
                     else:
@@ -386,6 +390,108 @@ def test(root, program, retry_program):
             run(b"ref=refs/tags/marked", oid=pin)
             git("tag", "-d", "marked")
 
+        def selection_tests():
+            before = git("show-ref")
+            head = git("rev-parse", "HEAD").strip()
+            git("tag", "-a", "-m", "version", "0.8.0", pin)
+            tag = git("rev-parse", selected_tag).strip()
+            git("update-ref", "refs/tags/keep", tag)
+            git("tag", "0.7.0", head)
+            blob = git("rev-parse", "HEAD:VERSION").strip()
+            git("tag", "blob", blob)
+            refs = git("show-ref")
+            get = ("GET", "/a/r.git/info/refs?service=git-upload-pack")
+            post = ("POST", "/a/r.git/git-upload-pack")
+
+            def run(work, action, args, scenario, wants, discover=True):
+                nonlocal mode, case
+                mode, case = action, scenario
+                requests.clear()
+                pack_uploads.clear()
+                result = subprocess.run(
+                    [program, mode, port, "5000", cert, *args, "--ponymaxthreads=1"],
+                    env=env, cwd=work, timeout=7, capture_output=True,
+                )
+                assert requests == [get] * discover + [post] * len(wants), (scenario, requests)
+                assert sorted(w for w, _ in pack_uploads) == sorted(wants), pack_uploads
+                if scenario in moving:
+                    git("update-ref", selected_tag, tag, head)
+                assert git("show-ref") == refs
+                return result
+
+            def listing(task, scenario, wants, expected):
+                result = run(root, "listing", [task], scenario, wants)
+                assert result.returncode == 0 and not result.stderr, result
+                lines = result.stdout.splitlines()
+                if task == "reuse":
+                    lines.sort()
+                    expected.sort()
+                assert lines == expected, result
+                print("Verified selection", task, scenario, flush=True)
+
+            first = b"tag=0.8.0"
+            second = b"tag=0.7.0"
+            no_ref = b"The ref is missing from the available refs."
+            selected = selected_tag + b" " + tag + b" " + pin + b" 1"
+            full = b"full refs/heads/main " + head + b" " + head + b" 2"
+            one = single_want(tag, 1)
+            all_history = single_want(head, 0)
+            listing("move", "move-selection", [one],
+                    [b"listed " + tag, b"selected " + selected])
+            listing("reuse", "normal", [single_want(tag, 2), all_history],
+                    [b"head " + head, b"branch " + head, b"two " + selected, full])
+            listing("local", "no-shallow", [all_history],
+                    [b"absent " + no_ref, b"shallow " + missing, b"returned", full])
+            listing("blob", "normal", [single_want(blob, 0)], [b"blob " + missing])
+
+            def choose(args, *, scenario="normal", want=one, oid=pin,
+                       failure=None, discover=True, blocked=False):
+                with tempfile.TemporaryDirectory() as work:
+                    saved = Path(work) / "saved"
+                    path = saved / "objects.pack"
+                    if blocked:
+                        saved.mkdir()
+                        path.write_bytes(b"untouched")
+                    wants = [want] if want else []
+                    result = run(work, "--select", args, scenario, wants, discover)
+                    if failure is None:
+                        assert result.returncode == 0 and not result.stderr, result
+                        assert result.stdout == oid + b"\n", result
+                        [(_, reply)] = pack_uploads
+                        assert path.read_bytes() == reply[reply.index(b"PACK"):]
+                        git("index-pack", path)
+                    else:
+                        assert result.returncode == 1 and not result.stdout, result
+                        assert result.stderr == failure + b"\n", result
+                        if blocked:
+                            assert path.read_bytes() == b"untouched"
+                        else:
+                            assert not saved.exists()
+
+                print("Verified selection", args, scenario, flush=True)
+
+            options = [first, second]
+            choose([first])
+            choose([b"tag=absent", b"tag=main", b"tag=keep", second])
+            choose(options, scenario="move-selection")
+            choose([second, first], want=single_want(head, 1), oid=head)
+            choose([b"tag=absent", first])
+            choose([b"tag=main", b"tag=absent"], want=None, failure=no_ref)
+            choose([first], blocked=True, failure=b"Cannot create saved/objects.pack. Check the path.")
+            for scenario, failure in (("raw", invalid), ("307", b"HTTP 307"),
+                                      ("no-shallow", missing)):
+                choose(options, scenario=scenario, want=None, failure=failure)
+            for scenario, failure in (("refuse-selection", b"The server rejected the fetch."),
+                                      ("wrong-selection", b"A required Git object is missing."),
+                                      ("bad-pack", invalid), ("post-type", error),
+                                      ("post-status", b"HTTP 503")):
+                choose(options, scenario=scenario, failure=failure)
+            for args in ([], [b"tag="], [b"ref=main"], [first, b"id=bad"]):
+                choose(args, want=None, discover=False,
+                       failure=b"Supply one or more tag=NAME arguments after --select.")
+            git("tag", "-d", "keep", "0.8.0", "0.7.0", "blob")
+            assert git("show-ref") == before
+
         def history_tests(parent):
             branch = b"ref=refs/heads/main"
             tip = git("rev-parse", "HEAD").strip()
@@ -411,15 +517,7 @@ def test(root, program, retry_program):
                 assert result.stderr == (output if failure else b""), result
                 if count == 2:
                     level = int(args[2][6:])
-                    depth = b""
-                    line = b"want " + tip + b" ofs-delta no-progress"
-                    if level:
-                        line += b" shallow"
-                        deepen = b"deepen %d\n" % level
-                        depth = b"%04x" % (4 + len(deepen)) + deepen
-                    line += b"\n"
-                    want = b"%04x" % (len(line) + 4) + line + depth + b"00000009done\n"
-                    assert history_wants == [want], history_wants
+                    assert history_wants == [single_want(tip, level)], history_wants
                 print("Verified history", args, expected, flush=True)
 
             for oid, level in ((tip, 1), (parent, 2), (parent, 0), (parent, 65535),
@@ -770,6 +868,7 @@ def test(root, program, retry_program):
             bad_id = b"The name, object ID, ID count, metadata or file edit is invalid."
             missing = b"Unsupported capability, object type or format."
             pack_tests()
+            selection_tests()
             check("normal", "pin", pin + b" 1", 2, pin)
             check("normal", "pin-full", pin + b" 1", 2, pin)
             check("raw", "pin", invalid, 1, b"bad")
@@ -816,6 +915,9 @@ def test(root, program, retry_program):
             retry.exercise()
             assert git("rev-parse", "HEAD") == original_head
             retry = NoteRetry(root, git, retry_program, port, cert, env, requests)
+            retry.exercise()
+            assert git("rev-parse", "HEAD") == original_head
+            retry = RotationRetry(root, git, retry_program, port, cert, env, requests)
             retry.exercise()
             assert git("rev-parse", "HEAD") == original_head
             git("fsck", "--strict", "--no-dangling")

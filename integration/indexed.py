@@ -9,6 +9,7 @@ BAD = b"malformed"
 MISSING = b"object is missing"
 UNSUPPORTED = b"Unsupported"
 IO = b"Cannot read"
+BAD_PIN = b"file-pin requires 40 lowercase hexadecimal digits. The ID cannot be all zeros."
 
 
 def word(value):
@@ -109,6 +110,12 @@ class Repository:
                           path or self.path, "a", failure=failure)
         assert result == (b"" if failure else expected), (result, expected)
 
+    def file(self, expected=None, *, failure=None, pin=None, name="a"):
+        command = "file" if pin is None else "file-pin"
+        result = self.run(command, "HEAD" if pin is None else pin,
+                          self.path, name, failure=failure)
+        assert result == (b"" if failure else expected), (result, expected)
+
 
 def check_index(repo, env):
     body = b"\0binary\xff"
@@ -151,6 +158,7 @@ def check_index(repo, env):
 
     idx.write_bytes(change(index, len(index) - 1, bytes([index[-1] ^ 1])))
     repo.check(failure=BAD)
+    repo.file(failure=BAD)
     idx.write_bytes(signed(change(index, 4, word(3))))
     repo.check(failure=UNSUPPORTED)
     large = change(index, offsets, word(1 << 31))
@@ -209,10 +217,12 @@ def check_deltas(repo, env):
     idx = path.with_suffix(".idx")
     subprocess.run(["git", "verify-pack", idx], check=True, env=env, timeout=15)
     repo.check(final)
+    repo.file(final)
     for row in range(3):
         pos = 1032 + 60 + (4 * row)
         idx.write_bytes(signed(change(index, pos, bytes([index[pos] ^ 1]))))
         repo.check(failure=BAD)
+        repo.file(failure=BAD)
     idx.unlink()
     path.unlink()
     repo.loose(b"blob", mid)
@@ -255,6 +265,12 @@ def check_deltas(repo, env):
         pos = 1032 + n * 20 + row * 4
         idx.write_bytes(signed(change(original, pos, bytes([original[pos] ^ 1]))))
         repo.check(failure=BAD)
+        if name == later:
+            repo.file(mid)
+            repo.file(failure=BAD, name="b")
+        else:
+            repo.file(failure=BAD)
+            repo.file(final, name="b")
         idx.write_bytes(original)
 
 
@@ -282,16 +298,23 @@ def check_tree(repo, env):
         tag = repo.loose(b"tag", b"object %b\n" % tag.hex().encode())
         if n == 31:
             repo.check(body, pin=tag.hex())
+            repo.file(body, pin=tag.hex())
     repo.check(failure=BAD, pin=tag.hex())
+    repo.file(failure=BAD, pin=tag.hex())
+    repo.file(failure=BAD_PIN, pin="0" * 40)
     repo.check(failure=UNSUPPORTED, pin=oid.hex())
+    repo.file(failure=UNSUPPORTED, pin=oid.hex())
     repo.check(failure=MISSING, pin="0" * 40)
     repo.check(failure=b"edit is invalid", pin="A" * 40)
     head = repo.path / "HEAD"
     head.write_bytes(b"ref: refs/heads/unborn\n")
     repo.check(failure=b"ref is missing")
+    repo.file(failure=b"ref is missing")
     head.write_bytes(b"bad\n")
     repo.check(failure=BAD)
+    repo.file(failure=BAD)
     repo.check(body, pin=cid.hex())
+    repo.file(body, pin=cid.hex())
     head.write_text(cid.hex() + "\n")
     repo.check(body)
     head.write_bytes(b"ref: refs/heads/main\n")
@@ -310,10 +333,51 @@ def check_tree(repo, env):
     ):
         repo.select(regular + suffix)
         repo.check(failure=failure)
+        repo.file(body)
     repo.select(b"40000 A\0" + oid + regular)
     repo.check(failure=BAD)
+    repo.file(body)
     repo.select(regular + b"160000 b\0" + bytes(20))
     repo.check(body)
+
+
+def check_single(repo, env):
+    value = b"\0binary\xff"
+    oid = repo.loose(b"blob", value)
+    child = repo.loose(b"tree", b"100755 run\0" + oid)
+    tree = b"40000 a\0" + child + b"100644 b\0" + bytes(20)
+    cid = repo.select(tree)
+    path = "a/run"
+    git = ["git", "--git-dir", repo.path]
+    expected = subprocess.check_output([*git, "show", "HEAD:" + path], env=env, timeout=15)
+    assert expected == value
+    repo.check(failure=MISSING)
+    repo.file(expected, name=path)
+    repo.file(expected, pin=cid.hex(), name=path)
+    repo.file(failure=MISSING, name="b")
+    for pin in (None, cid.hex()):
+        repo.file(failure=b"valid path to a regular or executable file", pin=pin)
+    repo.file(failure=b"path does not exist", name="a/missing")
+    for op in ("shallow-file", "check-file", "check-file-pin"):
+        assert not repo.run(op, "HEAD", repo.path, path, failure=b"Check the operation")
+    repo.file(failure=BAD_PIN, pin="HEAD")
+    repo.select(b"100644 a\0" + child)
+    repo.file(failure=BAD)
+    repo.select(b"40000 a\0" + oid)
+    repo.file(failure=BAD, name=path)
+    repo.select(b"40000 a\0" + bytes(20))
+    repo.file(failure=MISSING, name=path)
+    repo.select(b"40000 a\0" + child + b"bad")
+    repo.file(failure=BAD, name=path)
+
+    # The child's one entry counts toward the 100,000-entry limit.
+    prefix = b"40000 a\0" + child
+    rows = b"".join(b"100644 b%05d\0" % n + oid for n in range(99_998))
+    repo.select(prefix + rows)
+    repo.file(value, name=path)
+    repo.select(prefix + rows + b"100644 c\0" + oid)
+    repo.file(failure=BAD, name=path)
+    assert repo.run("local", "HEAD", repo.path, path) == value
 
 
 def check_paths(repo, env):
@@ -344,6 +408,8 @@ def link_check(repo, cid, path, expected):
     try:
         repo.check(failure=IO)
         repo.check(failure=IO, pin=cid.hex())
+        repo.file(failure=IO, pin=cid.hex())
+        repo.file(failure=IO)
     finally:
         path.unlink()
         real.rename(path)
@@ -351,6 +417,6 @@ def link_check(repo, cid, path, expected):
 
 
 def exercise_indexed(directory, run, env):
-    for case in (check_index, check_deltas, check_depth, check_tree, check_paths):
+    for case in (check_index, check_deltas, check_depth, check_tree, check_single, check_paths):
         case(Repository(directory / case.__name__, run), env)
         print("Verified indexed reads", case.__name__)

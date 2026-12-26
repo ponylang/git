@@ -1,12 +1,16 @@
 """
-Use OpenRepository for a stable local Git directory. Use OpenRepository.refs
-for names and IDs alone. Use OpenRepository.snapshot or OpenRepository.at_id
-for a complete local tree without parent history. These methods use pack
-indexes and skip the checksum over the entire pack. Use ReadPack for a
-single self-contained pack and a pinned object ID. For a remote repository,
-start with Discover.upload. Select a ref with Remote.fetch or an exact
-commit ID with Remote.fetch_commit. Pass the server response to Fetch.finish
-to get a Snapshot or Fetch.finish_pack to retain the pack for ReadPack.
+Use OpenRepository for a stable local Git directory. Use
+OpenRepository.refs for names and IDs alone. Use OpenRepository.file to
+read a single path without loading the whole tree. Use
+OpenRepository.snapshot or OpenRepository.at_id for a complete local tree
+without parent history. These three methods use pack indexes and skip the
+checksum over the entire pack. Use ReadPack for a single self-contained
+pack and a pinned object ID.
+
+For a remote repository, start with Discover.upload. Select a ref with
+Remote.fetch or an exact commit ID with Remote.fetch_commit. Pass the
+server response to Fetch.finish to get a Snapshot or Fetch.finish_pack to
+retain the pack for ReadPack.
 Use Remote.fetch_commits and FetchCommits.finish to fetch several commit
 IDs in one pack. To read HEAD, branches and tags together, use
 Remote.fetch_all and FetchAll.finish to get a Repository.

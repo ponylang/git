@@ -17,7 +17,9 @@ actor Main
         return
       end
       let credentials =
-        if mode == "auth" then https.Basic("test", "a:b")? end
+        if (mode == "auth") or (mode == "listing") then
+          https.Basic("test", "a:b")?
+        end
       let roots =
         if args.size() > 4 then
           let caps =
@@ -52,6 +54,14 @@ actor Main
         else
           server.fetch_commit_pack(args(5)?, done, 0)
         end
+        return
+      end
+      if mode == "listing" then
+        _Listing(env, server, args(5)?)
+        return
+      end
+      if mode == "--select" then
+        fetch.SavePack.select(env, server, 5)
         return
       end
       if mode == "--pack" then

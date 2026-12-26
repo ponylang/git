@@ -136,6 +136,72 @@ primitive _Read
       InvalidData
     end
 
+  fun entries(
+    objects: (_Objects | _IndexedStore),
+    raw: String,
+    remaining: USize)
+    : (Array[Entry] val | GitError)
+  =>
+    match \exhaustive\ _get(objects, raw)
+    | let obj: _Object =>
+      try _Tree(obj, remaining.min(_Tree.limit()))? else InvalidData end
+    | let err: GitError => err
+    end
+
+  fun lookup(
+    objects: (_Objects | _IndexedStore),
+    root: String,
+    path: String,
+    budget: USize)
+    : (Entry | GitError)
+  =>
+    var remaining = budget
+    let parts = try _Path.parts(path)? else return InvalidRequest end
+    var tree = root
+    for (i, part) in parts.pairs() do
+      match \exhaustive\ entries(objects, tree, remaining)
+      | let list: Array[Entry] val =>
+        remaining = remaining - list.size()
+        var found = false
+        for e in list.values() do
+          if e.name == part then
+            if (i + 1) == parts.size() then return e end
+            if e.mode != "40000" then return InvalidRequest end
+            tree = try e.id._raw()? else return InvalidData end
+            found = true
+            break
+          end
+        end
+        if not found then return MissingPath end
+      | let err: GitError => return err
+      end
+    end
+    MissingPath
+
+  fun file(
+    objects: (_Objects | _IndexedStore),
+    root: String,
+    path: String,
+    budget: USize)
+    : (String | GitError)
+  =>
+    match \exhaustive\ lookup(objects, root, path, budget)
+    | let e: Entry => blob(objects, e)
+    | let err: GitError => err
+    end
+
+  fun blob(objects: (_Objects | _IndexedStore), entry: Entry)
+    : (String | GitError)
+  =>
+    if (entry.mode != "100644") and (entry.mode != "100755") then
+      return InvalidRequest
+    end
+    let id = try entry.id._raw()? else return InvalidData end
+    match \exhaustive\ _get(objects, id)
+    | let obj: _Object => if obj.kind == 3 then obj.body else InvalidData end
+    | let err: GitError => err
+    end
+
 class val Snapshot
   """
   A commit in memory. The tip names the selected object, which can be a
@@ -166,7 +232,7 @@ class val Snapshot
     List a directory in Git order. Omit the path for the root.
     """
     match \exhaustive\ _directory(path)
-    | let id: String => _entries(id)
+    | let id: String => _Read.entries(_objects, id, _Tree.limit())
     | let err: GitError => err
     end
 
@@ -174,56 +240,19 @@ class val Snapshot
     : (String | GitError)
   =>
     if path == "" then return _root end
-    match \exhaustive\ _lookup(path, budget)
+    match \exhaustive\ _Read.lookup(_objects, _root, path, budget)
     | let e: Entry =>
       if e.mode != "40000" then return InvalidRequest end
       try e.id._raw()? else InvalidData end
     | let err: GitError => err
     end
 
-  fun _entries(raw: String, remaining: USize = _Tree.limit())
-    : (Array[Entry] val | GitError)
-  =>
-    if not _objects.contains(raw) then return MissingObject end
-    try _Tree(_objects(raw)?, remaining.min(_Tree.limit()))?
-    else InvalidData
-    end
-
-  fun _lookup(path: String, budget: USize = USize.max_value())
-    : (Entry | GitError)
-  =>
-    var remaining = budget
-    let parts = try _Path.parts(path)? else return InvalidRequest end
-    var tree = _root
-    for (i, part) in parts.pairs() do
-      match \exhaustive\ _entries(tree, remaining)
-      | let list: Array[Entry] val =>
-        remaining = remaining - list.size()
-        var found = false
-        for e in list.values() do
-          if e.name == part then
-            if (i + 1) == parts.size() then return e end
-            if e.mode != "40000" then return InvalidRequest end
-            tree = try e.id._raw()? else return InvalidData end
-            found = true
-            break
-          end
-        end
-        if not found then return MissingPath end
-      | let err: GitError => return err
-      end
-    end
-    MissingPath
-
   fun file(path: String): (String | GitError) =>
     """
     Read the exact bytes of a regular or executable file at this commit.
     Reject symlinks, submodules and directories.
     """
-    match \exhaustive\ _lookup(path)
-    | let e: Entry => blob(e)
-    | let err: GitError => err
-    end
+    _Read.file(_objects, _root, path, USize.max_value())
 
   fun blob(entry: Entry): (String | GitError) =>
     """
@@ -231,15 +260,7 @@ class val Snapshot
     a listing from entries. The object store can include other commits.
     This lookup does not check the entry's location in this commit.
     """
-    if (entry.mode != "100644") and (entry.mode != "100755") then
-      return InvalidRequest
-    end
-    try
-      let obj = _objects(entry.id._raw()?)?
-      if obj.kind == 3 then obj.body else InvalidData end
-    else
-      MissingObject
-    end
+    _Read.blob(_objects, entry)
 
   fun val additions(directory: String = ""): (Array[Addition] val | GitError) =>
     """

@@ -242,6 +242,10 @@ class \nodoc\ iso _TestPackedSnapshot is UnitTest
     let pack = _WritePack(recover val [file; root; tip; tagobj] end)?
     let full: String = "0008NAK\n" + pack
     let shallow: String = _Packet("shallow " + hex + "\n") + "0000" + full
+    let key = remote.refs.keys().next()?
+    let selected = (remote.fetch(key) as Fetch).finish(full) as Snapshot
+    h.assert_eq[String](key, selected.name)
+    h.assert_true(key.cpointer() isnt selected.name.cpointer())
     let user = Signature("CI", "ci@example.org", 1)?
     let edit = Put("path", "new")
     for depth in [as U16: 0; 1].values() do

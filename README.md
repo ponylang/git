@@ -33,7 +33,7 @@ For a local checkout, pass the `.git` directory to `OpenRepository`. For a bare 
 
 If you only need names and IDs, call `OpenRepository.refs(dir)`. It returns the same immutable map as `Repository.refs` without reading the object database. For example, filter the keys by the prefix `refs/tags/` to list tags. The map contains the target ID for each resolved symbolic ref. It omits symbolic refs with missing targets, such as an unborn HEAD. The method returns `InvalidRequest` for a NUL in the path and `ReadFailed` for a read or permission failure. It returns `InvalidData` when it detects a format error or exceeds a limit. This includes symbolic ref cycles and chains longer than 16 links.
 
-A direct ID can name a missing object. For an annotated tag, it names the tag object. Use `Repository.snapshot` when you need the commit. The [update example](examples/update/) prints one direct ID with `update local-id HEAD .git`. Replace `HEAD` with a full ref name to read another ID. Reject arguments starting with `--pony` before launch. Check for exit 0 and a full 40-digit lowercase hexadecimal ID followed by a newline.
+A direct ID can name a missing object. For an annotated tag, it names the tag object. Use `Repository.snapshot` when you need the commit. The [update example](examples/update/) prints one direct ID with `update local-id HEAD .git`. Replace `HEAD` with a full ref name to read another ID. Reject arguments starting with `-pony` or `--pony` before launch. Check for exit 0 and a full 40-digit lowercase hexadecimal ID followed by a newline.
 
 Use a trusted, stable Git directory with loose or packed refs. `OpenRepository(dir)` scans loose objects and self-contained packs with matching index filenames. It does not use the index contents or run hooks. All object files share the pack limits below. You can still use `OpenRepository.refs(dir)` when the objects exceed these limits. Both methods reject misplaced headers in `packed-refs`. Each peeled ID must immediately follow a ref record. The reader limits metadata to 8 MiB and checks the total of 250,000 directory entries after each directory listing. Linked worktrees, alternates, reftable and concurrent changes are outside this contract. Reopen the directory after changes.
 
@@ -47,11 +47,26 @@ The reader checks each pack’s header, trailer and matching index. It ignores i
 
 Use up to 32 self-contained v2 packs smaller than 2 GiB each. Each pack needs a matching v2 index with ordinary offsets. The indexes can total 8 MiB. The selected records and delta bases share the usual object, byte and block limits. The reader counts up to 100,000 entries across distinct trees. It returns `Unsupported` for large offsets or unsupported version numbers and `InvalidData` for an unrecognized index signature, including a v1 index.
 
-The update example writes one file to standard output. Reject arguments that start with `--pony` before launch. Check the exit status and verify the output before using it.
+The update example writes one file to standard output. Reject arguments that start with `-pony` or `--pony` before launch. Check the exit status and verify the output before using it.
 
 ```sh
 build/release/update indexed HEAD .git README.md
 build/release/update indexed-pin "$COMMIT_ID" .git README.md
+```
+
+#### Reading one local file
+
+Call `git.OpenRepository.file(dir, "HEAD", "VERSION")` when you need only one file. For a branch or tag, use its full ref name. For a pin, pass `git.ObjectId.from_hex(hex)?` as the second argument. A string always means a ref name. An ID skips ref discovery. The reader peels annotated tags to commits.
+
+Use the same trusted, stable Git directory, permissions and [pack limits](#reading-one-local-snapshot) as for a local snapshot. The reader checks the indexes, the objects along the selected path and any delta bases it needs. It reads up to 100,000 entries across those directory listings. A missing sibling blob does not prevent a read. A malformed listing, a missing object on the path or a damaged delta base can still stop it.
+
+Supply a repository path with forward slashes. The result contains the raw bytes of a regular or executable file or a `GitError`. The reader rejects symlinks and submodules. It never follows them. Use `OpenRepository.snapshot` to read many files from the same tree.
+
+On Unix, the [update example](examples/update/) writes file bytes to standard output. Reject arguments that start with `-pony` or `--pony` before launch. Use the library directly for paths with these prefixes. The `file-pin` command requires 40 lowercase hexadecimal digits and rejects the all-zero ID. Check the exit status and verify the output before using it. A failed write can truncate the output even when the command exits with status 0.
+
+```sh
+build/release/update file HEAD .git VERSION
+build/release/update file-pin "$COMMIT_ID" .git VERSION
 ```
 
 ### HTTPS
@@ -59,6 +74,8 @@ build/release/update indexed-pin "$COMMIT_ID" .git README.md
 Create an `https.Server` with a trusted host and repository path. Use `discover` to list refs, `fetch` to read a snapshot and `push` to send an update. The [fetch example](examples/fetch/) reads one file. For private repositories, supply `https.Basic(username, token)?` as the optional `credentials` argument. Only share the server with code that can use those credentials. The client checks the certificate and host name. For a private server you can specify a trusted PEM file of certificate authorities with the `roots` argument. It rejects redirects.
 
 Use `Server.fetch_all` to read a small repository in one upload-pack request after discovery. It requests the advertised HEAD, branches and tags. It skips other namespaces such as `refs/pull/`. Each distinct tip appears once in the request. Use the resulting `Repository` to list tags, open a branch or read a locked commit by ID. Fetch again to refresh the repository. Each `fetch_all` requests a self-contained pack.
+
+For every branch push, ensure the destination is never a symbolic ref. Git can follow a symbolic branch and change another ref. The advertised ID alone cannot tell you whether the branch is symbolic.
 
 Choose an explicit branch such as `refs/heads/main` to prepare a commit. The default fetch requests all history. Pass `where depth = 1` for a shallow snapshot. If `Snapshot.includes` or `Snapshot.replay` needs more history, it can return `MissingObject`. Fetch again with a larger depth.
 
@@ -119,6 +136,24 @@ If the history fits the [limits](#limits), you can use one `fetch_all` and call 
 
 With a saved bundle, run `update bundle-added HEX dir=.release-notes` in the directory with `repo.bundle`. Use `dir=` for the whole tree. The example requires a commit ID and writes NUL-separated paths on Unix. It includes links and submodules.
 
+### Choosing a tag from one listing
+
+Use `server.discover_for_fetch(done)` when you need to see the available versions before you choose one. Calling `server.fetch_pack` after `server.discover` gets a second listing. A tag can move between the two requests.
+
+1. Send the `https.AdvertisedRefs` result to your actor. Check `listing.refs` for full names such as `refs/tags/0.8.0`. Each ID identifies the ref tip. For an annotated tag this is the tag object.
+2. Call `listing.fetch_pack(name, done)`. It requests that exact ID from the original server. The default depth is one. Use `where depth = 0` for full history. The server can refuse the old ID. The client never follows a replacement.
+3. Send the result to your actor. `fetch_pack` calls `done` immediately on the calling actor if the name is missing or if you request a positive depth without shallow support. Otherwise a network actor calls it. On success, use `result.snapshot.commit.hex` as the pin and [save the pack](#saving-one-pinned-snapshot).
+
+The listing retains the server and its credentials. Keep it only while you need to fetch. Use it only while the endpoint serves the same trusted repository. Give a selector only `listing.refs` if it needs no network access. A map key can retain the entire advertisement. Use `snapshot.name` to keep just the name.
+
+In a fresh private directory, run the [fetch example](examples/fetch/) with one or more literal tag names in preference order.
+
+```sh
+fetch github.com /ponylang/msgpack.git --select tag=0.8.0 tag=0.7.0
+```
+
+The example selects the first listed match in argument order. It does no version comparison. If the fetch fails, the command stops without requesting another tag. The example prints only the commit ID. For the selected name and direct ID, use `result.snapshot.name` and `result.snapshot.tip.hex`. Use the same argument, file and output checks as for `--pack` below.
+
 ### Saving one pinned snapshot
 
 Use a single pack when you need one revision offline. To keep all the branch and tag names as well, [save a bundle](#saving-a-dependency-for-offline-use).
@@ -137,7 +172,7 @@ On Unix, run the following commands in a private directory. Start with no `saved
 fetch github.com /ponylang/msgpack.git --pack ref=refs/tags/0.8.0
 ```
 
-For an existing pin, use `id=HEX` instead of `ref=NAME`. Reject arguments starting with `--pony` before launch. Require exit 0 and a 40-digit lowercase hexadecimal commit ID followed by a newline. Check the ID against any expected pin. Discard partial output on failure. To read the version offline, set `PIN` to the verified commit ID and run the following command.
+For an existing pin, use `id=HEX` instead of `ref=NAME`. Reject arguments starting with `-pony` or `--pony` before launch. Require exit 0 and a 40-digit lowercase hexadecimal commit ID followed by a newline. Check the ID against any expected pin. Discard partial output on failure. To read the version offline, set `PIN` to the verified commit ID and run the following command.
 
 ```sh
 (cd saved && update offline "$PIN" VERSION)
@@ -163,7 +198,7 @@ A symlink or submodule outside the selected directory does not prevent export. T
 
 Choose a destination under an existing private, trusted parent. Grant `FileStat`, `FileMkdir`, `FileLookup`, `FileCreate`, `FileRead`, `FileWrite` and `FileChmod`. Keep other writers out during export. Discard any partial directory after `ExportFailed`.
 
-With a saved `repo.bundle`, run `update bundle-export-dir HEX dir=src/package out=chosen`. Use a full lowercase commit ID for `HEX`. The example rejects a tag object ID. Pass each prefixed argument as one string. Reject arguments starting with `--pony` before launching the example.
+With a saved `repo.bundle`, run `update bundle-export-dir HEX dir=src/package out=chosen`. Use a full lowercase commit ID for `HEX`. The example rejects a tag object ID. Pass each prefixed argument as one string. Reject arguments starting with `-pony` or `--pony` before launching the example.
 
 ### Refreshing a saved bundle
 
@@ -207,7 +242,7 @@ For the [fetch example](examples/fetch/), use `--refresh-private` in place of `-
 
 Use a dedicated branch. On the first deployment, call `CreateBranch`. On later deployments, fetch the branch at depth one and call `Snapshot.replace_all_files` with the complete array of `Put` operations, a signature and a message. The new commit has the previous tip as its only parent. The method returns `NoChanges` for an identical tree.
 
-Before you start the [update example](examples/update/), reject any argument that starts with `--pony`. This includes repository paths and local filenames for `create`, `replace`, `shallow-replace` and their checks. The Pony runtime can remove such arguments or exit successfully before the example runs. Use the library directly if you need these names.
+Before you start the [update example](examples/update/), reject any argument that starts with `-pony` or `--pony`. This includes repository paths and local filenames for `create`, `replace`, `shallow-replace` and their checks. The Pony runtime can remove such arguments or exit successfully before the example runs. Use the library directly if you need these names.
 
 Give `create`, `replace` or `shallow-replace` a full branch name and the complete set of repository paths paired with local filenames. For `replace` and `shallow-replace`, capture standard output in memory on Unix. Check the exit status before you send a request.
 
@@ -245,9 +280,9 @@ For each service, use `application/x-<service>-advertisement` for discovery, `ap
 
 Use two `Put` edits to archive a file and clear the original in one commit. The [update example](examples/update/) reads `.release-notes/next-release.md`, copies the exact bytes to `.release-notes/1.2.3.md` and empties the source. It requires a regular source with mode 100644 and an unused archive path. Supply a version with three groups of ASCII digits separated by dots.
 
-When you publish notes from an announcement revision, compare its draft with the draft in the fetched branch before each push. Stop if the bytes differ. Otherwise you could archive notes that belong to the next release. The example checks only the branch you fetched.
+When you publish notes from an announcement revision, compare its draft with the draft in the fetched branch before each push. Stop if the bytes differ. Otherwise you could archive notes that belong to the next release. The update example checks only the branch you fetched. The [retry example](#checking-the-announced-draft) can compare both revisions.
 
-Use a private directory on Unix. Reject arguments that start with `--pony` before launching the example. Keep all [Git messages](#using-another-http-client) from the same trusted repository. Before sending either request, require exit 0 and capture the complete, nonempty standard output in memory.
+Use a private directory on Unix. Reject arguments that start with `-pony` or `--pony` before launching the example. Keep all [Git messages](#using-another-http-client) from the same trusted repository. Before sending either request, require exit 0 and capture the complete, nonempty standard output in memory.
 
 1. Save the upload advertisement as `upload.refs`. Run `update shallow-want refs/heads/main`. Send the request to upload-pack and save the reply as `response`.
 2. Save the receive advertisement as `receive.refs`. Run `update shallow-rotate refs/heads/main version=1.2.3`. Save the proposed commit ID from the 40 bytes at offset 45 of the push request. Send the request to receive-pack only after you check the proposed change.
@@ -295,7 +330,7 @@ Fetch the same trusted branch again and call `snapshot.includes(id)`. The method
 
 Use the [fetch example](examples/fetch/) only if the same repository accepts anonymous reads on port 443 with the default CA certificates. For any other endpoint or access scope, create an `https.Server` with the original port, trust roots and credentials and call `fetch`.
 
-For the read-only command, set `ID` to the saved commit ID. Reject arguments starting with `--pony` before launch.
+For the read-only command, set `ID` to the saved commit ID. Reject arguments starting with `-pony` or `--pony` before launch.
 
 ```sh
 fetch HOST /OWNER/REPO.git --includes ref=refs/heads/main "id=$ID" depth=16
@@ -307,7 +342,7 @@ Use a branch that accepts only fast-forward updates. The server can still comple
 
 ### Concurrent edits to one file
 
-The [retry example](examples/retry/) appends text to an existing file. **It pushes to the specified branch.** Use a trusted test repository that accepts anonymous HTTPS pushes. Require a branch that permits only fast-forward updates. Run `make https-test ssl=libressl config=debug` with the nightly compiler to exercise the example on a local TLS server.
+The [retry example](examples/retry/) appends text to an existing file. **It pushes to the specified branch.** Use a trusted test repository that accepts anonymous HTTPS pushes. For all retry commands, require a direct branch ref throughout the operation and permit only fast-forward updates. Run `make https-test ssl=libressl config=debug` with the nightly compiler to exercise the example on a local TLS server.
 
 Build with `make https-example ssl=libressl`. Run `retry` as follows.
 
@@ -329,7 +364,7 @@ On `UnknownOutcome`, the example checks `Snapshot.includes` at depth two. If `Sn
 
 #### Collecting release notes
 
-The [retry example](examples/retry/) also demonstrates how a CI job can collect several files in one commit. **This command pushes a commit that deletes each named file from the branch.** Use a trusted test repository that permits anonymous HTTPS pushes and only fast-forward branch updates.
+The [retry example](examples/retry/) also demonstrates how a CI job can collect several files in one commit. **This command pushes a commit that deletes each named file from the branch.** Use a trusted test repository that permits anonymous HTTPS pushes and only fast-forward branch updates. Require a direct branch ref throughout the operation.
 
 ```text
 build/release/libressl/retry --push-notes HOST PORT /path.git refs/heads/BRANCH note=first.md note=second.md [ca=CA_FILE]
@@ -337,11 +372,25 @@ build/release/libressl/retry --push-notes HOST PORT /path.git refs/heads/BRANCH 
 
 Use `--added dir=.release-notes` to find added paths. Discard paths without the exact `.release-notes/` prefix. Remove only that prefix. Skip names that still contain a slash. Taking the basename of a nested file can select an unrelated file for deletion. Remove duplicate names across commits.
 
-Select the files before running the command. Pass one to 100 distinct filenames directly under `.release-notes`, in the order you want to append them. Each name needs a nonempty stem and a `.md` suffix. The example rejects slashes, backslashes, `next-release.md` and version names like `1.2.3.md` with three groups of ASCII digits. Each full repository path can contain up to 4,096 bytes. Reject arguments that start with `--pony` before launch. Keep each `note=` prefix.
+Select the files before running the command. Pass one to 100 distinct filenames directly under `.release-notes`, in the order you want to append them. Each name needs a nonempty stem and a `.md` suffix. The example rejects slashes, backslashes, `next-release.md` and version names like `1.2.3.md` with three groups of ASCII digits. Each full repository path can contain up to 4,096 bytes. Reject arguments that start with `-pony` or `--pony` before launch. Keep each `note=` prefix.
 
 The example appends to `.release-notes/next-release.md` or creates it if absent. It preserves the existing bytes. For each selected file it removes trailing ASCII whitespace and appends the remaining bytes and two line feeds. Use LF line endings. The destination and inputs must be regular or executable files. The example accepts up to 64 MiB of input including the existing destination. Each filename counts separately even when two files contain the same bytes. The [edit limit](#limits) also applies to the result.
 
 The example calls `Snapshot.edit` once per attempt with a `Put` and one `Remove` per source. It follows the same [retry and exit rules](#concurrent-edits-to-one-file) as the single entry command. **A retry can consume another writer’s changes to the named files.** Use this command only when you want the latest contents at those paths. If a source disappears, the example stops before pushing a new proposal.
+
+#### Checking the announced draft
+
+**This command pushes a commit that archives and empties the draft.** Use a trusted test repository that permits anonymous HTTPS pushes and only fast-forward branch updates. Require a direct branch ref throughout the operation.
+
+```text
+build/release/libressl/retry --push-rotate HOST PORT /path.git refs/heads/BRANCH version=1.2.3 announced=HEX [ca=CA_FILE]
+```
+
+Record the exact commit that the publishing job used to read `.release-notes/next-release.md`. Pass its full lowercase ID as `announced=HEX`. If the job checked out the branch after a tag triggered it, the tag can point to a different commit. Verify that the version, commit and branch belong to the same release. Reject arguments that start with `--pony` before launch.
+
+The command [fetches the announced commit](#fetching-an-exact-commit) once and keeps the draft's blob ID. Before each push, it checks that the branch has the same draft ID and that both drafts have mode 100644. It stops if `.release-notes/1.2.3.md` already exists. It uses the same [archive rules](#archiving-release-notes) as `update rotate`. The library permits up to 4,096 bytes in the archive path. Check the filename limits on machines that check out the branch.
+
+Other files can change between attempts. The command does not check whether the announced commit is an ancestor of the branch tip. It does not compare other files. It requests only a branch update. Follow the [retry and exit rules](#concurrent-edits-to-one-file). Require exit 0 and one full commit ID followed by a newline before using the output. After an unresolved push, check the proposed ID before taking further action.
 
 ### Limits
 

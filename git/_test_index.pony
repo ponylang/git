@@ -116,6 +116,8 @@ class \nodoc\ iso _TestIndex is UnitTest
           input.dispose()
         end
       end
+    else
+      error
     then
       h.assert_true(dir.remove())
     end
@@ -143,7 +145,12 @@ class \nodoc\ iso _TestIndexedAccess is UnitTest
         let dir = FilePath(auth, temp.path, rights)
         h.assert_true(OpenRepository.snapshot(dir, "HEAD") is ReadFailed)
         h.assert_true(OpenRepository.at_id(dir, hex) is ReadFailed)
+        h.assert_true(OpenRepository.file(dir, "HEAD", "a") is ReadFailed)
+        let id = ObjectId._from_hex(hex)?
+        h.assert_true(OpenRepository.file(dir, id, "a") is ReadFailed)
       end
+    else
+      error
     then
       h.assert_true(temp.remove())
     end
@@ -155,6 +162,8 @@ class \nodoc\ iso _TestIndexedTree is UnitTest
     let dir = FilePath.mkdtemp(FileAuth(h.env.root), "tmp.git.")?
     try
       _exercise(h, dir)?
+    else
+      error
     then
       h.assert_true(dir.remove())
     end
@@ -268,16 +277,28 @@ class \nodoc\ iso _TestIndexedTree is UnitTest
     h.assert_eq[String]("abc", full.blob(entry) as String)
     h.assert_true(current.blob(entry) is MissingObject)
 
-    // A malformed index fails after the reader opens the pack.
-    let packs = dir.join("objects/pack")?
-    let names = _Local(dir)._list(packs)?
-    for key in names.values() do
-      if _Suffix(key, ".idx") then
-        _IndexFixture.write(packs, key, "bad")?
-        break
-      end
+    let annotation_id = ObjectId._create(annotation.id)
+    h.assert_eq[String]("abcd", OpenRepository.file(dir, id, "a/run") as String)
+    h.assert_eq[String](
+      "abce", OpenRepository.file(dir, annotation_id, "c") as String)
+    h.assert_eq[String](
+      "abcd", OpenRepository.file(dir, "refs/tags/v", "b/run") as String)
+    for path in ["a"; "link"; "module"; "c/run"; "a/../c"; ""].values() do
+      h.assert_true(OpenRepository.file(dir, branch, path) is InvalidRequest)
     end
+    h.assert_true(OpenRepository.file(dir, "HEAD", "a/lost") is MissingPath)
+    h.assert_true(OpenRepository.file(dir, hex, "a/run") is MissingRef)
+    _closed(h, dir)?
+
+    // Fail on the second index while the first pack is still open.
+    let packs = dir.join("objects/pack")?
+    var last = ""
+    for key in _Local(dir)._list(packs)?.values() do
+      if _Suffix(key, ".idx") and (key > last) then last = key end
+    end
+    _IndexFixture.write(packs, last, "bad")?
     h.assert_true(OpenRepository.at_id(dir, hex) is InvalidData)
+    h.assert_true(OpenRepository.file(dir, id, "a/run") is InvalidData)
     _closed(h, dir)?
     h.assert_true(dir.join("objects")?.remove())
     h.assert_eq[String]("abcd", named.file("a/run") as String)
