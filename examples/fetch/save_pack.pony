@@ -5,7 +5,8 @@ use https = "../../git/https"
 actor SavePack
   """
   Fetch a single revision at depth one in a private working directory.
-  Print the commit ID after saving the pack.
+  Print the commit ID after saving a pack. Prefix the ID with "cached "
+  when reusing a pack.
   """
   new create(env: Env, server: https.Server, index: USize) =>
     """
@@ -25,6 +26,61 @@ actor SavePack
     else
       env.err.print("Supply one ref=NAME or id=HEX after --pack.")
       env.exitcode(1)
+    end
+
+  new refresh(env: Env, server: https.Server, index: USize) =>
+    """
+    Reuse a trusted objects.pack from the same server and repository
+    with the same access rights. Supply the index of the ref=NAME argument.
+    """
+    let name =
+      try
+        let arg = env.args(index)?
+        if (env.args.size() != (index + 1)) or not arg.at("ref=") or
+          (arg.size() == 4)
+        then
+          error
+        end
+        arg.trim(4)
+      else
+        env.err.print("Supply one ref=NAME after --refresh-pack.")
+        env.exitcode(1)
+        return
+      end
+    let data =
+      try ReadInput.pack(env)?
+      else
+        env.err.print("Cannot read objects.pack. Check the path and size.")
+        env.exitcode(1)
+        return
+      end
+    server.discover_for_fetch(
+      {(result: (https.AdvertisedRefs | https.Failure))
+        (client: SavePack tag = this)
+      =>
+        client._refresh(env, name, data, result)
+      } val)
+
+  be _refresh(
+    env: Env,
+    name: String,
+    data: String,
+    result: (https.AdvertisedRefs | https.Failure))
+  =>
+    match \exhaustive\ result
+    | let listing: https.AdvertisedRefs =>
+      let id =
+        try listing.refs(name)?
+        else
+          _finish(env, git.MissingRef)
+          return
+        end
+      match \exhaustive\ git.ReadPack(data, id.hex)
+      | let view: git.Snapshot => env.out.print("cached " + view.commit.hex)
+      | git.MissingObject => listing.fetch_pack(name, _completion(env))
+      | let err: git.GitError => _finish(env, err)
+      end
+    | let err: https.Failure => _finish(env, err)
     end
 
   new select(env: Env, server: https.Server, index: USize) =>

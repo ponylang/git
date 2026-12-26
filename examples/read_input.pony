@@ -25,3 +25,9 @@ primitive ReadInput
     Read repo.bundle with room for an 8 MiB header and a 64 MiB pack.
     """
     apply(env, "repo.bundle", 75_497_472)?
+
+  fun pack(env: Env): String ? =>
+    """
+    Read objects.pack with the 64 MiB pack limit.
+    """
+    apply(env, "objects.pack", 67_108_864)?

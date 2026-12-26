@@ -324,7 +324,7 @@ actor Main
       end
     let pack =
       try
-        ReadInput(env, "objects.pack", 67_108_864)?
+        ReadInput.pack(env)?
       else
         env.err.print("Cannot read objects.pack. Check the path and size.")
         env.exitcode(1)
