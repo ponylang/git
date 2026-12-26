@@ -12,6 +12,7 @@ actor \nodoc\ Main is TestList
     test(_TestPack)
     test(_TestDiscovery)
     test(_TestFetchAll)
+    test(_TestLocalRefs)
     test(_TestPinRequest)
     test(_TestPinFinish)
     test(_TestBatchValidation)

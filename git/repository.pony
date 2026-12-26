@@ -12,11 +12,6 @@ primitive OpenRepository
     Do not modify or repack the repository while opening it.
     Open again to see changes.
     """
-    if dir.path.contains("\x00") then return InvalidRequest end
-    if not (dir.caps(FileRead) and dir.caps(FileStat) and dir.caps(FileLookup))
-    then
-      return ReadFailed
-    end
     let result: ((Map[String, ObjectId] val, _Objects) | GitError) =
       recover val _Local(dir).load() end
     match \exhaustive\ result
@@ -25,11 +20,26 @@ primitive OpenRepository
     | let err: GitError => err
     end
 
+  fun refs(dir: FilePath)
+    : (Map[String, ObjectId] val | InvalidRequest | ReadFailed | InvalidData)
+  =>
+    """
+    Read only the refs of a stable, trusted SHA-1 Git directory with
+    the files ref backend. Grant FileRead, FileStat and FileLookup.
+
+    Omit symbolic refs with missing targets, including an unborn HEAD.
+    Return InvalidData for cycles or chains longer than 16 links.
+    Each ID names the direct target. An annotated tag names the tag
+    object. This operation never checks whether the objects exist.
+    """
+    _Local(dir).refs()
+
 class val Repository
   """
   Refs and objects from a local directory, a fetch or a bundle.
-  A symbolic ref has the ID of its target. Unresolved symbolic refs such as
-  an unborn HEAD have no entry.
+  A symbolic ref has the ID of its target. The local reader omits symbolic
+  refs with missing targets, such as an unborn HEAD. It rejects cycles and
+  chains longer than 16 links.
   """
   let refs: Map[String, ObjectId] val
   let _objects: _Objects
@@ -52,16 +62,36 @@ class val Repository
 
 class _Local
   let _dir: FilePath
-  embed _budget: _Budget = _Budget
   var _metadata: USize = 8_388_608
   var _entries: USize = 250_000
-  var _failure: GitError = InvalidData
+  var _failure: (ReadFailed | InvalidData) = InvalidData
 
   new create(dir: FilePath) => _dir = dir
 
   fun ref load()
     : ((Map[String, ObjectId] val, Map[String, _Object]) | GitError)
   =>
+    let names =
+      match \exhaustive\ refs()
+      | let resolved: Map[String, ObjectId] val => resolved
+      | let err: GitError => return err
+      end
+    try
+      let objects: Map[String, _Object] = Map[String, _Object]
+      _objects(_dir.join("objects")?, objects)?
+      (names, objects)
+    else
+      _failure
+    end
+
+  fun ref refs()
+    : (Map[String, ObjectId] val | InvalidRequest | ReadFailed | InvalidData)
+  =>
+    if _dir.path.contains("\x00") then return InvalidRequest end
+    let caps = _dir.caps
+    if not (caps(FileRead) and caps(FileStat) and caps(FileLookup)) then
+      return ReadFailed
+    end
     try
       let top = _list(_dir)?
       if not top.contains("HEAD") then return InvalidData end
@@ -72,10 +102,7 @@ class _Local
       let head = _metadata_file(_dir.join("HEAD")?)?
       _refs(_dir.join("refs")?, "refs/", names, 0)?
       names("HEAD") = head
-      let resolved = _resolve(names)?
-      let objects: Map[String, _Object] = Map[String, _Object]
-      _objects(_dir.join("objects")?, objects)?
-      (resolved, objects)
+      _resolve(names)?
     else
       _failure
     end
@@ -114,13 +141,17 @@ class _Local
 
   fun _packed(data: String, names: Map[String, String] ref) ? =>
     var pos: USize = 0
+    var can_peel = false
     while pos < data.size() do
+      let first = pos == 0
       let stop = try data.find("\n", pos.isize())?.usize() else data.size() end
       let line = data.trim(pos, stop)
       pos = stop + 1
-      if line.at("#") then continue end
+      if first and line.at("# pack-refs with: ") then continue end
       if line.at("^") then
-        _id(line.trim(1))?
+        if not can_peel then error end
+        can_peel = false
+        _Names.check_id(line.trim(1))?
         continue
       end
       if line(40)? != ' ' then error end
@@ -128,8 +159,9 @@ class _Local
       if not _Names.valid(name) or names.contains(name) then error end
       if names.size() >= _Names.limit() then error end
       let hex = line.trim(0, 40)
-      _id(hex)?
+      _Names.check_id(hex)?
       names(name) = hex
+      can_peel = true
     end
 
   fun ref _refs(
@@ -156,12 +188,9 @@ class _Local
       end
     end
 
-  fun _id(hex: String): ObjectId ? =>
-    if (hex.size() != 40) or (hex == _Names.zero()) then error end
-    ObjectId._create(_Hex.decode(hex)?)
-
   fun _resolve(names: Map[String, String] box): Map[String, ObjectId] val ? =>
-    let result = recover iso Map[String, ObjectId] end
+    let count = names.size()
+    let result = recover iso Map[String, ObjectId](count) end
     for (name, value) in names.pairs() do
       var target = value
       var hops: USize = 0
@@ -172,11 +201,12 @@ class _Local
         target = names(key)?
         hops = hops + 1
       end
-      if not target.at("ref: ") then result(name) = _id(target)? end
+      if not target.at("ref: ") then result(name) = ObjectId._pin(target)? end
     end
     consume result
 
   fun ref _objects(dir: FilePath, store: Map[String, _Object] ref) ? =>
+    let budget: _Budget = _Budget
     for part in _list(dir)?.values() do
       let path = dir.join(part)?
       if part == "pack" then
@@ -187,13 +217,13 @@ class _Local
           end
           let hex = name.trim(5, name.size() - 5)
           if not files.contains("pack-" + hex + ".idx") then error end
-          let data = _read(path.join(name)?, _budget.encoded)?
+          let data = _read(path.join(name)?, budget.encoded)?
           if (data.size() < 32) or
             (_Hex(data.trim(data.size() - 20)) != hex)
           then
             error
           end
-          for obj in _Pack(_budget).read(data)?.values() do
+          for obj in _Pack(budget).read(data)?.values() do
             _add(store, obj)?
           end
         end
@@ -201,8 +231,8 @@ class _Local
         _Hex.decode(part)?
         for suffix in _list(path)?.values() do
           if suffix.size() != 38 then continue end
-          let data = _read(path.join(suffix)?, _budget.encoded)?
-          let obj = _Loose(data, _budget)?
+          let data = _read(path.join(suffix)?, budget.encoded)?
+          let obj = _Loose(data, budget)?
           if _Hex(obj.id) != (part + suffix) then error end
           _add(store, obj)?
         end
