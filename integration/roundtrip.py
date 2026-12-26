@@ -5,10 +5,41 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import zlib
 
 
 if not __debug__:
     raise RuntimeError("Run with assertions enabled")
+
+
+def packed_blobs(request):
+    pos = int(request[:4], 16)
+    assert request[pos:pos + 12] == b"0000PACK\0\0\0\2"
+    count = int.from_bytes(request[pos + 12:pos + 16], "big")
+    pos += 16
+    blobs = []
+    for _ in range(count):
+        byte = request[pos]
+        pos += 1
+        kind = (byte >> 4) & 7
+        assert kind in (1, 2, 3, 4)
+        size, shift = byte & 15, 4
+        while byte & 128:
+            byte = request[pos]
+            pos += 1
+            size |= (byte & 127) << shift
+            shift += 7
+        decoder = zlib.decompressobj()
+        raw = decoder.decompress(request[pos:])
+        assert decoder.eof and len(raw) == size
+        end = len(request) - len(decoder.unused_data)
+        encoded = end - pos
+        assert encoded <= 6 + size + 5 * max(1, (size + 65534) // 65535)
+        if kind == 3:
+            blobs.append((raw, encoded))
+        pos = end
+    assert pos + 20 == len(request)
+    return blobs
 
 
 def exercise(directory, program):
@@ -84,6 +115,7 @@ def exercise(directory, program):
         else:
             assert b"unpack ok" in status
         print("Verified", *args, "(race)" if race else "")
+        return request
 
     repo.mkdir()
     git("init", "-q", "--initial-branch=main", "--object-format=sha1")
@@ -164,7 +196,9 @@ def exercise(directory, program):
     run("read", main, "link/VERSION", failure=b"Check")
     value = bytes(range(256)) * 260
     (directory / "value").write_bytes(value)
-    push("edit", main, "docs/VERSION", "docs/old")
+    request = push("edit", main, "docs/VERSION", "docs/old")
+    [(content, size)] = packed_blobs(request)
+    assert content == value and size < len(value)
     assert git("rev-parse", "HEAD^") == base
     assert git("show", "HEAD:docs/VERSION") == value
     assert git("show", "HEAD:copy/VERSION") == b"0\n"
@@ -244,8 +278,9 @@ def exercise(directory, program):
     css = b"body {color: black;}\n"
     (directory / "second").write_bytes(css)
     (directory / "marker").write_bytes(b"")
-    push("create", pages, target, "value", "api/style.css", "second",
-         ".nojekyll", "marker", "stale.html", "value")
+    request = push("create", pages, target, "value", "api/style.css", "second",
+                   ".nojekyll", "marker", "stale.html", "value")
+    assert sorted(data for data, _ in packed_blobs(request)) == sorted([html, css, b""])
     assert git("rev-list", "--count", pages) == b"1\n"
     assert git("ls-tree", "--name-only", "-r", pages) == b".nojekyll\napi/index.html\napi/style.css\nstale.html\n"
     assert git("show", pages + ":.nojekyll") == b""

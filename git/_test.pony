@@ -6,6 +6,9 @@ actor \nodoc\ Main is TestList
   fun tag tests(test: PonyTest) =>
     test(_TestSha1)
     test(_TestZlib)
+    test(_TestDeflateChoice)
+    test(_TestDeflateMatches)
+    test(_TestDeflateRoundtrip)
     test(_TestPack)
     test(_TestDiscovery)
     test(_TestFetchAll)
