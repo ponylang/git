@@ -61,13 +61,13 @@ def exercise(directory, program):
             ["git", *args], cwd=repo, input=data, env=env, timeout=15
         )
 
-    def run(*args, failure=None, cwd=directory):
+    def run(*args, failure=None, cwd=directory, status=0):
         result = subprocess.run(
             [program, *args, "--ponymaxthreads=1"], cwd=cwd, env=env,
             capture_output=True, timeout=15
         )
         if failure is None:
-            assert result.returncode == 0, (args, result.stderr)
+            assert result.returncode == status, (args, result.stderr)
         else:
             assert result.returncode == 1 and failure in result.stderr, result
         return result.stdout
@@ -340,6 +340,38 @@ def exercise(directory, program):
     encoded = bundle.read_bytes()
     run("bundle", failure=b"Cannot create")
     assert bundle.read_bytes() == encoded
+    refresh = directory / "refresh"
+    refresh.mkdir()
+    ad_file = refresh / "upload.refs"
+    ad_file.write_bytes((directory / "upload.refs").read_bytes())
+    assert not run("want-refresh", cwd=refresh, failure=b"Check")
+    saved = refresh / "repo.bundle"
+    saved.write_bytes(encoded[:-1])
+    assert not run("want-refresh", cwd=refresh, failure=b"malformed")
+    saved.write_bytes(encoded)
+    assert run("want-refresh", cwd=refresh, status=2) == b""
+    for args in (("want-refresh", "other.bundle"), ("check-want-refresh",),
+                 ("shallow-want-refresh",)):
+        assert not run(*args, cwd=refresh, failure=b"Check")
+    ad_file.write_bytes(b"0000")
+    assert not run("want-refresh", cwd=refresh, failure=b"ref is missing")
+    ad = (directory / "upload.refs").read_bytes()
+    assert ad.endswith(b"0000")
+    ad_file.write_bytes(ad[:-4] + b"0035shallow " + plain + b"0000")
+    assert not run("want-refresh", cwd=refresh, failure=b"Unsupported")
+    old = git("rev-parse", "refs/tags/docs").strip()
+    git("update-ref", "refs/tags/docs", plain.strip(), old)
+    ad_file.write_bytes(git("upload-pack", "--stateless-rpc", "--advertise-refs", "."))
+    request = run("want-refresh", cwd=refresh)
+    assert request and request == run("want-all", cwd=refresh)
+    refreshed = git("upload-pack", "--stateless-rpc", ".", data=request)
+    (refresh / "response").write_bytes(refreshed)
+    assert run("bundle", cwd=refresh) == b""
+    assert saved.read_bytes() == encoded
+    assert run("bundle-read", "refs/tags/docs", "docs/VERSION",
+               cwd=refresh / "saved") == value
+    git("update-ref", "refs/tags/docs", old, plain.strip())
+    print("Verified bundle refresh after moving a tag to an existing commit")
     limits = directory / "limits"
     limits.mkdir()
     for src, maximum in (("upload.refs", 8_388_608), ("response", 67_108_872)):

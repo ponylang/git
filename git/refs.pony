@@ -195,6 +195,13 @@ primitive Discover
     else InvalidData
     end
 
+primitive RefsUnchanged
+  """
+  The names and direct object IDs in the saved repository match the
+  advertised HEAD, branches and tags. The comparison checks neither the
+  symbolic target of HEAD nor the contents of the saved object store.
+  """
+
 class val Remote
   """
   Advertised refs and their exact, unpeeled IDs. Names include the refs/
@@ -249,13 +256,37 @@ class val Remote
     """
     let selected = recover iso Map[String, ObjectId] end
     for (name, id) in refs.pairs() do
-      if (name == "HEAD") or name.at("refs/heads/") or name.at("refs/tags/")
-      then
-        selected(name) = id
-      end
+      if _selected(name) then selected(name) = id end
     end
     if selected.size() == 0 then return MissingRef end
     FetchAll._create(consume selected, _ad.caps, _ad.shallow)
+
+  fun refresh_bundle(saved: Repository)
+    : (RefsUnchanged | FetchAll | MissingRef | Unsupported)
+  =>
+    """
+    Compare the refs in a trusted bundle from this repository with the
+    refs that fetch_all selects. Use the same access rights for both.
+    On RefsUnchanged, keep the saved bundle. For a FetchAll result, send
+    its body and call finish_bundle to get a replacement.
+    Return MissingRef for an empty selection. Otherwise, return
+    Unsupported if the server advertises shallow boundaries. To replace
+    an incomplete bundle even when the refs match, use fetch_all directly.
+    """
+    var count: USize = 0
+    for (name, id) in refs.pairs() do
+      if not _selected(name) then continue end
+      if _ad.shallow then return Unsupported end
+      let old = try saved.refs(name)? else return fetch_all() end
+      if id != old then return fetch_all() end
+      count = count + 1
+    end
+    if count == 0 then return MissingRef end
+    if count != saved.refs.size() then return fetch_all() end
+    RefsUnchanged
+
+  fun _selected(name: String): Bool =>
+    (name == "HEAD") or name.at("refs/heads/") or name.at("refs/tags/")
 
   fun delete_tag(name: String): (Update | GitError) =>
     """

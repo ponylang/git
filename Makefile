@@ -61,7 +61,7 @@ https-test: $(HTTPS_DIR)/https $(HTTPS_DIR)/client https-example
 
 https-example: $(HTTPS_DIR)/fetch $(HTTPS_DIR)/retry
 
-$(HTTPS_DIR)/client: $(HTTPS) $(wildcard integration/client/*.pony)
+$(HTTPS_DIR)/client: $(HTTPS) $(wildcard integration/client/*.pony) $(wildcard examples/*.pony) $(wildcard examples/fetch/*.pony)
 	mkdir -p $(HTTPS_DIR)
 	$(PONYC) $(FLAGS) $(SSL) -o $(HTTPS_DIR) integration/client
 

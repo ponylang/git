@@ -18,6 +18,7 @@ actor \nodoc\ Main is TestList
     test(_TestShallowLimit)
     test(_TestBundle)
     test(_TestBundleHeader)
+    test(_TestRefresh)
     test(_TestCreateBranch)
     test(_TestReplaceFiles)
     test(_TestParentBlobs)

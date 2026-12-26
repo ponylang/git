@@ -11,7 +11,10 @@ actor Main
       let shallow = command.at("shallow-")
       let op = if shallow then command.trim(8) else command end
       let name =
-        if (op == "want-all") or (op == "bundle") then "" else args(2)? end
+        match op
+        | "want-all" | "bundle" | "want-refresh" => ""
+        else args(2)?
+        end
       if op.at("bundle-") then
         _open_bundle(env, op, name)?
         return
@@ -39,7 +42,7 @@ actor Main
         return
       end
       if op == "offline" then
-        let pack = _read(env, "objects.pack")?
+        let pack = ReadInput(env, "objects.pack")?
         let saved = git.ReadPack(pack, name) as git.Snapshot
         env.out.write(saved.file(args(3)?) as String)
         return
@@ -51,19 +54,33 @@ actor Main
         _send(env, check, root as git.Update)?
         return
       end
-      let ad = _read(env, "upload.refs", 8_388_608)?
+      let ad = ReadInput(env, "upload.refs", 8_388_608)?
       let remote =
         match \exhaustive\ git.Discover.upload(ad)
         | let r: git.Remote => r
         | let err: git.GitError => _fail(env, err); return
         end
+      if op == "want-refresh" then
+        if check or shallow or (args.size() != 2) then error end
+        let data = ReadInput.bundle(env)?
+        match \exhaustive\ git.ReadBundle(data)
+        | let saved: git.Repository =>
+          match \exhaustive\ remote.refresh_bundle(saved)
+          | git.RefsUnchanged => env.exitcode(2)
+          | let all: git.FetchAll => env.out.write(all.body)
+          | let err: git.GitError => _fail(env, err)
+          end
+        | let err: git.GitError => _fail(env, err)
+        end
+        return
+      end
       if op == "bundle" then
         let request =
           match \exhaustive\ remote.fetch_all()
           | let all: git.FetchAll => all
           | let err: git.GitError => _fail(env, err); return
           end
-        let response = _read(env, "response", 67_108_872)?
+        let response = ReadInput(env, "response", 67_108_872)?
         match \exhaustive\ request.finish_bundle(response)
         | let bundle: git.Bundle => SaveBundle(env, bundle)
         | let err: git.GitError => _fail(env, err)
@@ -76,7 +93,7 @@ actor Main
           env.out.write(all.body)
           return
         end
-        let repo = all.finish(_read(env, "response")?) as git.Repository
+        let repo = all.finish(ReadInput(env, "response")?) as git.Repository
         let view =
           if op == "all" then repo.snapshot(name) else repo.at_id(name) end
         let selected = view as git.Snapshot
@@ -102,7 +119,7 @@ actor Main
         env.out.write(fetch.body)
         return
       end
-      let result = fetch.finish(_read(env, "response", 75_497_472)?)
+      let result = fetch.finish(ReadInput(env, "response", 75_497_472)?)
       match result
       | let err: git.GitError =>
         env.err.print(err.string())
@@ -136,7 +153,8 @@ actor Main
           if check or (err isnt git.NoChanges) then env.exitcode(1) end
         end
       | "edit" | "replay" =>
-        let edits: Array[git.Edit] = [git.Put(args(3)?, _read(env, "value")?)]
+        let edits: Array[git.Edit] =
+          [git.Put(args(3)?, ReadInput(env, "value")?)]
         if (args.size() > 4) and (args(4)? != "") then
           edits.push(git.Remove(args(4)?))
         end
@@ -145,9 +163,10 @@ actor Main
           if op == "edit" then
             snapshot.edit(edits, who, message)
           else
-            let old = git.Discover.upload(_read(env, "old.refs")?) as git.Remote
+            let prior = ReadInput(env, "old.refs")?
+            let old = git.Discover.upload(prior) as git.Remote
             let request = old.fetch(name) as git.Fetch
-            let response = _read(env, "old.response")?
+            let response = ReadInput(env, "old.response")?
             let base = request.finish(response) as git.Snapshot
             snapshot.replay(base, edits, who, message)
           end
@@ -160,7 +179,7 @@ actor Main
     end
 
   fun _open_bundle(env: Env, op: String, name: String) ? =>
-    let data = _read(env, "repo.bundle", 75_497_472)?
+    let data = ReadInput.bundle(env)?
     let saved =
       match \exhaustive\ git.ReadBundle(data)
       | let repo: git.Repository => repo
@@ -230,15 +249,15 @@ actor Main
     let files: Array[git.Put] = []
     var i: USize = 3
     while i < env.args.size() do
-      files.push(git.Put(env.args(i)?, _read(env, env.args(i + 1)?)?))
+      files.push(git.Put(env.args(i)?, ReadInput(env, env.args(i + 1)?)?))
       i = i + 2
     end
     files
 
   fun _send(env: Env, check: Bool, update: git.Update) ? =>
-    let push = update.push(_read(env, "receive.refs")?) as git.Push
+    let push = update.push(ReadInput(env, "receive.refs")?) as git.Push
     if check then
-      match push.finish(_read(env, "status")?)
+      match push.finish(ReadInput(env, "status")?)
       | let err: git.GitError =>
         env.err.print(err.string())
         env.exitcode(1)
@@ -246,15 +265,3 @@ actor Main
     else
       env.out.write(push.body)
     end
-
-  fun _read(env: Env, name: String, limit: USize = USize.max_value())
-    : String ?
-  =>
-    let file = OpenFile(FilePath(FileAuth(env.root), name)) as File
-    let size = file.size()
-    // read_string(0) can set FileEOF for an empty file.
-    let data: String =
-      if (size == 0) or (size > limit) then "" else file.read_string(size) end
-    file.dispose()
-    if (file.errno() isnt FileOK) or (data.size() != size) then error end
-    data

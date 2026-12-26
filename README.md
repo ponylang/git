@@ -100,6 +100,26 @@ To use the update example with a saved bundle, run `bundle-info`, `bundle-read`,
 
 The pack checksum excludes the refs. Keep pins in a trusted location. The reader accepts a header of up to 8 MiB with up to 100,000 names of at most 1,024 bytes each. It accepts HEAD and full names under `refs/`. It checks the pack and each named tip. A later file or history lookup can still return `MissingObject`. Version 3 bundles and bundles with prerequisites return `Unsupported`. The writer rejects servers that advertise shallow boundaries.
 
+### Refreshing a saved bundle
+
+Call `server.refresh_bundle(saved, done)` with a trusted `Repository` from `ReadBundle` or `bundle.repository`. Use the same repository and access rights that supplied the bundle. Opening a bundle checks and decompresses the entire pack. Keep the open repository for repeated checks.
+
+- `git.RefsUnchanged` means the selected refs matched at discovery. Keep the saved bundle. The client skips the POST.
+- A `git.Bundle` contains a full replacement. Save it separately so older pins remain available.
+- An `https.Failure` means the refresh failed. The client returns `MissingRef` if no selected refs remain. Otherwise, it returns `Unsupported` before upload if the server advertises shallow boundaries.
+
+The comparison uses the full names and direct IDs of HEAD, branches and tags. It ignores remote pull refs and peeled tag records. An extra name in the saved bundle triggers a download. If HEAD switches between two branches at the same commit, its ID stays the same. Use an explicit branch for edits.
+
+Matching refs cannot establish that a cache contains every object. Use `fetch_bundle` for a missing, untrusted or incomplete cache.
+
+Run `fetch github.com /ponylang/msgpack.git --refresh` in a private directory with `repo.bundle` from that repository. Check the exit status first. On success, use the original file for `unchanged` or the new file for `saved/repo.bundle`. The example creates `saved` when it writes a replacement. The write fails if `saved` already exists. A previous output file can remain in place after an error or a match.
+
+With another transport, call `Remote.refresh_bundle(saved)` after discovery. Only a `FetchAll` result requires a POST. Use `finish_bundle` on the response. On Unix, `update want-refresh` reads `repo.bundle` and `upload.refs`. Capture standard output in memory and check the exit status.
+
+- Exit 2 means the refs match. Skip the POST.
+- Exit 0 means the example prepared a request. Require a nonempty request that ends in `00000009done` and a newline. Standard output cannot report write failures. Send the request to the upload service. Run `update bundle` with the original advertisement and the new `response`.
+- Exit 1 indicates an error. Discard the output.
+
 ### Publishing a generated site
 
 Use a dedicated branch. On the first deployment, call `CreateBranch`. On later deployments, fetch the branch at depth one and call `Snapshot.replace_all_files` with the complete array of `Put` operations, a signature and a message. The new commit has the previous tip as its only parent. The method returns `NoChanges` for an identical tree. In that case the [update example](examples/update/) succeeds with no request bytes. Skip the POST.
