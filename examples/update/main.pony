@@ -20,7 +20,9 @@ actor Main
         _open_bundle(env, op, name)?
         return
       end
-      if (op == "indexed") or (op == "indexed-pin") then
+      if (op == "indexed") or (op == "indexed-pin") or
+        (op == "file") or (op == "file-pin")
+      then
         if (args(1)? != op) or (args.size() != 5) then error end
         let rights =
           recover val
@@ -31,18 +33,34 @@ actor Main
               .> set(FileSeek)
           end
         let dir = FilePath(FileAuth(env.root), args(3)?, rights)
+        let path = args(4)?
         let result =
-          if op == "indexed" then
-            git.OpenRepository.snapshot(dir, name)
-          else
-            git.OpenRepository.at_id(dir, name)
+          match op
+          | "file" => git.OpenRepository.file(dir, name, path)
+          | "file-pin" =>
+            try
+              git.OpenRepository.file(dir, git.ObjectId.from_hex(name)?, path)
+            else
+              env.err.print(
+                "file-pin requires 40 lowercase hexadecimal digits. " +
+                "The ID cannot be all zeros.")
+              env.exitcode(1)
+              return
+            end
+          | "indexed" => git.OpenRepository.snapshot(dir, name)
+          else git.OpenRepository.at_id(dir, name)
           end
-        match \exhaustive\ result
-        | let s: git.Snapshot =>
-          match \exhaustive\ s.file(args(4)?)
-          | let bytes: String => env.out.write(bytes)
-          | let err: git.GitError => _fail(env, err)
+        let contents =
+          match \exhaustive\ result
+          | let s: git.Snapshot => s.file(path)
+          | let data: String => data
+          | let err: git.GitError => err
           end
+        match \exhaustive\ contents
+        | let bytes: String => env.out.write(bytes)
+        | git.InvalidRequest if (op == "file") or (op == "file-pin") =>
+          env.err.print("Supply a valid path to a regular or executable file.")
+          env.exitcode(1)
         | let err: git.GitError => _fail(env, err)
         end
         return

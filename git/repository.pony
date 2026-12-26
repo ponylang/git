@@ -56,6 +56,27 @@ primitive OpenRepository
     """
     try _select(dir, _Read.pin(hex)?) else InvalidRequest end
 
+  fun file(dir: FilePath, target: (String | ObjectId), path: String)
+    : (String | GitError)
+  =>
+    """
+    Read one regular or executable file from a trusted, stable repository.
+    Pass HEAD, a full ref name or an ObjectId. A string always names a ref,
+    even if it looks like a hex ID. An ObjectId skips ref discovery.
+    The reader peels annotated tags to a commit.
+
+    Use a repository path with forward slashes. MissingPath means a
+    directory has no entry for a component. MissingObject means the
+    repository lacks a required object. InvalidRequest indicates an
+    invalid path, a non-directory ancestor or a non-file leaf.
+
+    Grant the same rights as for snapshot. The reader checks the indexes
+    and the records it needs for this path, including delta bases. It can
+    read a file even if a sibling object is missing. It reads up to
+    100,000 entries across the directory listings on this path.
+    """
+    _Local(dir).read_file(target, path)
+
   fun _select(dir: FilePath, target: (String | ObjectId))
     : (Snapshot | GitError)
   =>
@@ -161,6 +182,30 @@ class _Local
   fun ref select(target: (String | ObjectId))
     : ((ObjectId, ObjectId, String, Map[String, _Object]) | GitError)
   =>
+    match \exhaustive\ _indexed(target)
+    | (let tip: ObjectId, let store: _IndexedStore) =>
+      match \exhaustive\ store.load(tip)
+      | (let commit: ObjectId, let root: String,
+        let objects: Map[String, _Object])
+      =>
+        (tip, commit, root, objects)
+      | let err: GitError => err
+      end
+    | let err: GitError => err
+    end
+
+  fun ref read_file(target: (String | ObjectId), path: String)
+    : (String | GitError)
+  =>
+    match \exhaustive\ _indexed(target)
+    | (let tip: ObjectId, let store: _IndexedStore) =>
+      store.read_file(tip, path)
+    | let err: GitError => err
+    end
+
+  fun ref _indexed(target: (String | ObjectId))
+    : ((ObjectId, _IndexedStore) | GitError)
+  =>
     match _access()
     | let err: (InvalidRequest | ReadFailed) => return err
     end
@@ -185,14 +230,7 @@ class _Local
     try
       let dir = _dir.join("objects")?
       let items = _list(dir)?
-      let store = _IndexedStore(this, dir, items)
-      match \exhaustive\ store.load(tip)
-      | (let commit: ObjectId, let root: String,
-        let objects: Map[String, _Object])
-      =>
-        (tip, commit, root, objects)
-      | let err: GitError => err
-      end
+      (tip, _IndexedStore(this, dir, items))
     else
       _failure
     end

@@ -176,7 +176,8 @@ def exercise(directory, program):
     commit = git("rev-parse", "HEAD")
     assert run("indexed", "HEAD", dot, "docs/VERSION") == b"0\n"
     assert run("indexed-pin", commit.strip(), dot, "copy/old") == b"remove"
-    for op, selector in (("indexed", "HEAD"), ("indexed-pin", commit.strip())):
+    for op, selector in (("indexed", "HEAD"), ("indexed-pin", commit.strip()),
+                         ("file", "HEAD"), ("file-pin", commit.strip())):
         assert run(op, selector, dot, "copy/old", "extra", failure=b"Check") == b""
         assert run(op, selector, dot, "absent", failure=b"path does not exist") == b""
     for op in ("check-indexed", "shallow-indexed", "check-indexed-pin"):
@@ -605,6 +606,9 @@ def exercise(directory, program):
     git("fsck", "--strict", "--no-dangling")
     print("Verified clean site replacement and concurrent publication")
     git("gc", "--quiet")
+    assert run("file", topic, repo, "docs/VERSION") == b"0\n"
+    assert run("file", "refs/tags/pinned", repo, "docs/VERSION") == value
+    assert run("file-pin", commit.strip(), repo, "docs/VERSION") == b"0\n"
     assert run("indexed", topic, repo, "docs/VERSION") == b"0\n"
     assert run("indexed", "refs/tags/pinned", repo, "docs/VERSION") == value
     assert run("indexed-pin", commit.strip(), repo, "docs/VERSION") == b"0\n"

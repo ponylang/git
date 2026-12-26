@@ -113,11 +113,7 @@ class _IndexedStore
     : ((ObjectId, String, Map[String, _Object]) | GitError)
   =>
     try
-      match \exhaustive\ _prepare(index_limit)
-      | let err: GitError => return err
-      | None => None
-      end
-      match \exhaustive\ _Read.target(id, this, true)
+      match \exhaustive\ _resolve(id, index_limit)
       | (let commit: ObjectId, let root: String) =>
         match \exhaustive\ _trees(_selected(root)?, limit)
         | None => (commit, root, _selected)
@@ -128,7 +124,27 @@ class _IndexedStore
     else
       InvalidData
     then
-      for pack in _packs.values() do pack.dispose() end
+      _close()
+    end
+
+  fun ref read_file(id: ObjectId, path: String): (String | GitError) =>
+    let result =
+      match \exhaustive\ _resolve(id, _Index.limit())
+      | (_, let root: String) => _Read.file(this, root, path, _Tree.limit())
+      | let err: GitError => err
+      end
+    _close()
+    result
+
+  fun ref _close() =>
+    for pack in _packs.values() do pack.dispose() end
+
+  fun ref _resolve(id: ObjectId, index_limit: USize)
+    : ((ObjectId, String) | GitError)
+  =>
+    match \exhaustive\ _prepare(index_limit)
+    | let err: GitError => err
+    | None => _Read.target(id, this, true)
     end
 
   fun ref _trees(root: _Object, limit: USize): (None | GitError) =>
