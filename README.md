@@ -37,7 +37,7 @@ Use a trusted, stable Git directory with loose or packed refs. The reader scans 
 
 Create an `https.Server` with a trusted host and repository path. Use `discover` to list refs, `fetch` to read a snapshot and `push` to send an update. The [fetch example](examples/fetch/) reads one file. For private repositories, supply `https.Basic(username, token)?` as the optional `credentials` argument. Only share the server with code that can use those credentials. The client checks the certificate and host name. For a private server you can specify a trusted PEM file of certificate authorities with the `roots` argument. It rejects redirects.
 
-Use `Server.fetch_all` to read a small repository in one upload-pack request after discovery. It requests the advertised HEAD, branches and tags. It skips other namespaces such as `refs/pull/`. Each distinct tip appears once in the request. Use the resulting `Repository` to list tags, open a branch or read a locked commit by ID. Fetch again to refresh the repository. Each fetch requests a self-contained pack.
+Use `Server.fetch_all` to read a small repository in one upload-pack request after discovery. It requests the advertised HEAD, branches and tags. It skips other namespaces such as `refs/pull/`. Each distinct tip appears once in the request. Use the resulting `Repository` to list tags, open a branch or read a locked commit by ID. Fetch again to refresh the repository. Each `fetch_all` requests a self-contained pack.
 
 Choose an explicit branch such as `refs/heads/main` to prepare a commit. The default fetch requests all history. Pass `where depth = 1` for a shallow snapshot. If `Snapshot.includes` or `Snapshot.replay` needs more history, it can return `MissingObject`. Fetch again with a larger depth.
 
@@ -51,7 +51,7 @@ The default depth is one. Use `where depth = 0` for all available history. Posit
 
 The client discovers refs first. `Remote.fetch_commit` returns `InvalidRequest` for a malformed or all-zero ID. For an ID absent from the advertised refs and peeled tag targets, the client requires `allow-reachable-sha1-in-want`. If a required capability is missing, `Remote.fetch_commit` returns `Unsupported`. In both error cases the HTTPS callback receives the error without a POST. The client never substitutes a branch tip.
 
-Handle `FetchRejected` in exhaustive matches on `GitError` and `https.Failure`. `Fetch.finish`, `FetchCommits.finish`, `FetchAll.finish` and `FetchAll.finish_bundle` return this error if the upload response contains only one Git error packet with a message. If the server advertises shallow boundaries, `finish_bundle` returns `Unsupported` first. `FetchRejected` omits the server's text. HTTP errors remain separate.
+Handle `FetchRejected` in exhaustive matches on `GitError` and `https.Failure`. `Fetch.finish`, `FetchCommits.finish`, `FetchBundleChanges.finish`, `FetchAll.finish` and `FetchAll.finish_bundle` return this error if the upload response contains only one Git error packet with a message. If the server advertises shallow boundaries, `finish_bundle` returns `Unsupported` first. `FetchRejected` omits the server's text. HTTP errors remain separate.
 
 With the [update example](examples/update/), save the advertisement as `upload.refs`. Run `pin-want HEX` to write the request to standard output on Unix. Send the bytes to the [upload service](#using-another-http-client) and save the response as `response` (up to 72 MiB). Run `pin-info HEX` to print both IDs or `pin-read HEX PATH` to read a file.
 
@@ -139,6 +139,24 @@ With another transport, call `Remote.refresh_bundle(saved)` after discovery. Onl
 - Exit 2 means the refs match. Skip the POST.
 - Exit 0 means the example prepared a request. Require a nonempty request that ends in `00000009done` and a newline. Standard output cannot report write failures. Send the request to the upload service. Run `update bundle` with the original advertisement and the new `response`.
 - Exit 1 indicates an error. Discard the output.
+
+### Reusing objects in a private cache
+
+Use `server.refresh_private_bundle(saved, done)` only with a complete bundle from the **same trusted repository with the same access rights**. It can disclose up to 256 old commit IDs to the server. It keeps old objects even after a branch or tag disappears. Keep the cache private.
+
+1. Pass the `Bundle` from `fetch_bundle` or open the saved bytes with `ReadBundle.retain(data)`. Handle a `GitError` before contacting the server. The bundle format does not identify the server or prove that history is complete.
+2. On `RefsUnchanged`, keep the original. On `Bundle`, save its chunks in order to a new file as for [offline use](#saving-a-dependency-for-offline-use). On `https.Failure`, discard any partial output. The client makes no automatic retry.
+3. Verify the pins and files you need before replacing the cache. An old pin can still work offline after the server drops the commit. Use `fetch_bundle` to start fresh when access changes, to remove old cache data or to recover from missing objects. Both refresh methods can report unchanged refs and leave old data in place.
+
+The client compares HEAD, branches and tags. If every selected ID was already a direct tip of HEAD, a branch or a tag in the saved bundle, the client can reuse the pack without a POST. The names can change. Otherwise it requests the other tip IDs in one POST. It offers old commits from HEAD and branches that still have the same names. The server can send objects the cache already has.
+
+Each input pack and the combined pack must fit the [reader limits](#limits). The client checks both inputs independently. If the packs overlap, it encodes the new objects in full. The combined pack can exceed the limit even when the download is small. Allow memory for both inputs, decoded objects and the result. A refresh can retain large amounts of deleted history. If the cache exceeds a limit, the client returns `InvalidData`. This can also indicate a malformed reply. You can request a separate `fetch_bundle` to compact the cache. Keep the old file while your pins depend on it.
+
+Successive HTTPS refreshes share objects in memory. Keeping the latest bundle can also keep the network actors that allocated those objects alive. In a long-running client, periodically read the saved file again on your own actor. Call `ReadBundle.retain` on those bytes and release earlier bundles, repositories and snapshots.
+
+With a separate HTTP client, call `remote.refresh_private_bundle(saved)`. It returns `RefsUnchanged`, `Bundle`, `MissingRef`, `Unsupported` or `FetchBundleChanges`. Only `FetchBundleChanges` needs a POST. The request retains the private cache. Give the transport only `body`. Pass the response to `finish` to get a `Bundle` or a `GitError`.
+
+For the [fetch example](examples/fetch/), use `--refresh-private` in place of `--refresh`. It reads `repo.bundle` and prints `unchanged` or the path to the new file. Check the exit status first.
 
 ### Publishing a generated site
 
@@ -236,7 +254,7 @@ Decoding runs synchronously on the calling actor. The HTTPS client does this wor
 
 For `Snapshot.additions`, each side can read 100,000 entries and 128 MiB of tree data across all directory listings. The limits include ancestor listings and repeated visits to shared trees. The comparison can build up to 16 MiB of paths, counting the full path to each directory it descends into and each new leaf. It skips matching subtrees and does not read blobs.
 
-The pack writer uses pure Pony zlib compression. The writer starts a fixed Huffman block for each object of at least 64 bytes. The writer uses stored blocks (uncompressed data) when the fixed block would save no space. For objects larger than 65,535 bytes, it checks the output after the first 32 KiB of input. If the output exceeds the input by more than 1/32 of the input size, the writer switches to stored blocks. Stopping early can save CPU time on incompressible data. The writer can skip a repetitive suffix that would compress well. Compression runs on the actor that prepares the update. Git object IDs stay the same across encodings.
+The pack writer uses pure Pony zlib compression. The writer starts a fixed Huffman block for each object of at least 64 bytes. The writer uses stored blocks (uncompressed data) when the fixed block would save no space. For objects larger than 65,535 bytes, it checks the output after the first 32 KiB of input. If the output exceeds the input by more than 1/32 of the input size, the writer switches to stored blocks. Stopping early can save CPU time on incompressible data. The writer can skip a repetitive suffix that would compress well. For a push, compression runs on the actor that prepares the update. For a private refresh with overlapping packs, compression runs on the actor that calls `FetchBundleChanges.finish`. The HTTPS client calls it on a network actor. Git object IDs stay the same across encodings.
 
 The library does not update a working tree or Git index. It does not implement general rebase or merge. See the [update example](examples/update/) for the steps that use saved messages. Run `make integration` for a complete exchange with a local Git server, including a push race and replay.
 

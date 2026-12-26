@@ -1,3 +1,4 @@
+use "../../examples"
 use fetch = "../../examples/fetch"
 use "files"
 use "net"
@@ -9,6 +10,12 @@ actor Main
     try
       let args = env.args
       let mode = args(1)?
+      if mode == "offline" then
+        let saved = git.ReadBundle(ReadInput.bundle(env)?) as git.Repository
+        let view = saved.at_id(args(2)?) as git.Snapshot
+        env.out.write(view.file(args(3)?) as String)
+        return
+      end
       let credentials =
         if mode == "auth" then https.Basic("test", "a:b")? end
       let roots =
@@ -95,6 +102,10 @@ actor Main
         else
           server.fetch_commit(args(5)?, done, 0)
         end
+        return
+      end
+      if mode == "private" then
+        fetch.RefreshBundle(env, server where private_cache = true)
         return
       end
       if mode == "refresh" then

@@ -4,7 +4,7 @@ See the [library README](../README.md) for the HTTPS build commands and use `mak
 
 ## [fetch](fetch/)
 
-Reads one file over HTTPS at depth one with `Server.fetch` for a ref or `Server.fetch_commit` for `--commit HEX`. Use `--bundle` to save a Git version 2 bundle with `Server.fetch_bundle` or `--refresh` to check a trusted `repo.bundle` for changes. Use [`--added`](../README.md#fetching-several-commits) to list added paths for several commits with `Server.fetch_commits`. Start here if you're new to the library.
+Reads one file over HTTPS at depth one with `Server.fetch` for a ref or `Server.fetch_commit` for `--commit HEX`. Use `--bundle` to save a Git version 2 bundle with `Server.fetch_bundle` or check a trusted `repo.bundle` with `--refresh` or [`--refresh-private`](../README.md#reusing-objects-in-a-private-cache). Use [`--added`](../README.md#fetching-several-commits) to list added paths for several commits with `Server.fetch_commits`. Start here if you're new to the library.
 
 ## [update](update/)
 

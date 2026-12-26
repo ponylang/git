@@ -280,6 +280,44 @@ class val Server
         end
       } val)
 
+  fun val refresh_private_bundle(
+    saved: git.Bundle,
+    done: {((git.RefsUnchanged | git.Bundle | Failure))} val)
+  =>
+    """
+    Refresh a complete private cache from this trusted repository with
+    the same access rights. The POST can disclose old commit IDs to the
+    server. A replacement bundle retains deleted history. Keep it private.
+
+    On RefsUnchanged keep the original. A change to the names alone can
+    give a replacement without a POST. Use fetch_bundle for a fresh copy.
+
+    If no HEAD, branch or tag remains, the callback receives MissingRef.
+    Otherwise, if the server advertises shallow boundaries, the callback
+    receives Unsupported. Both cases skip the POST.
+    """
+    discover(
+      {(result: (git.Remote | Failure))(server = this, callback = done) =>
+        match \exhaustive\ result
+        | let remote: git.Remote =>
+          match \exhaustive\ remote.refresh_private_bundle(saved)
+          | let request: git.FetchBundleChanges =>
+            server._request(
+              "git-upload-pack",
+              request.body,
+              {(reply: (String | Failure)) =>
+                match \exhaustive\ reply
+                | let body: String => callback(request.finish(body))
+                | let err: Failure => callback(err)
+                end
+              } val)
+          | let other: (git.RefsUnchanged | git.Bundle | git.GitError) =>
+            callback(other)
+          end
+        | let err: Failure => callback(err)
+        end
+      } val)
+
   fun _finish_bundle(result: _AllResult): (git.Bundle | Failure) =>
     match \exhaustive\ result
     | (let all: git.FetchAll, let body: String) => all.finish_bundle(body)

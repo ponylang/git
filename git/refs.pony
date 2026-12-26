@@ -296,12 +296,16 @@ class val Remote
     Omit other namespaces such as refs/pull/. Return MissingRef if none
     of the selected names appear in the advertisement.
     """
+    let selected = _selection()
+    if selected.size() == 0 then return MissingRef end
+    FetchAll._create(selected, _ad.caps, _ad.shallow)
+
+  fun _selection(): Map[String, ObjectId] val =>
     let selected = recover iso Map[String, ObjectId] end
     for (name, id) in refs.pairs() do
       if _selected(name) then selected(name) = id end
     end
-    if selected.size() == 0 then return MissingRef end
-    FetchAll._create(consume selected, _ad.caps, _ad.shallow)
+    consume selected
 
   fun refresh_bundle(saved: Repository)
     : (RefsUnchanged | FetchAll | MissingRef | Unsupported)
@@ -315,16 +319,59 @@ class val Remote
     Unsupported if the server advertises shallow boundaries. To replace
     an incomplete bundle even when the refs match, use fetch_all directly.
     """
+    match \exhaustive\ _compare(saved)
+    | None => fetch_all()
+    | let other: (RefsUnchanged | MissingRef | Unsupported) => other
+    end
+
+  fun refresh_private_bundle(saved: Bundle)
+    : (RefsUnchanged | Bundle | FetchBundleChanges | MissingRef | Unsupported)
+  =>
+    """
+    Refresh a complete private cache from the same trusted repository
+    with the same access rights. This can send old commit IDs to the
+    server. The new bundle retains deleted and rewritten history.
+
+    Reuse saved on RefsUnchanged. A Bundle needs no upload. For
+    FetchBundleChanges send body once and call finish on the response.
+    Return MissingRef if no HEAD, branches or tags remain. Otherwise,
+    return Unsupported if the server advertises shallow boundaries.
+    """
+    match \exhaustive\ _compare(saved.repository)
+    | None =>
+      let names = _selection()
+      let known = Set[String]
+      for (name, id) in saved.repository.refs.pairs() do
+        if _selected(name) then known.set(id.hex) end
+      end
+      // An incidental object in a pack might lack its history.
+      let wanted = recover iso Array[ObjectId] end
+      for id in names.values() do
+        if not known.contains(id.hex) then
+          wanted.push(id)
+          known.set(id.hex)
+        end
+      end
+      if wanted.size() == 0 then
+        return Bundle._create(names, saved._stored())
+      end
+      FetchBundleChanges._create(saved, names, consume wanted, _ad.caps)
+    | let other: (RefsUnchanged | MissingRef | Unsupported) => other
+    end
+
+  fun _compare(saved: Repository)
+    : (RefsUnchanged | None | MissingRef | Unsupported)
+  =>
     var count: USize = 0
     for (name, id) in refs.pairs() do
       if not _selected(name) then continue end
       if _ad.shallow then return Unsupported end
-      let old = try saved.refs(name)? else return fetch_all() end
-      if id != old then return fetch_all() end
+      let old = try saved.refs(name)? else return None end
+      if id != old then return None end
       count = count + 1
     end
     if count == 0 then return MissingRef end
-    if count != saved.refs.size() then return fetch_all() end
+    if count != saved.refs.size() then return None end
     RefsUnchanged
 
   fun _selected(name: String): Bool =>
@@ -422,7 +469,7 @@ class val FetchAll
     try
       match \exhaustive\ _Upload.pack(response)?
       | FetchRejected => FetchRejected
-      | let pack: String => _Bundle.open(_refs, pack)
+      | let pack: String => _Bundle.repository(_Bundle.open(_refs, pack))
       end
     else
       InvalidData
@@ -442,10 +489,7 @@ class val FetchAll
         | FetchRejected => return FetchRejected
         | let bytes: String => bytes
         end
-      match \exhaustive\ _Bundle.open(_refs, pack)
-      | let repo: Repository => Bundle._create(repo, pack)
-      | let err: GitError => err
-      end
+      _Bundle.retain(_Bundle.open(_refs, pack))
     else
       InvalidData
     end
@@ -454,7 +498,8 @@ primitive _Upload
   fun request(
     ids: Iterator[ObjectId],
     caps: Set[String] val,
-    depth: U16 = 0)
+    depth: U16 = 0,
+    haves: (Array[String] val | None) = None)
     : String
   =>
     let options = String
@@ -476,11 +521,27 @@ primitive _Upload
       end
     end
     if depth > 0 then out.append(_Packet("deepen " + depth.string() + "\n")) end
-    out.append("00000009done\n")
+    out.append("0000")
+    match haves
+    | let ids': Array[String] val =>
+      for id in ids'.values() do out.append(_Packet("have " + id + "\n")) end
+    end
+    out.append("0009done\n")
     consume out
 
   fun pack(response: String, shallow: Bool = false)
     : (String | FetchRejected) ?
+  =>
+    match \exhaustive\ reply(response, shallow)?
+    | FetchRejected => FetchRejected
+    | (let bytes: String, _) => bytes
+    end
+
+  fun reply(
+    response: String,
+    shallow: Bool,
+    offered: (Array[String] val | None) = None)
+    : ((String, Bool) | FetchRejected) ?
   =>
     let packets = _Packets(response)
     var line = packets.read()?
@@ -498,5 +559,9 @@ primitive _Upload
       end
       line = packets.read()?
     end
-    if (line as String) != "NAK" then error end
-    packets.rest()
+    let status = line as String
+    if status == "NAK" then return (packets.rest(), false) end
+    if (status.size() != 44) or not status.at("ACK ") then error end
+    let ids = offered as Array[String] val
+    if not ids.contains(status.trim(4), {(l, r) => l == r }) then error end
+    (packets.rest(), true)

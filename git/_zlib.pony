@@ -62,6 +62,8 @@ class _Inflate
 
   new create(blocks: USize = 200_000) => _blocks = blocks
 
+  fun remaining(): USize => _blocks
+
   fun ref inflate(data: String, start: USize, limit: USize)
     : (String, USize) ?
   =>

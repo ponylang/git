@@ -8,6 +8,10 @@ actor Main
     try
       let args = env.args
       let server = https.Server(TCPConnectAuth(env.root), args(1)?, args(2)?)?
+      if (args.size() == 4) and (args(3)? == "--refresh-private") then
+        RefreshBundle(env, server where private_cache = true)
+        return
+      end
       if (args.size() == 4) and (args(3)? == "--refresh") then
         RefreshBundle(env, server)
         return

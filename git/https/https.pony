@@ -3,7 +3,9 @@ Use Server to discover refs, fetch one snapshot or a repository and push
 an update over HTTPS. Use Server.fetch_commit for a specific commit ID.
 Use Server.fetch_commits to request several commit IDs together.
 Use Server.fetch_bundle to save the refs and pack for offline use with
-ReadBundle.
+ReadBundle. Use Server.refresh_private_bundle only for a complete
+private cache from the same trusted server, repository and access scope.
+It can send old commit IDs to the server and retain deleted history.
 
 Supply TCPConnectAuth and a trusted endpoint. For Basic authentication pass
 a Basic value to Server. Only give the resulting Server to code that can use
