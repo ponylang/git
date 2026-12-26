@@ -122,7 +122,17 @@ With another transport, call `Remote.refresh_bundle(saved)` after discovery. Onl
 
 ### Publishing a generated site
 
-Use a dedicated branch. On the first deployment, call `CreateBranch`. On later deployments, fetch the branch at depth one and call `Snapshot.replace_all_files` with the complete array of `Put` operations, a signature and a message. The new commit has the previous tip as its only parent. The method returns `NoChanges` for an identical tree. In that case the [update example](examples/update/) succeeds with no request bytes. Skip the POST.
+Use a dedicated branch. On the first deployment, call `CreateBranch`. On later deployments, fetch the branch at depth one and call `Snapshot.replace_all_files` with the complete array of `Put` operations, a signature and a message. The new commit has the previous tip as its only parent. The method returns `NoChanges` for an identical tree.
+
+Before you start the [update example](examples/update/), reject any argument that starts with `--pony`. This includes repository paths and local filenames for `create`, `replace`, `shallow-replace` and their checks. The Pony runtime can remove such arguments or exit successfully before the example runs. Use the library directly if you need these names.
+
+For `replace` and `shallow-replace`, capture standard output in memory on Unix. Check the exit status before you send a request.
+
+- Exit 2 means the site is unchanged. Skip the POST. Earlier versions used exit 0 for this case.
+- Exit 0 means the example prepared a request. Require nonempty output. Standard output cannot report write failures.
+- Exit 1 indicates an error. Discard the output.
+
+Keep the original arguments, advertisements, fetch response and source files for the check. Save only the reply to this POST as `status`. A previous reply for the same branch can also pass the check. Run the same command with the `check-` prefix and the same arguments. Exit 0 means the server confirmed the change. If the reply is missing or malformed, skip the check and inspect the remote before you retry.
 
 **Replacement removes every omitted path.** An empty array clears the site. All output files have mode 100644. This operation can replace directories with files and files with directories. Use `Snapshot.edit` to keep other files and existing executable bits.
 
