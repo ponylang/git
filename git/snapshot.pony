@@ -81,7 +81,7 @@ primitive _Read
     if not data.at(key, pos.isize()) or (data(stop)? != '\n') then error end
     _Hex.decode(data.trim(start, stop))?
 
-  fun snapshot(name: String, id: ObjectId, objects: _Objects)
+  fun snapshot(name: String, id: ObjectId, objects: _Objects, peel: Bool = true)
     : (Snapshot | GitError)
   =>
     try
@@ -90,7 +90,9 @@ primitive _Read
         if not objects.contains(raw) then return MissingObject end
         let obj = objects(raw)?
         match obj.kind
-        | 4 => raw = header(obj.body, "object ")?
+        | 4 =>
+          if not peel then return Unsupported end
+          raw = header(obj.body, "object ")?
         | 1 =>
           let tree = header(obj.body, "tree ")?
           if not objects.contains(tree) then return MissingObject end
@@ -369,9 +371,10 @@ primitive ReadPack
   fun apply(pack: String, hex: String): (Snapshot | GitError) =>
     """
     Supply the bytes starting at PACK and a 40-digit lowercase object ID.
-    For a saved upload response use Fetch.finish for one ref or
-    FetchAll.finish for a combined fetch. A snapshot from ReadPack has
-    an empty name. It cannot produce a branch commit.
+    ReadPack peels annotated tags. For a saved upload response use
+    Fetch.finish for one ref or exact commit. Use FetchAll.finish for
+    a combined fetch. A snapshot from ReadPack has an empty name.
+    It cannot produce a branch commit.
     """
     if hex.size() != 40 then return InvalidRequest end
     try

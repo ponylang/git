@@ -87,12 +87,22 @@ actor Main
         _send(env, check, remote.delete_tag(name) as git.Update)?
         return
       end
-      let fetch = remote.fetch(name, if shallow then 1 else 0 end) as git.Fetch
-      if op == "want" then
+      let selection =
+        if op.at("pin-") then
+          remote.fetch_commit(name)
+        else
+          remote.fetch(name, if shallow then 1 else 0 end)
+        end
+      let fetch =
+        match \exhaustive\ selection
+        | let f: git.Fetch => f
+        | let err: git.GitError => _fail(env, err); return
+        end
+      if (op == "want") or (op == "pin-want") then
         env.out.write(fetch.body)
         return
       end
-      let result = fetch.finish(_read(env, "response")?)
+      let result = fetch.finish(_read(env, "response", 75_497_472)?)
       match result
       | let err: git.GitError =>
         env.err.print(err.string())
@@ -104,6 +114,13 @@ actor Main
       | "export" | "limited-export" =>
         _export(env, snapshot, op == "export")?
       | "read" => env.out.write(snapshot.file(args(3)?) as String)
+      | "pin-info" =>
+        env.out.print(snapshot.tip.hex + " " + snapshot.commit.hex)
+      | "pin-read" =>
+        match \exhaustive\ snapshot.file(args(3)?)
+        | let bytes: String => env.out.write(bytes)
+        | let err: git.GitError => _fail(env, err)
+        end
       | "commit" => env.out.print(snapshot.commit.hex)
       | "tag" => _send(env, check, snapshot.tag_commit(args(3)?) as git.Update)?
       | "annotate" =>

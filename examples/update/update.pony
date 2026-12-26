@@ -1,3 +1,3 @@
 """
-Read and update a branch using saved Git protocol messages.
+Read snapshots and prepare branch and tag updates from saved Git messages.
 """

@@ -1,10 +1,11 @@
 """
 Use OpenRepository for a stable local Git directory. Use ReadPack for a
 single self-contained pack and a pinned object ID. For a remote repository,
-start with Discover.upload and select a ref with Remote.fetch. Pass the
-server response to Fetch.finish to get a Snapshot. To read HEAD, branches
-and tags together, use Remote.fetch_all and FetchAll.finish to get a
-Repository. Use FetchAll.finish_bundle to save the refs and pack together.
+start with Discover.upload. Select a ref with Remote.fetch or an exact
+commit ID with Remote.fetch_commit. Pass the server response to Fetch.finish
+to get a Snapshot. To read HEAD, branches and tags together, use
+Remote.fetch_all and FetchAll.finish to get a Repository.
+Use FetchAll.finish_bundle to save the refs and pack together.
 Open a saved bundle with ReadBundle.
 
 Use Snapshot.file to read one file or Snapshot.export_to to write a new

@@ -43,6 +43,18 @@ Choose an explicit branch such as `refs/heads/main` to prepare a commit. The def
 
 Call `Snapshot.edit` with an array of `Put` and `Remove` operations, a `Signature` and a message. For tags use `Snapshot.tag_commit`, `Snapshot.annotate` or `Remote.delete_tag`. To start a new branch, call `CreateBranch` with the full branch name, a complete array of `Put` operations, a signature and a message. This proposes a commit with no parents. The push requires the branch to be absent. Send the resulting `Update` to the same repository. Only the callback receiving `None` confirms success.
 
+### Fetching an exact commit
+
+For a CI event or a locked dependency, call `server.fetch_commit(hex, done)`. Give it the full 40-character lowercase commit ID. With an annotated tag, use `snapshot.commit.hex`. If you request the tag object's own ID and the server sends it, `Fetch.finish` returns `Unsupported`. The [fetch example](examples/fetch/) takes `--commit HEX VERSION` after the host and repository path.
+
+The default depth is one. Use `where depth = 0` for all available history. Positive depths require the server's `shallow` capability. The snapshot has an empty name. Both `tip` and `commit` identify the requested commit. You can read files, export the tree or propose a tag. Fetch a branch by name to edit it.
+
+The client discovers refs first. `Remote.fetch_commit` returns `InvalidRequest` for a malformed or all-zero ID. For an ID absent from the advertised refs and peeled tag targets, the client requires `allow-reachable-sha1-in-want`. If a required capability is missing, `Remote.fetch_commit` returns `Unsupported`. In both error cases the HTTPS callback receives the error without a POST. The client never substitutes a branch tip.
+
+Handle `FetchRejected` in exhaustive matches on `GitError` and `https.Failure`. `Fetch.finish`, `FetchAll.finish` and `FetchAll.finish_bundle` return this error if the upload response contains only one Git error packet with a message. If the server advertises shallow boundaries, `finish_bundle` returns `Unsupported` first. `FetchRejected` omits the server's text. HTTP errors remain separate.
+
+With the [update example](examples/update/), save the advertisement as `upload.refs`. Run `pin-want HEX` to write the request to standard output on Unix. Send the bytes to the [upload service](#using-another-http-client) and save the response as `response` (up to 72 MiB). Run `pin-info HEX` to print both IDs or `pin-read HEX PATH` to read a file.
+
 ### Saving a dependency for offline use
 
 Use `Server.fetch_bundle` to get the same refs as `fetch_all` and the bytes of a Git version 2 bundle. The callback receives a `git.Bundle` or an `https.Failure`. Send the bundle to your actor before you write to disk. The [fetch example](examples/fetch/) saves `saved/repo.bundle` when you supply `--bundle` after the host and repository path. Run it in a private working directory. It fails if `saved` exists. Discard partial output after an error.
@@ -50,6 +62,8 @@ Use `Server.fetch_bundle` to get the same refs as `fetch_all` and the bytes of a
 1. Call `bundle.repository.snapshot("refs/tags/v1")` to select a version from this fetch. Record `snapshot.commit.hex` as the pin. For an annotated tag, `snapshot.tip.hex` identifies the tag itself. If you selected a tip before this fetch, compare its ID with `snapshot.tip.hex` before accepting the pin.
 2. Open a new file in a private directory and call `file.writev(bundle.chunks)`. Dispose of the file and check both the write result and `file.errno()`. Keep older bundles while you use their pins. A branch rewrite or tag deletion can remove a commit from later fetches.
 3. To reopen the file, check its size before reading it. Allow at most 72 MiB. Pass the bytes to `ReadBundle` once. Use `repository.at_id(pin)` to read files or export the pinned commit without a network connection. Verify that you can read the required files or export the snapshot before you publish the pin.
+
+To use the update example with a saved bundle, run `bundle-info`, `bundle-read`, `bundle-id` or `bundle-export` in the directory with `repo.bundle`. For a saved single ref, `export` grants the required file permissions and `limited-export` shows what happens without `FileChmod`.
 
 The pack checksum excludes the refs. Keep pins in a trusted location. The reader accepts a header of up to 8 MiB with up to 100,000 names of at most 1,024 bytes each. It accepts HEAD and full names under `refs/`. It checks the pack and each named tip. A later file or history lookup can still return `MissingObject`. Version 3 bundles and bundles with prerequisites return `Unsupported`. The writer rejects servers that advertise shallow boundaries.
 
@@ -68,7 +82,7 @@ If another publisher wins the race, check the latest deployment before publishin
 Use Git Smart HTTP protocol v0. Keep all requests on the same trusted repository. Check HTTP status and content type before passing a body to the package. Treat all bodies and file contents as raw bytes.
 
 1. GET `info/refs?service=git-upload-pack`. Pass the body to `Discover.upload`. Inspect `Remote.refs` for full ref names and object IDs.
-2. Call `Remote.fetch("refs/heads/main")`. POST `Fetch.body` to `git-upload-pack` and pass the response to `Fetch.finish`. To cache the snapshot, save the advertisement, selected name, depth and response together.
+2. Call `Remote.fetch("refs/heads/main")` or `Remote.fetch_commit(hex)`. POST `Fetch.body` to `git-upload-pack` and pass the response to `Fetch.finish`. To cache the snapshot, save the advertisement, selected name or commit ID, depth and response together.
 3. Use `Snapshot.file` and `Snapshot.entries` to inspect the commit. To read several files from a listing, pass each file entry directly to `Snapshot.blob`. On Linux, `Snapshot.export_to` writes a fresh directory. Choose a case-sensitive filesystem under a private, trusted parent. Export rejects symlinks, submodules and names that contain backslashes.
 4. Prepare an `Update` as above.
 5. GET `info/refs?service=git-receive-pack` and pass the body to `Update.push`. POST `Push.body` to `git-receive-pack`. Pass the response to `Push.finish`. Only `None` confirms success.

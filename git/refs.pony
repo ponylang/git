@@ -94,16 +94,28 @@ class val _Advertisement
   let refs: Map[String, ObjectId] val
   let caps: Set[String] val
   let shallow: Bool
+  let _peeled: Array[ObjectId] val
 
   new val create(data: String, service: String) ? =>
     if data.size() > 8_388_608 then error end
-    (refs, caps, shallow) = recover val _parse(data, service)? end
+    (refs, caps, shallow, _peeled) = recover val _parse(data, service)? end
+
+  fun permits(id: ObjectId): Bool =>
+    if caps.contains("allow-reachable-sha1-in-want") then return true end
+    for tip in refs.values() do
+      if tip == id then return true end
+    end
+    for target in _peeled.values() do
+      if target == id then return true end
+    end
+    false
 
   fun tag _parse(data: String, service: String)
-    : (Map[String, ObjectId], Set[String], Bool) ?
+    : (Map[String, ObjectId], Set[String], Bool, Array[ObjectId]) ?
   =>
     let names = Map[String, ObjectId]
     let features = Set[String]
+    let peeled = Array[ObjectId]
     let packets = _Packets(data)
     var line = packets.read()?
     if (line isnt None) and ((line as String) == ("# service=" + service)) then
@@ -148,6 +160,12 @@ class val _Advertisement
       if (service == "git-receive-pack") and (name == ".have") then
         previous = ""
       elseif (previous != "") and (name == (previous + "^{}")) then
+        // A peeled target can be requested but is not a ref of its own.
+        if (service == "git-upload-pack") and
+          not features.contains("allow-reachable-sha1-in-want")
+        then
+          peeled.push(id)
+        end
         previous = ""
       else
         if names.contains(name) or (names.size() >= _Names.limit()) or
@@ -162,7 +180,7 @@ class val _Advertisement
       line = packets.read()?
     end
     if not packets.done() then error end
-    (names, features, has_shallow)
+    (names, features, has_shallow, peeled)
 
 primitive Discover
   """
@@ -195,9 +213,32 @@ class val Remote
     count commits from the tip and require server support for shallow fetch.
     """
     let id = try refs(name)? else return MissingRef end
+    _fetch(name, id, depth)
+
+  fun fetch_commit(hex: String, depth: U16 = 1)
+    : (Fetch | InvalidRequest | Unsupported)
+  =>
+    """
+    Request an exact commit by its full lowercase nonzero SHA-1 ID.
+    If the ID is absent from the advertised refs and peeled targets,
+    the server must advertise allow-reachable-sha1-in-want.
+    A positive depth requires shallow support. Zero requests the full
+    history. The snapshot has no branch.
+    """
+    if (hex.size() != 40) or (hex == _Names.zero()) then
+      return InvalidRequest
+    end
+    let id =
+      try ObjectId._create(_Hex.decode(hex)?) else return InvalidRequest end
+    _fetch(None, id, depth)
+
+  fun _fetch(name: (String | None), id: ObjectId, depth: U16)
+    : (Fetch | Unsupported)
+  =>
     if (depth > 0) and not _ad.caps.contains("shallow") then
       return Unsupported
     end
+    if (name is None) and not _ad.permits(id) then return Unsupported end
     Fetch._create(name, id, _ad.caps, depth)
 
   fun fetch_all(): (FetchAll | MissingRef) =>
@@ -226,16 +267,16 @@ class val Remote
 
 class val Fetch
   """
-  Send body to git-upload-pack on the repository that advertised this ref.
+  Send body to git-upload-pack on the repository that supplied the refs.
   Use application/x-git-upload-pack-request and Git protocol v0.
   """
   let body: String
-  let _name: String
+  let _name: (String | None)
   let _id: ObjectId
   let _shallow: Bool
 
   new val _create(
-    name: String,
+    name: (String | None),
     id: ObjectId,
     caps: Set[String] val,
     depth: U16)
@@ -247,11 +288,21 @@ class val Fetch
 
   fun finish(response: String): (Snapshot | GitError) =>
     """
-    Read the upload result. Require a complete pack and peel tags to a commit.
+    Read the upload result. For a named ref, peel tags to a commit. For
+    fetch_commit, require the requested object itself to be a commit.
+    Return FetchRejected for a standalone Git ERR packet with a message.
     A missing object on a later path or history lookup fails that lookup.
     """
     try
-      _Read.snapshot(_name, _id, _Upload.read(response, _shallow)?)
+      match \exhaustive\ _Upload.pack(response, _shallow)?
+      | FetchRejected => FetchRejected
+      | let bytes: String =>
+        let store: _Objects = recover val _Pack.read(bytes)? end
+        match \exhaustive\ _name
+        | let name: String => _Read.snapshot(name, _id, store)
+        | None => _Read.snapshot("", _id, store where peel = false)
+        end
+      end
     else
       InvalidData
     end
@@ -282,7 +333,10 @@ class val FetchAll
     A missing object on a later path or history lookup fails that lookup.
     """
     try
-      _Bundle.open(_refs, _Upload.pack(response)?)
+      match \exhaustive\ _Upload.pack(response)?
+      | FetchRejected => FetchRejected
+      | let pack: String => _Bundle.open(_refs, pack)
+      end
     else
       InvalidData
     end
@@ -296,7 +350,11 @@ class val FetchAll
     """
     if _shallow then return Unsupported end
     try
-      let pack = _Upload.pack(response)?
+      let pack =
+        match \exhaustive\ _Upload.pack(response)?
+        | FetchRejected => return FetchRejected
+        | let bytes: String => bytes
+        end
       match \exhaustive\ _Bundle.open(_refs, pack)
       | let repo: Repository => Bundle._create(repo, pack)
       | let err: GitError => err
@@ -334,22 +392,24 @@ primitive _Upload
     out.append("00000009done\n")
     consume out
 
-  fun read(response: String, shallow: Bool = false): _Objects ? =>
-    let bytes = pack(response, shallow)?
-    recover val _Pack.read(bytes)? end
-
-  fun pack(response: String, shallow: Bool = false): String ? =>
+  fun pack(response: String, shallow: Bool = false)
+    : (String | FetchRejected) ?
+  =>
     let packets = _Packets(response)
+    var line = packets.read()?
+    match line
+    | let first: String if first.at("ERR ") =>
+      if (first.size() <= 4) or not packets.done() then error end
+      return FetchRejected
+    end
     if shallow then
       var left: USize = 100_000
-      while true do
-        match \exhaustive\ packets.read()?
-        | None => break
-        | let line: String =>
-          left = left -? 1
-          _Shallow(line)?
-        end
+      while line isnt None do
+        left = left -? 1
+        _Shallow(line as String)?
+        line = packets.read()?
       end
+      line = packets.read()?
     end
-    if (packets.read()? as String) != "NAK" then error end
+    if (line as String) != "NAK" then error end
     packets.rest()

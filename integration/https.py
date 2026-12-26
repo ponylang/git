@@ -56,6 +56,12 @@ def test(root, program, retry_program):
     git("clone", "--quiet", "--bare", ".", "server.git")
     repo = root / "server.git"
 
+    def rpc(service, *args, data=b""):
+        opts = []
+        if mode in ("pin", "pin-full") and case != "no-support":
+            opts = ["-c", "uploadpack.allowReachableSHA1InWant=true"]
+        return git(*opts, service[4:], "--stateless-rpc", *args, ".", data=data)
+
     def advance():
         tip = git("commit-tree", "HEAD^{tree}", "-p", "HEAD", data=b"Concurrent")
         git("update-ref", "refs/heads/main", tip.strip())
@@ -89,7 +95,9 @@ def test(root, program, retry_program):
             if case == "empty":
                 data += b"0000"
             else:
-                data += git(service[4:], "--stateless-rpc", "--advertise-refs", ".")
+                data += rpc(service, "--advertise-refs")
+                if mode in ("pin", "pin-full"):
+                    assert pin not in data
             self.reply(service, "advertisement", data)
 
         def do_POST(self):
@@ -110,7 +118,19 @@ def test(root, program, retry_program):
                     self.send_error(503)
                     return
             else:
-                result = git(service[4:], "--stateless-rpc", ".", data=data)
+                if mode in ("pin", "pin-full"):
+                    options = b" ofs-delta no-progress"
+                    depth = b""
+                    if mode == "pin":
+                        options += b" shallow"
+                        depth = b"000ddeepen 1\n"
+                    line = b"want " + pin + options + b"\n"
+                    want = b"%04x" % (4 + len(line)) + line + depth + b"00000009done\n"
+                    assert data == want, (data, want)
+                if case == "refused":
+                    result = b"0010ERR withheld"
+                else:
+                    result = rpc(service, data=data)
             self.reply(service, "result", result)
 
         def reply(self, service, kind, data):
@@ -203,7 +223,7 @@ def test(root, program, retry_program):
         release = threading.Event()
         context = ctx
 
-        def check(scenario, action, expected, count):
+        def check(scenario, action, expected, count, oid=None):
             nonlocal case, mode, context
             case, mode = scenario, action
             requests.clear()
@@ -212,6 +232,9 @@ def test(root, program, retry_program):
             args = [program, mode, port, idle]
             if case != "untrusted":
                 args.append(wrong if case in ("wrong", "other-root") else cert)
+            if oid is not None:
+                args.append(oid)
+                refs = git("show-ref")
             before = git("show", "HEAD:VERSION")
             cwd = root
             if mode == "bundle":
@@ -229,11 +252,15 @@ def test(root, program, retry_program):
                 case, mode, requests, result
             )
             assert len(requests) == count, (case, mode, requests)
-            if mode == "bundle":
+            if oid is not None:
+                assert b"withheld" not in result.stderr
+                assert refs == git("show-ref")
+            if mode == "bundle" or oid is not None:
                 exchange = [("GET", "/a/r.git/info/refs?service=git-upload-pack"),
                             ("POST", "/a/r.git/git-upload-pack")]
                 assert requests == exchange[:count]
-                assert (cwd / "saved.bundle").exists() == (case == "normal")
+                if mode == "bundle":
+                    assert (cwd / "saved.bundle").exists() == (case == "normal")
             applied = expected in (b"ok", unknown)
             assert git("show", "HEAD:VERSION") == before + (b"!" if applied else b"")
             print("Verified", scenario, action, flush=True)
@@ -265,6 +292,19 @@ def test(root, program, retry_program):
             check("bad-pack", "all", invalid, 2)
             check("307", "all", b"HTTP 307", 1)
             check("post-status", "all", b"HTTP 503", 2)
+            pin = git("rev-parse", "refs/tags/base").strip()
+            git("tag", "-d", "base")
+            bad_id = b"The name, object ID, metadata or file edit is invalid."
+            missing = b"Unsupported capability, object type or format."
+            check("normal", "pin", pin + b" 1", 2, pin)
+            check("normal", "pin-full", pin + b" 1", 2, pin)
+            check("raw", "pin", invalid, 1, b"bad")
+            check("normal", "pin", bad_id, 1, b"bad")
+            check("no-support", "pin", missing, 1, pin)
+            check("refused", "pin", b"The server rejected the fetch.", 2, pin)
+            check("bad-pack", "pin", invalid, 2, pin)
+            check("post-status", "pin", b"HTTP 503", 2, pin)
+            git("tag", "base", pin)
             check("normal", "read", b"full 2", 3)
             check("chunked", "read", b"full 2", 3)
             check("normal", "shallow", b"A required Git object is missing.", 3)
