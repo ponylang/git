@@ -150,7 +150,8 @@ actor Main
         | let proposal: git.Update => _send(env, check, proposal)?
         | let err: git.GitError =>
           env.err.print(err.string())
-          if check or (err isnt git.NoChanges) then env.exitcode(1) end
+          let unchanged = not check and (err is git.NoChanges)
+          env.exitcode(if unchanged then 2 else 1 end)
         end
       | "edit" | "replay" =>
         let edits: Array[git.Edit] =

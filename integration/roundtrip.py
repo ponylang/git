@@ -61,7 +61,7 @@ def exercise(directory, program):
             ["git", *args], cwd=repo, input=data, env=env, timeout=15
         )
 
-    def run(*args, failure=None, cwd=directory, status=0):
+    def run(*args, failure=None, cwd=directory, status=0, diagnostic=None):
         result = subprocess.run(
             [program, *args, "--ponymaxthreads=1"], cwd=cwd, env=env,
             capture_output=True, timeout=15
@@ -70,6 +70,8 @@ def exercise(directory, program):
             assert result.returncode == status, (args, result.stderr)
         else:
             assert result.returncode == 1 and failure in result.stderr, result
+        if diagnostic is not None:
+            assert diagnostic in result.stderr, result
         return result.stdout
 
     def advertise(service, filename):
@@ -452,10 +454,13 @@ def exercise(directory, program):
     for filename in ("api", ".nojekyll/note"):
         assert git("ls-tree", pages, filename).startswith(b"100644 ")
 
+    fetch(pages)
+    assert run("replace", *publish[1:], status=2, diagnostic=b"unchanged") == b""
+    run("check-replace", *publish[1:], failure=b"unchanged")
     fetch(pages, shallow=True)
     assert b"shallow " + second_site.strip() in (directory / "response").read_bytes()
     advertise("receive-pack", "receive.refs")
-    assert run(*publish) == b""
+    assert run(*publish, status=2, diagnostic=b"unchanged") == b""
     run(*publish, "api", "value", failure=b"invalid")
     # A failed seek must not turn a source file into an empty blob.
     status = Path("/proc/self/status")

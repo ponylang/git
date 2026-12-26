@@ -8,7 +8,7 @@ Reads one file over HTTPS at depth one with `Server.fetch` for a ref or `Server.
 
 ## [update](update/)
 
-Reads local repositories with `OpenRepository` and prepares binary requests on Unix from saved messages. Send the output of `pin-want HEX` to Git, save the reply as `response` and run `pin-read HEX PATH` with the original `upload.refs`. Use [`want-refresh`](../README.md#refreshing-a-saved-bundle) to check a trusted bundle and `bundle` to save a combined fetch for offline reads and export, then [list new paths](../README.md#finding-paths-added-by-a-commit) with `bundle-added`. Give `create` (`CreateBranch`) or `replace` (`Snapshot.replace_all_files`) a full branch name and the complete set of repository paths paired with local filenames.
+Reads local repositories with `OpenRepository` and prepares binary requests from saved messages, including `pin-want HEX` for a locked revision. Use [`want-refresh`](../README.md#refreshing-a-saved-bundle) to check a trusted bundle and `bundle` to save a combined fetch for offline reads and export, then [list new paths](../README.md#finding-paths-added-by-a-commit) with `bundle-added`. For [site publication](../README.md#publishing-a-generated-site), reject arguments that start with `--pony` before launch. Give `create` (`CreateBranch`), `replace` or `shallow-replace` (`Snapshot.replace_all_files`) a full branch name followed by the complete set of repository paths paired with local filenames. Both `replace` and `shallow-replace` exit with status 2 for an unchanged site.
 
 ## [retry](retry/)
 
