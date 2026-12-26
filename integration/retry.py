@@ -151,12 +151,12 @@ class Retry:
         self.check_tip()
         print("Verified", steps, "depths", self.depths, "exit", status, flush=True)
 
-    def check_exchange(self, result, status, verify, *, announced=False):
+    def check_exchange(self, result, status, verify, *, pinned=False):
         steps = self.steps
         assert result.returncode == status, (steps, result, self.requests)
         proposed = re.findall(rb"^Proposed ([a-f0-9]{40})$", result.stderr, re.M)
         assert len(proposed) == len(steps), (steps, result)
-        expected = FETCH.copy() if announced else []
+        expected = FETCH.copy() if pinned else []
         for i, action in enumerate(steps):
             expected.extend(FETCH)
             expected.append(DISCOVER)
@@ -222,6 +222,7 @@ class Retry:
 
 class NoteRetry(Retry):
     target = "next-release.md"
+    nested = True
 
     def tree(self):
         """Build a whole expected tree independently of the client."""
@@ -230,8 +231,10 @@ class NoteRetry(Retry):
 
         if not self.files:
             return tree([b"100644 blob " + self.sibling + b"\tsibling\0"])
-        nested = tree([b"100644 blob " + self.sibling + b"\tother.md\0"])
-        rows = [b"040000 tree " + nested + b"\tnested\0"]
+        rows = []
+        if self.nested:
+            nested = tree([b"100644 blob " + self.sibling + b"\tother.md\0"])
+            rows.append(b"040000 tree " + nested + b"\tnested\0")
         ids = {}
         for name, (mode, data) in self.files.items():
             if data not in ids:
@@ -362,22 +365,51 @@ class NoteRetry(Retry):
                          diagnostic=invalid)
 
 
-class RotationRetry(NoteRetry):
-    source = "refs/tags/published"
+class PinnedRetry(NoteRetry):
+    def incomplete(self, ref, commit):
+        trees = self.git("rev-parse", ref + "^{tree}", ref + ":.release-notes")
+        pack = self.git("pack-objects", "--stdout", data=commit + b"\n" + trees)
+        return b"00000008NAK\n" + pack
 
     def post(self, service, data):
-        if service == "git-upload-pack" and not self.read_announcement:
-            assert data == single_want(self.announced, 1), data
-            self.read_announcement = True
+        if service == "git-upload-pack" and not self.read_pin:
+            assert data == single_want(self.pin, 1), data
+            self.read_pin = True
             if self.change == "partial":
-                trees = self.git("rev-parse", self.source + "^{tree}",
-                                 self.source + ":.release-notes")
-                pack = self.git("pack-objects", "--stdout", data=self.announced + b"\n" + trees)
-                return b"00000008NAK\n" + pack
+                return self.incomplete(self.source, self.pin)
             if self.change == "refused":
                 return b"0010ERR withheld"
             return self.git("upload-pack", "--stateless-rpc", ".", data=data)
         return super().post(service, data)
+
+    def start(self, steps, change):
+        self.steps, self.index = steps, -1
+        self.pending, self.fail_depth, self.descendants = None, 0, 0
+        self.depths, self.posts = [], {}
+        self.change, self.read_pin = change, False
+
+    def save_pin(self):
+        self.publish()
+        self.pin = self.tip
+        self.git("update-ref", self.source, self.pin)
+
+    def check_pinned(self, result, status, verify, diagnostic, failed_source, prefix):
+        assert self.read_pin and self.requests[:2] == FETCH, result
+        assert self.git("rev-parse", self.source).strip() == self.pin
+        if diagnostic:
+            assert diagnostic in result.stderr, result
+        assert (prefix in result.stderr) == failed_source
+        if failed_source:
+            assert b"Proposed " not in result.stderr
+            assert result.returncode == 1 and not result.stdout, result
+            assert self.requests == FETCH and not self.posts
+        else:
+            self.check_exchange(result, status, verify, pinned=True)
+        self.check_tip()
+
+
+class RotationRetry(PinnedRetry):
+    source = "refs/tags/published"
 
     def advance(self, remove=False):
         if self.change == "race":
@@ -395,20 +427,15 @@ class RotationRetry(NoteRetry):
 
     def rotate(self, steps, status=0, change=None, verify=(), diagnostic=None,
                version="1.2.3"):
-        self.steps, self.index = steps, -1
-        self.pending, self.fail_depth, self.descendants = None, 0, 0
-        self.depths, self.posts = [], {}
+        self.start(steps, change)
         self.archive = version + ".md"
-        self.change, self.read_announcement = change, False
         self.files = {"keep.md": (b"100644", b"unchanged")}
         if change == "no-directory":
             self.files = {}
         elif change != "missing-source":
             mode = b"100755" if change == "mode-source" else b"100644"
             self.files[self.target] = (mode, b"" if change == "empty" else ORIGINAL)
-        self.publish()
-        self.announced = self.tip
-        self.git("update-ref", self.source, self.announced)
+        self.save_pin()
         if change == "newer":
             self.files[self.target] = (b"100644", b"next release")
         elif change == "mode":
@@ -421,23 +448,13 @@ class RotationRetry(NoteRetry):
         self.files["new.md"] = (b"100644", b"late addition")
         self.publish(self.tip)
 
-        args = ["version=" + version, "announced=" + self.announced.decode()]
+        args = ["version=" + version, "announced=" + self.pin.decode()]
         result = self.run(self.args + args)
-        assert self.read_announcement and self.requests[:2] == FETCH, result
         assert b"next release" not in result.stdout + result.stderr
-        assert self.git("rev-parse", self.source).strip() == self.announced
-        if diagnostic:
-            assert diagnostic in result.stderr, result
         failed_source = change in ("partial", "refused", "mode-source", "missing-source",
                                    "no-directory")
-        assert (b"Cannot read the announced draft." in result.stderr) == failed_source
-        if failed_source:
-            assert b"Proposed " not in result.stderr
-            assert result.returncode == 1 and not result.stdout, result
-            assert self.requests == FETCH and not self.posts
-        else:
-            self.check_exchange(result, status, verify, announced=True)
-        self.check_tip()
+        self.check_pinned(result, status, verify, diagnostic, failed_source,
+                          b"Cannot read the announced draft.")
         print("Verified rotation", steps, change, status, flush=True)
 
     def exercise(self):
@@ -470,3 +487,107 @@ class RotationRetry(NoteRetry):
             self.rotate([], 1, change, diagnostic=b"path does not exist")
         for change in ("mode", "mode-source"):
             self.rotate([], 1, change, diagnostic=b"edit is invalid")
+
+
+class RemovalRetry(PinnedRetry):
+    source = "refs/tags/event"
+
+    def post(self, service, data):
+        if service == "git-upload-pack" and self.read_pin and self.change == "branch-pack":
+            assert data == single_want(self.tip, 1)
+            self.depths.append(1)
+            return self.incomplete(BRANCH, self.tip)
+        return super().post(service, data)
+
+    def advance(self, remove=False):
+        if remove:
+            del self.files[self.names[-1]]
+        elif self.change == "race":
+            self.files[self.names[-1]] = (b"100755", b"later edit")
+        else:
+            self.files[self.target] = (b"100644", b"later draft")
+        self.publish(self.tip)
+
+    def applied(self, proposed):
+        assert self.git("show", "-s", "--format=%P", proposed).strip() == self.tip
+        for name in self.names:
+            del self.files[name]
+        self.tip = proposed
+        self.check_tip()
+
+    def remove(self, steps, status=0, change=None, verify=(), diagnostic=None):
+        self.start(steps, change)
+        self.names = ["a.md"] if change in ("one", "partial", "branch-pack") else ["a.md", "z.md"]
+        self.files = {"a.md": (b"100644", b""), "z.md": (b"100755", ORIGINAL)}
+        self.nested = change != "last"
+        if self.nested:
+            self.files["skip.md"] = (b"100644", b"keep")
+            self.files["1.2.3.md"] = (b"100644", b"archive")
+            if change != "absent-draft":
+                self.files[self.target] = (b"100755", b"draft")
+        if change == "many":
+            for i in range(98):
+                name = str(i) + ".md"
+                self.files[name] = (b"100644", b"more")
+                self.names.append(name)
+        elif change == "missing-source":
+            del self.files["z.md"]
+        elif change == "link-source":
+            self.files["z.md"] = (b"120000", b"skip.md")
+        branch = self.files
+        if change == "no-source-dir":
+            self.files = {}
+        self.save_pin()
+        self.files = branch
+        if change == "no-branch-dir":
+            self.files = {}
+        elif change in ("link-source", "missing-source"):
+            self.files["z.md"] = (b"100755", ORIGINAL)
+        elif change == "newer":
+            self.files["z.md"] = (b"100755", b"later edit")
+        elif change == "mode":
+            self.files["z.md"] = (b"100644", ORIGINAL)
+        elif change == "link":
+            self.files["z.md"] = (b"120000", b"skip.md")
+        self.publish(self.tip)
+        args = ["event=" + self.pin.decode(), *("note=" + name for name in self.names)]
+        result = self.run(self.args + args)
+        assert b"later edit" not in result.stdout + result.stderr
+        failed_source = change in ("partial", "refused", "link-source", "missing-source",
+                                   "no-source-dir")
+        self.check_pinned(result, status, verify, diagnostic, failed_source,
+                          b"Cannot read the notes at the event commit.")
+        print("Verified removal", steps, change, status, flush=True)
+
+    def exercise(self):
+        self.args[1] = "--push-remove-notes"
+        pin = "event=" + "1" * 40
+        note = "note=a.md"
+        for args in ([pin], [note], ["event=" + "0" * 40, note],
+                     ["event=" + "A" * 40, note], ["id=" + "1" * 40, note],
+                     [pin, "note=next-release.md"], [pin, "note=1.2.3.md"],
+                     [pin, "note=x/a.md"], [pin, note, note],
+                     [pin, *("note=%d.md" % i for i in range(101))]):
+            result = self.run(self.args + args)
+            assert not self.requests and result.returncode == 1 and not result.stdout, result
+            if args == [note]:
+                assert b"Supply event=HEX" in result.stderr, result
+        for change in (None, "one", "many", "last", "absent-draft"):
+            self.remove(["ok"], change=change)
+        for action in ("stale", "reject", "race"):
+            self.remove([action, "ok"])
+        self.remove(["drop"], verify=[2])
+        self.remove(["absent"], 2, verify=[2])
+        conflict = b"The branch or an edited path changed."
+        self.remove(["race"], 1, "race", [1], conflict)
+        self.remove(["stale"], 1, "race", [1], conflict)
+        self.remove(["remove"], 1, diagnostic=b"path does not exist")
+        for change in ("mode", "newer"):
+            self.remove([], 1, change, diagnostic=conflict)
+        for change in ("link", "link-source"):
+            self.remove([], 1, change, diagnostic=b"edit is invalid")
+        for change in ("missing-source", "no-source-dir", "no-branch-dir"):
+            self.remove([], 1, change, diagnostic=b"path does not exist")
+        self.remove([], 1, "refused", diagnostic=b"server rejected the fetch")
+        for change in ("partial", "branch-pack"):
+            self.remove([], 1, change, diagnostic=b"object is missing")

@@ -3,13 +3,15 @@ use "collections"
 use git = "../../git"
 
 primitive _ReadNotes
-  fun apply(args: Array[String] val, stop: USize): (_Notes | String) ? =>
-    if (stop < 7) or (stop > 106) then
+  fun apply(args: Array[String] val, start: USize, stop: USize)
+    : (Array[String] val | String) ?
+  =>
+    if (stop <= start) or (stop > (start + 100)) then
       return "Supply 1 to 100 notes with note=NAME.md."
     end
     let names = recover iso Array[String] end
     let seen = Set[String]
-    for i in Range[USize].till(6, stop) do
+    for i in Range[USize].till(start, stop) do
       let arg = args(i)?
       if not arg.at("note=") then return "Use note=NAME.md for each note." end
       let name = arg.trim(5)
@@ -30,7 +32,17 @@ primitive _ReadNotes
       seen.set(name)
       names.push(name)
     end
-    _Notes(consume names)
+    consume names
+
+primitive _NoteFiles
+  fun apply(snapshot: git.Snapshot): (Map[String, git.Entry] | git.GitError) =>
+    match \exhaustive\ snapshot.entries(".release-notes")
+    | let entries: Array[git.Entry] val =>
+      let files = Map[String, git.Entry](entries.size())
+      for entry in entries.values() do files(entry.name) = entry end
+      files
+    | let err: git.GitError => err
+    end
 
 class val _Notes
   let _names: Array[String] val
@@ -40,12 +52,9 @@ class val _Notes
   fun apply(snapshot: git.Snapshot, author: git.Signature)
     : (git.Update | git.GitError)
   =>
-    let files: Map[String, git.Entry] =
-      match \exhaustive\ snapshot.entries(".release-notes")
-      | let entries: Array[git.Entry] val =>
-        let map = Map[String, git.Entry](entries.size())
-        for entry in entries.values() do map(entry.name) = entry end
-        map
+    let files =
+      match \exhaustive\ _NoteFiles(snapshot)
+      | let found: Map[String, git.Entry] => found
       | let err: git.GitError => return err
       end
     let destination = "next-release.md"
