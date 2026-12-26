@@ -139,24 +139,40 @@ class val Snapshot
     """
     List a directory in Git order. Omit the path for the root.
     """
-    if path == "" then return _entries(_root) end
-    match \exhaustive\ _lookup(path)
-    | let e: Entry =>
-      if e.mode != "40000" then return InvalidRequest end
-      try _entries(e.id._raw()?) else InvalidData end
+    match \exhaustive\ _directory(path)
+    | let id: String => _entries(id)
     | let err: GitError => err
     end
 
-  fun _entries(raw: String): (Array[Entry] val | GitError) =>
-    if not _objects.contains(raw) then return MissingObject end
-    try _Tree(_objects(raw)?)? else InvalidData end
+  fun _directory(path: String, budget: USize = USize.max_value())
+    : (String | GitError)
+  =>
+    if path == "" then return _root end
+    match \exhaustive\ _lookup(path, budget)
+    | let e: Entry =>
+      if e.mode != "40000" then return InvalidRequest end
+      try e.id._raw()? else InvalidData end
+    | let err: GitError => err
+    end
 
-  fun _lookup(path: String): (Entry | GitError) =>
+  fun _entries(raw: String, remaining: USize = _Tree.limit())
+    : (Array[Entry] val | GitError)
+  =>
+    if not _objects.contains(raw) then return MissingObject end
+    try _Tree(_objects(raw)?, remaining.min(_Tree.limit()))?
+    else InvalidData
+    end
+
+  fun _lookup(path: String, budget: USize = USize.max_value())
+    : (Entry | GitError)
+  =>
+    var remaining = budget
     let parts = try _Path.parts(path)? else return InvalidRequest end
     var tree = _root
     for (i, part) in parts.pairs() do
-      match \exhaustive\ _entries(tree)
+      match \exhaustive\ _entries(tree, remaining)
       | let list: Array[Entry] val =>
+        remaining = remaining - list.size()
         var found = false
         for e in list.values() do
           if e.name == part then
@@ -376,14 +392,43 @@ class val Snapshot
     FileRead, FileWrite and FileChmod.
     ExportFailed can leave a partial directory. Never reuse that directory.
     """
+    ifdef linux then _export(_root, destination) else Unsupported end
+
+  fun export_directory(path: String, destination: FilePath)
+    : (None | GitError)
+  =>
+    """
+    Export the contents of one directory on case-sensitive Linux.
+    Supply a nonempty repository-relative path without a trailing slash
+    or backslashes. Use export_to for the whole tree. Return InvalidRequest
+    for a bad path or a leaf and MissingPath for an absent directory.
+
+    The destination, permissions and failure rules match export_to.
+    To find the directory, the method reads up to 100,000 entries
+    across all ancestor directories.
+    Export limits apply from the selected directory. A link or submodule
+    inside it prevents export. Export does not require objects used only
+    by sibling paths.
+    """
     ifdef linux then
-      let plan = _Export(_objects)
-      let result = plan.collect(_root)
-      if result isnt None then return result end
-      plan.write(destination)
+      if (path == "") or (path.size() > _Path.max_bytes()) or
+        path.contains("\\")
+      then
+        return InvalidRequest
+      end
+      match \exhaustive\ _directory(path, _Tree.limit())
+      | let id: String => _export(id, destination)
+      | let err: GitError => err
+      end
     else
       Unsupported
     end
+
+  fun _export(id: String, destination: FilePath): (None | GitError) =>
+    let plan = _Export(_objects)
+    let result = plan.collect(id)
+    if result isnt None then return result end
+    plan.write(destination)
 
   fun replay(
     original: Snapshot,

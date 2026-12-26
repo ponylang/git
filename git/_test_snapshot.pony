@@ -267,3 +267,98 @@ class \nodoc\ iso _TestExport is UnitTest
     h.assert_true(temp.join("empty")?.exists())
     h.assert_true(folders.export_to(temp.join("dirs", dirs)?) is None)
     h.assert_true(temp.join("dirs/dir")?.exists())
+
+class \nodoc\ iso _TestExportDirectory is UnitTest
+  fun name(): String => "git/export-directory"
+
+  fun apply(h: TestHelper) ? =>
+    let data = _Object(3, "payload")?
+    let files = _Object(2, "100644 file\x00" + data.id)?
+    let link = _Object(2, "120000 link\x00" + data.id)?
+    let module' = _Object(2, "160000 module\x00" + data.id)?
+    let slash = _Object(2, "100644 a\\b\x00" + data.id)?
+    let parent =
+      _Object(2, "40000 child\x00" + files.id + "100644 extra\x00" + data.id)?
+    let invalid = _Object(2, "not a tree listing")?
+    let absent = _Object(2, "")?
+    let items: String =
+      "40000 a\\b\x00" + files.id + "40000 bad\x00" + invalid.id +
+      "40000 dir\x00" + files.id + "40000 link\x00" + link.id +
+      "40000 missing\x00" + absent.id + "40000 module\x00" + module'.id +
+      "40000 parent\x00" + parent.id + "40000 slash\x00" + slash.id
+    let tree = _Object(2, items)?
+    let head = _Fixture.commit(tree, [], "choose")?
+    let list: Array[_Object] val =
+      recover val
+        [head; tree; parent; data; files; link; module'; slash; invalid]
+      end
+    let s = _Fixture.snapshot(head, list)?
+    h.assert_eq[String](files.id, s._directory("parent/child", 10) as String)
+    h.assert_true(s._directory("parent/child", 9) is InvalidData)
+    let listing = s.entries("a\\b") as Array[Entry] val
+    h.assert_eq[String]("file", listing(0)?.name)
+    h.assert_true(s.entries("unknown") is MissingPath)
+    h.assert_true(s.entries("dir/file") is InvalidRequest)
+    let temp = FilePath.mkdtemp(FileAuth(h.env.root), "tmp.git.")?
+    try
+      let dest = temp.join("chosen")?
+      ifdef linux then
+        for path in
+          [ ""; "/dir"; "dir/"; "dir//nested"; "dir/.."; "."; "a\\b"
+            "dir/file"; "dir/file/x"; "link/link"; "link/link/x"
+            "module/module"].values()
+        do
+          h.assert_true(s.export_directory(path, dest) is InvalidRequest, path)
+        end
+        for path in ["link"; "module"; "slash"].values() do
+          h.assert_true(s.export_directory(path, dest) is Unsupported, path)
+        end
+        h.assert_true(s.export_directory("bad", dest) is InvalidData)
+        h.assert_true(s.export_directory("unknown", dest) is MissingPath)
+        h.assert_true(s.export_directory("missing", dest) is MissingObject)
+        h.assert_true(s.export_directory("missing/x", dest) is MissingObject)
+        let rights = recover val FileCaps .> all() .> unset(FileChmod) end
+        let limited = temp.join("chosen", rights)?
+        h.assert_true(s.export_directory("dir", limited) is ExportFailed)
+        h.assert_false(dest.exists())
+        h.assert_true(s.export_directory("dir", dest) is None)
+        h.assert_true(dest.join("file")?.exists())
+        h.assert_true(s.export_directory("dir", dest) is ExportFailed)
+      else
+        h.assert_true(s.export_directory("dir", dest) is Unsupported)
+        h.assert_false(dest.exists())
+      end
+    then
+      h.assert_true(temp.remove())
+    end
+
+class \nodoc\ iso _TestSelectedDepth is UnitTest
+  fun name(): String => "git/export-depth"
+
+  fun apply(h: TestHelper) ? =>
+    ifdef linux then
+      let data = _Object(3, "")?
+      var root = _Object(2, "100644 empty\x00" + data.id)?
+      let list = recover iso [data; root] end
+      var path = "a"
+      var level: USize = 0
+      while level < 64 do
+        if level > 0 then path = path + "/a" end
+        root = _Object(2, "40000 a\x00" + root.id)?
+        list.push(root)
+        level = level + 1
+      end
+      let head = _Fixture.commit(root, [], "deep")?
+      list.push(head)
+      let s = _Fixture.snapshot(head, consume list)?
+      let temp = FilePath.mkdtemp(FileAuth(h.env.root), "tmp.git.")?
+      try
+        let dest = temp.join("last")?
+        h.assert_true(s.export_to(dest) is Unsupported)
+        h.assert_false(dest.exists())
+        h.assert_true(s.export_directory(path, dest) is None)
+        h.assert_true(dest.join("empty")?.exists())
+      then
+        h.assert_true(temp.remove())
+      end
+    end

@@ -129,7 +129,7 @@ actor Main
       let snapshot = result as git.Snapshot
       match op
       | "export" | "limited-export" =>
-        _export(env, snapshot, op == "export")?
+        _export(env, snapshot, args(3)?, op == "export")
       | "read" => env.out.write(snapshot.file(args(3)?) as String)
       | "pin-info" =>
         env.out.print(snapshot.tip.hex + " " + snapshot.commit.hex)
@@ -209,7 +209,8 @@ actor Main
       end
     let result =
       match op
-      | "bundle-id" | "bundle-export" | "bundle-added" => saved.at_id(name)
+      | "bundle-id" | "bundle-export" | "bundle-export-dir" | "bundle-added" =>
+        saved.at_id(name)
       else saved.snapshot(name)
       end
     match \exhaustive\ result
@@ -238,7 +239,17 @@ actor Main
         | let bytes: String => env.out.write(bytes)
         | let err: git.GitError => _fail(env, err)
         end
-      | "bundle-export" => _export(env, view, true)?
+      | "bundle-export" => _export(env, view, env.args(3)?, true)
+      | "bundle-export-dir" =>
+        let args = env.args
+        if (args.size() != 5) or (args(1)? != op) or
+          not args(3)?.at("dir=") or not args(4)?.at("out=") or
+          (args(4)?.size() == 4) or (view.commit.hex != name)
+        then
+          _fail(env, git.InvalidRequest)
+          return
+        end
+        _export(env, view, args(4)?.trim(4), true, args(3)?.trim(4))
       else error
       end
     end
@@ -247,7 +258,13 @@ actor Main
     env.err.print(err.string())
     env.exitcode(1)
 
-  fun _export(env: Env, snapshot: git.Snapshot, chmod: Bool) ? =>
+  fun _export(
+    env: Env,
+    snapshot: git.Snapshot,
+    output: String,
+    chmod: Bool,
+    directory: (String | None) = None)
+  =>
     let caps =
       recover val
         let rights: FileCaps = FileCaps
@@ -260,11 +277,15 @@ actor Main
         if chmod then rights.set(FileChmod) end
         rights
       end
-    let dest = FilePath(FileAuth(env.root), env.args(3)?, caps)
-    match snapshot.export_to(dest)
-    | let err: git.GitError =>
-      env.err.print(err.string())
-      env.exitcode(1)
+    let dest = FilePath(FileAuth(env.root), output, caps)
+    let result =
+      match \exhaustive\ directory
+      | let path: String => snapshot.export_directory(path, dest)
+      | None => snapshot.export_to(dest)
+      end
+    match \exhaustive\ result
+    | None => None
+    | let err: git.GitError => _fail(env, err)
     end
 
   fun _files(env: Env): Array[git.Put] ? =>
