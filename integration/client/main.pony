@@ -40,6 +40,24 @@ actor Main
           credentials,
           args(3)?.u64()?,
           roots)?
+      if (mode == "pack-full") or (mode == "pack-commit-full") then
+        let done =
+          {(result: (git.PackedSnapshot | https.Failure))
+            (client: Main tag = this)
+          =>
+            client._save_pack(env, result)
+          } val
+        if mode == "pack-full" then
+          server.fetch_pack(args(5)?, done, 0)
+        else
+          server.fetch_commit_pack(args(5)?, done, 0)
+        end
+        return
+      end
+      if mode == "--pack" then
+        fetch.SavePack(env, server, 5)
+        return
+      end
       if mode == "--added" then
         fetch.AddedPaths(env, server, 5)
         return
@@ -163,14 +181,25 @@ actor Main
         return
       end
       let name = if mode == "missing" then "HEADLESS" else "refs/heads/main" end
-      server.fetch(
-        name,
+      let done =
         {(result: (git.Snapshot | https.Failure))(client: Main tag = this) =>
           client._received(env, server, result, mode)
-        } val,
-        if mode == "shallow" then 1 else 0 end)
+        } val
+      if mode == "shallow" then
+        server.fetch(name, done, 1)
+      else
+        server.fetch(name, done)
+      end
     else
       env.exitcode(2)
+    end
+
+  be _save_pack(env: Env, result: (git.PackedSnapshot | https.Failure)) =>
+    match \exhaustive\ result
+    | let saved: git.PackedSnapshot => SaveSnapshot(env, saved)
+    | let err: https.Failure =>
+      env.err.print(err.string())
+      env.exitcode(1)
     end
 
   be _save(env: Env, result: (git.Bundle | https.Failure)) =>

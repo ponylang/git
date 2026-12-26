@@ -18,6 +18,7 @@ actor \nodoc\ Main is TestList
     test(_TestIndexedTree)
     test(_TestPinRequest)
     test(_TestPinFinish)
+    test(_TestPackedSnapshot)
     test(_TestBatchValidation)
     test(_TestBatchWants)
     test(_TestBatchOrder)

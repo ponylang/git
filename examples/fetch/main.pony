@@ -28,6 +28,10 @@ actor Main
           } val)
         return
       end
+      if args(3)? == "--pack" then
+        SavePack(env, server, 4)
+        return
+      end
       if args(3)? == "--added" then
         AddedPaths(env, server, 4)
         return
