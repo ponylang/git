@@ -1,0 +1,190 @@
+use "collections"
+
+type Edit is (Put | Remove)
+  """
+  A file change relative to the root of a snapshot.
+  """
+
+class val Put
+  """
+  Insert or replace a regular file. Keep the executable bit on existing
+  files. New files have mode 100644.
+  """
+  let path: String
+  let data: String
+
+  new val create(path': String, data': String) =>
+    """
+    Supply a slash-separated path and the exact bytes to commit.
+    """
+    path = path'
+    data = data'
+
+class val Remove
+  """
+  Remove an existing regular or executable file.
+  """
+  let path: String
+
+  new val create(path': String) =>
+    """
+    Supply the slash-separated path to remove.
+    """
+    path = path'
+
+class val Signature
+  """
+  Author and committer identity for a commit, or tagger for an annotated tag.
+  """
+  let _line: String
+
+  new val create(name: String, email: String, seconds: U64) ? =>
+    """
+    Use seconds since the Unix epoch in UTC. Limit each field to 1024
+    bytes. Reject empty fields, leading or trailing spaces, control
+    bytes and angle brackets.
+    """
+    for field in [name; email].values() do
+      if (field.size() == 0) or (field.size() > 1024) or field.at(" ") or
+        _Suffix(field, " ")
+      then
+        error
+      end
+      for c in field.values() do
+        if (c < 32) or (c == 127) or (c == '<') or (c == '>') then error end
+      end
+    end
+    _line = name + " <" + email + "> " + seconds.string() + " +0000\n"
+
+  fun _format(): String => _line
+
+class _Changes
+  embed nodes: Map[String, (Edit | _Changes)] = Map[String, (Edit | _Changes)]
+
+  fun ref add(edit: Edit) ? =>
+    let path =
+      match \exhaustive\ edit
+      | let p: Put => p.path
+      | let r: Remove => r.path
+      end
+    let parts = _Path.parts(path)?
+    var dir = this
+    for (i, part) in parts.pairs() do
+      if (i + 1) == parts.size() then
+        if dir.nodes.contains(part) then error end
+        dir.nodes(part) = edit
+      else
+        if not dir.nodes.contains(part) then dir.nodes(part) = _Changes end
+        dir = dir.nodes(part)? as _Changes
+      end
+    end
+
+class _TreeReader
+  var failure: GitError = InvalidRequest
+  var _budget: USize = 134_217_728
+
+  fun ref entries(store: _Objects, raw: String): Map[String, Entry] ? =>
+    let items = Map[String, Entry]
+    if raw != "" then
+      failure = MissingObject
+      let tree = store(raw)?
+      failure = InvalidData
+      _budget = _budget -? tree.body.size()
+      for entry in _Tree(tree)?.values() do items(entry.name) = entry end
+      failure = InvalidRequest
+    end
+    items
+
+class _Builder
+  let _reader: _TreeReader
+  let _old: _Objects
+  embed _seen: Set[String] = Set[String]
+  embed _new: Array[_Object] = Array[_Object]
+  var _budget: USize = 67_108_864
+
+  new create(objects: _Objects, reader: _TreeReader) =>
+    _old = objects
+    _reader = reader
+
+  fun ref _save(kind: U8, data: String): String ? =>
+    _budget = _budget -? data.size()
+    let obj = _Object(kind, data)?
+    if not _seen.contains(obj.id) then
+      _seen.set(obj.id)
+      _new.push(obj)
+    end
+    obj.id
+
+  fun ref tree(raw: String, changes: _Changes): String ? =>
+    let entries = _reader.entries(_old, raw)?
+    for (name, change) in changes.nodes.pairs() do
+      let previous = try entries(name)? else None end
+      match \exhaustive\ change
+      | let sub: _Changes =>
+        var before: String = ""
+        if not (previous is None) then
+          let e = previous as Entry
+          if e.mode != "40000" then error end
+          before = e.id._raw()?
+        end
+        let after = tree(before, sub)?
+        if after == "" then
+          entries.remove(name)?
+        else
+          entries(name) = Entry._create(name, "40000", after)
+        end
+      | let edit: Edit =>
+        var mode: String = "100644"
+        if not (previous is None) then
+          mode = (previous as Entry).mode
+          if (mode != "100644") and (mode != "100755") then error end
+        end
+        match \exhaustive\ edit
+        | let put: Put =>
+          entries(name) = Entry._create(name, mode, _save(3, put.data)?)
+        | let remove: Remove => entries.remove(name)?
+        end
+      end
+    end
+    if entries.size() > _Tree.limit() then error end
+    if entries.size() == 0 then return "" end
+    // Git compares directory names as if they ended in a slash.
+    let keys = Array[String](entries.size())
+    var bytes: USize = 0
+    for e in entries.values() do
+      bytes = bytes +? (e.name.size() + e.mode.size() + 22)
+      if bytes > _budget then error end
+      keys.push(e._key())
+    end
+    let body = recover iso String(bytes) end
+    for key in Sort[Array[String], String](keys).values() do
+      let name =
+        if _Suffix(key, "/") then key.trim(0, key.size() - 1) else key end
+      let e = entries(name)?
+      body.append(e.mode)
+      body.push(' ')
+      body.append(name)
+      body.push(0)
+      body.append(e.id._raw()?)
+    end
+    _save(2, consume body)?
+
+  fun ref build(
+    branch: String,
+    parent: ObjectId,
+    root: String,
+    message: String,
+    author: Signature)
+    : Update ?
+  =>
+    let tree_id = if root == "" then _save(2, "")? else root end
+    let who = author._format()
+    let header: String =
+      "tree " + _Hex(tree_id) + "\nparent " + parent.hex + "\nauthor " +
+      who + "committer " + who + "\n"
+    if (header.size() + message.size()) > _budget then error end
+    let body: String = header + message
+    let next = ObjectId._create(_save(1, body)?)
+    let list = recover iso Array[_Object] end
+    for obj in _new.values() do list.push(obj) end
+    Update._create(branch, parent, next, _WritePack(consume list)?)
