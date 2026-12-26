@@ -140,6 +140,17 @@ class val Server
     """
     Discover and fetch a ref. Depth zero requests all history.
     """
+    fetch_pack(name, _snapshot(done), depth)
+
+  fun val fetch_pack(
+    name: String,
+    done: {((git.PackedSnapshot | Failure))} val,
+    depth: U16 = 1)
+  =>
+    """
+    Fetch a ref and retain the pack for ReadPack. Unlike fetch, this
+    method defaults to depth one. Use zero for all available history.
+    """
     _fetch(
       {(remote: git.Remote): (git.Fetch | git.GitError) =>
         remote.fetch(name, depth)
@@ -155,6 +166,17 @@ class val Server
     Fetch an exact commit by full lowercase ID. Default to depth one.
     Zero requests the full history. Discovery runs before validation.
     An invalid ID or missing capability prevents the upload request.
+    """
+    fetch_commit_pack(hex, _snapshot(done), depth)
+
+  fun val fetch_commit_pack(
+    hex: String,
+    done: {((git.PackedSnapshot | Failure))} val,
+    depth: U16 = 1)
+  =>
+    """
+    Fetch an exact commit and retain the pack for ReadPack. This
+    method defaults to depth one. Use zero for all available history.
     """
     _fetch(
       {(remote: git.Remote): (git.Fetch | git.GitError) =>
@@ -196,9 +218,19 @@ class val Server
         end
       } val)
 
+  fun _snapshot(done: {((git.Snapshot | Failure))} val)
+    : {((git.PackedSnapshot | Failure))} val
+  =>
+    {(result: (git.PackedSnapshot | Failure)) =>
+      match \exhaustive\ result
+      | let saved: git.PackedSnapshot => done(saved.snapshot)
+      | let err: Failure => done(err)
+      end
+    } val
+
   fun val _fetch(
     select: {(git.Remote): (git.Fetch | git.GitError)} val,
-    done: {((git.Snapshot | Failure))} val)
+    done: {((git.PackedSnapshot | Failure))} val)
   =>
     discover(
       {(result: (git.Remote | Failure))(server = this) =>
@@ -212,13 +244,16 @@ class val Server
         end
       } val)
 
-  fun _upload(fetch': git.Fetch, done: {((git.Snapshot | Failure))} val) =>
+  fun _upload(
+    fetch': git.Fetch,
+    done: {((git.PackedSnapshot | Failure))} val)
+  =>
     _request(
       "git-upload-pack",
       fetch'.body,
       {(result: (String | Failure)) =>
         match \exhaustive\ result
-        | let body: String => done(fetch'.finish(body))
+        | let body: String => done(fetch'.finish_pack(body))
         | let err: Failure => done(err)
         end
       } val)

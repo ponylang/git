@@ -222,3 +222,62 @@ class \nodoc\ iso _TestShallowLimit is UnitTest
     let view = request.finish(response) as Snapshot
     h.assert_eq[String](hex, view.commit.hex)
     h.assert_true(request.finish(boundary + response) is InvalidData)
+
+class \nodoc\ iso _TestPackedSnapshot is UnitTest
+  fun name(): String => "git/packed-snapshot"
+
+  fun apply(h: TestHelper) ? =>
+    let file = _Object(3, "locked")?
+    let root = _Object(2, "100644 path\x00" + file.id)?
+    let older = _Fixture.commit(root, [], "parent")?
+    let tip = _Fixture.commit(root, [older], "current")?
+    let hex = _Hex(tip.id)
+    let tagobj = _Object(4, "object " + hex + "\ntype commit\ntag v1\n\nv1")?
+    let tag_id = _Hex(tagobj.id)
+    let refname = "refs/tags/v1"
+    let branch = "refs/heads/main"
+    let ad = _Packet(hex + " " + branch + "\x00shallow\n")
+    let remote =
+      Discover.upload(ad + _Packet(tag_id + " " + refname) + "0000") as Remote
+    let pack = _WritePack(recover val [file; root; tip; tagobj] end)?
+    let full: String = "0008NAK\n" + pack
+    let shallow: String = _Packet("shallow " + hex + "\n") + "0000" + full
+    let user = Signature("CI", "ci@example.org", 1)?
+    let edit = Put("path", "new")
+    for depth in [as U16: 0; 1].values() do
+      let response = if depth == 1 then shallow else full end
+      let named = remote.fetch(branch, depth) as Fetch
+      let tagged = remote.fetch(refname, depth) as Fetch
+      let pin = remote.fetch_commit(hex, depth) as Fetch
+      let wrong = remote.fetch_commit(tag_id, depth) as Fetch
+      h.assert_true(wrong.finish_pack(response) is Unsupported)
+      for request in [named; tagged; pin].values() do
+        let result = request.finish_pack(response) as PackedSnapshot
+        h.assert_eq[String](pack, result.pack)
+        let view = result.snapshot
+        let expected =
+          if request is named then branch
+          elseif request is tagged then refname
+          else ""
+          end
+        let tip_id = if request is tagged then tag_id else hex end
+        h.assert_eq[String](expected, view.name)
+        h.assert_eq[String](tip_id, view.tip.hex)
+        h.assert_eq[String](hex, view.commit.hex)
+        h.assert_eq[String]("locked", view.file("path") as String)
+        let saved = ReadPack(result.pack, view.commit.hex) as Snapshot
+        h.assert_eq[String]("", saved.name)
+        h.assert_eq[String](hex, saved.commit.hex)
+        h.assert_eq[String]("locked", saved.file("path") as String)
+        h.assert_true(saved.additions() is MissingObject)
+        h.assert_true(saved.edit([edit], user, "x") is InvalidRequest)
+        h.assert_true(request.finish_pack(response + "x") is InvalidData)
+        h.assert_true(request.finish_pack(_Packet("ERR no")) is FetchRejected)
+      end
+      let now = (named.finish_pack(response) as PackedSnapshot).snapshot
+      let updated = now.edit([edit], user, "x") as Update
+      h.assert_eq[String](branch, updated.name)
+      let prefix: String = response.trim(0, response.size() - pack.size())
+      let missing: String = prefix + _WritePack(recover val [tip] end)?
+      h.assert_true(pin.finish_pack(missing) is MissingObject)
+    end

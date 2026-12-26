@@ -61,10 +61,12 @@ def test(root, program, retry_program):
     batch_modes = {"batch": 1, "batch-full": 0, "--added": 2}
     batch_ids = []
     private_uploads = []
+    pack_uploads = []
+    pack_modes = {"--pack", "pack-commit-full", "pack-full"}
 
     def rpc(service, *args, data=b""):
         opts = []
-        if (mode in pin_modes or mode in batch_modes) and case != "no-support":
+        if (mode in pin_modes or mode in batch_modes or mode in pack_modes) and case != "no-support":
             opts = ["-c", "uploadpack.allowReachableSHA1InWant=true"]
         if case == "no-atomic" and service == "git-receive-pack":
             opts = ["-c", "receive.advertiseAtomic=false"]
@@ -160,6 +162,8 @@ def test(root, program, retry_program):
                     result = rpc(service, data=data)
             if mode == "private":
                 private_uploads.append((data, result))
+            if mode in pack_modes:
+                pack_uploads.append((data, result))
             self.reply(service, "result", result)
 
         def reply(self, service, kind, data):
@@ -293,6 +297,91 @@ def test(root, program, retry_program):
             applied = expected in (b"ok", unknown)
             assert git("show", "HEAD:VERSION") == before + (b"!" if applied else b"")
             print("Verified", scenario, action, flush=True)
+
+        def pack_tests():
+            selector = b"id=" + pin
+            branch = b"ref=refs/heads/main"
+            head = git("rev-parse", "HEAD").strip()
+            usage = b"Supply one ref=NAME or id=HEX after --pack."
+
+            def run(*args, scenario="normal", action="--pack", count=2,
+                    oid=None, failure=None, blocked=False, limited=False):
+                nonlocal mode, case
+                mode, case = action, scenario
+                requests.clear()
+                pack_uploads.clear()
+                refs = git("show-ref")
+                with tempfile.TemporaryDirectory() as work:
+                    saved = Path(work) / "saved"
+                    target = saved / "objects.pack"
+                    if blocked:
+                        saved.mkdir()
+                        target.write_bytes(b"retained")
+                    cmd = [program, mode, port, "5000", cert, *args, "--ponymaxthreads=1"]
+                    if limited:
+                        # Set the file size limit only in the client process.
+                        setup = (
+                            "import os, resource, signal, sys\n"
+                            "signal.signal(signal.SIGXFSZ, signal.SIG_IGN)\n"
+                            "resource.setrlimit(resource.RLIMIT_FSIZE, (16, 16))\n"
+                            "os.execv(sys.argv[1], sys.argv[1:])"
+                        )
+                        cmd = [sys.executable, "-c", setup, *cmd]
+                    result = subprocess.run(
+                        cmd, env=env, cwd=work, timeout=7, capture_output=True,
+                    )
+                    exchange = [("GET", "/a/r.git/info/refs?service=git-upload-pack"),
+                                ("POST", "/a/r.git/git-upload-pack")]
+                    assert requests == exchange[:count], (case, mode, requests)
+                    assert refs == git("show-ref")
+                    if failure is None:
+                        assert result.returncode == 0, result
+                        assert result.stdout == oid + b"\n" and not result.stderr, result
+                        [(want, reply)] = pack_uploads
+                        name = args[0].removeprefix(b"ref=").removeprefix(b"id=")
+                        direct = git("rev-parse", name).strip()
+                        line = b"want " + direct + b" ofs-delta no-progress"
+                        if action == "--pack":
+                            line += b" shallow"
+                        line += b"\n"
+                        expected = b"%04x" % (len(line) + 4) + line
+                        if action == "--pack":
+                            expected += b"000ddeepen 1\n"
+                        assert want == expected + b"00000009done\n"
+                        assert target.read_bytes() == reply[reply.index(b"PACK"):]
+                        git("index-pack", target)
+                    else:
+                        assert result.returncode == 1 and not result.stdout, result
+                        assert result.stderr == failure + b"\n", result
+                        if blocked:
+                            assert target.read_bytes() == b"retained"
+                        elif limited:
+                            assert target.stat().st_size == 16
+                        else:
+                            assert not saved.exists()
+                print("Verified pack", action, scenario, args, flush=True)
+
+            run(selector, oid=pin)
+            run(branch, oid=head)
+            run(pin, action="pack-commit-full", oid=pin)
+            run(b"refs/heads/main", action="pack-full", oid=head)
+            write_error = b"Cannot create saved/objects.pack. Check the path."
+            run(selector, blocked=True, failure=write_error)
+            if os.name == "posix":
+                run(selector, limited=True, failure=write_error)
+            run(selector, scenario="no-support", count=1, failure=missing)
+            run(selector, scenario="refused", failure=b"The server rejected the fetch.")
+            run(selector, scenario="bad-pack", failure=invalid)
+            run(branch, scenario="post-status", failure=b"HTTP 503")
+            run(branch, scenario="raw", count=1, failure=invalid)
+            run(b"id=bad", count=1, failure=bad_id)
+            run(b"ref=refs/tags/absent", count=1,
+                failure=b"The ref is missing from the available refs.")
+            for args in ((), (b"id=",), (b"ref=",), (pin,), (branch, selector)):
+                run(*args, count=0, failure=usage)
+            git("tag", "-a", "-m", "tag", "marked", pin)
+            run(b"ref=refs/tags/marked", oid=pin)
+            git("tag", "-d", "marked")
 
         def batch_tests():
 
@@ -613,6 +702,7 @@ def test(root, program, retry_program):
             git("tag", "-d", "base")
             bad_id = b"The name, object ID, ID count, metadata or file edit is invalid."
             missing = b"Unsupported capability, object type or format."
+            pack_tests()
             check("normal", "pin", pin + b" 1", 2, pin)
             check("normal", "pin-full", pin + b" 1", 2, pin)
             check("raw", "pin", invalid, 1, b"bad")

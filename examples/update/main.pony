@@ -87,9 +87,24 @@ actor Main
         return
       end
       if op == "offline" then
-        let pack = ReadInput(env, "objects.pack")?
-        let saved = git.ReadPack(pack, name) as git.Snapshot
-        env.out.write(saved.file(args(3)?) as String)
+        if (args(1)? != op) or (args.size() != 4) then error end
+        let pack =
+          try
+            ReadInput(env, "objects.pack", 67_108_864)?
+          else
+            env.err.print("Cannot read objects.pack. Check the path and size.")
+            env.exitcode(1)
+            return
+          end
+        let data =
+          match \exhaustive\ git.ReadPack(pack, name)
+          | let saved: git.Snapshot => saved.file(args(3)?)
+          | let err: git.GitError => err
+          end
+        match \exhaustive\ data
+        | let bytes: String => env.out.write(bytes)
+        | let err: git.GitError => _fail(env, err)
+        end
         return
       end
       let who = git.Signature("CI Bot", "ci@example.org", 1700000000)?

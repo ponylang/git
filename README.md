@@ -72,7 +72,7 @@ The default depth is one. Use `where depth = 0` for all available history. Posit
 
 The client discovers refs first. `Remote.fetch_commit` returns `InvalidRequest` for a malformed or all-zero ID. For an ID absent from the advertised refs and peeled tag targets, the client requires `allow-reachable-sha1-in-want`. If a required capability is missing, `Remote.fetch_commit` returns `Unsupported`. In both error cases the HTTPS callback receives the error without a POST. The client never substitutes a branch tip.
 
-Handle `FetchRejected` in exhaustive matches on `GitError` and `https.Failure`. `Fetch.finish`, `FetchCommits.finish`, `FetchBundleChanges.finish`, `FetchAll.finish` and `FetchAll.finish_bundle` return this error if the upload response contains only one Git error packet with a message. If the server advertises shallow boundaries, `finish_bundle` returns `Unsupported` first. `FetchRejected` omits the server's text. HTTP errors remain separate.
+Handle `FetchRejected` in exhaustive matches on `GitError` and `https.Failure`. `Fetch.finish`, `Fetch.finish_pack`, `FetchCommits.finish`, `FetchBundleChanges.finish`, `FetchAll.finish` and `FetchAll.finish_bundle` return this error if the upload response contains only one Git error packet with a message. If the server advertises shallow boundaries, `finish_bundle` returns `Unsupported` first. `FetchRejected` omits the server's text. HTTP errors remain separate.
 
 With the [update example](examples/update/), save the advertisement as `upload.refs`. Run `pin-want HEX` to write the request to standard output on Unix. Send the bytes to the [upload service](#using-another-http-client) and save the response as `response` (up to 72 MiB). Run `pin-info HEX` to print both IDs or `pin-read HEX PATH` to read a file.
 
@@ -118,6 +118,30 @@ A merge can repeat additions from another commit in the event. Keep one copy of 
 If the history fits the [limits](#limits), you can use one `fetch_all` and call `Repository.at_id` for each event commit. Check that `snapshot.commit.hex` equals the commit ID you passed to `Repository.at_id`. Stop if a commit is missing. Process one commit per actor behavior to limit temporary storage.
 
 With a saved bundle, run `update bundle-added HEX dir=.release-notes` in the directory with `repo.bundle`. Use `dir=` for the whole tree. The example requires a commit ID and writes NUL-separated paths on Unix. It includes links and submodules.
+
+### Saving one pinned snapshot
+
+Use a single pack when you need one revision offline. To keep all the branch and tag names as well, [save a bundle](#saving-a-dependency-for-offline-use).
+
+Call `server.fetch_pack("refs/tags/0.8.0", done)` for a named ref or `server.fetch_commit_pack(hex, done)` for a locked commit. Both default to depth one. Use `where depth = 0` to request all available history. The callback receives a `git.PackedSnapshot` or an `https.Failure`. With another HTTP client, use `Fetch.finish_pack` in place of `Fetch.finish`.
+
+1. Read the revision through `result.snapshot`. For an annotated tag, check `snapshot.tip.hex` against the tag ID you selected. Record `snapshot.commit.hex` as the pin. Keep the pin in a trusted place separate from the cache.
+2. Send the result to your actor before writing to disk. Save `result.pack` as binary data in a new private file. Check the write result and `file.errno()` after closing. Keep the file within the same access scope as the repository. The server can send extra objects. Keeping the pack in memory can retain the entire upload response.
+3. Check the file size before reading. Allow at most 64 MiB. Call `ReadPack(bytes, pin)` and require `snapshot.commit.hex == pin` for an exact commit. The reader can also peel a tag ID. The reopened snapshot has no ref name. You can read files. On Linux with a case-sensitive filesystem, you can also [export directories](#exporting-one-directory). Fetch a branch by name to prepare branch edits.
+
+A shallow pack can omit parents. Check that you can read or export the required files before publishing the pin. A valid pack can lack objects needed for later lookups.
+
+On Unix, run the following commands in a private directory. Start with no `saved` entry. Use absolute paths for both example binaries or put them on your search path.
+
+```sh
+fetch github.com /ponylang/msgpack.git --pack ref=refs/tags/0.8.0
+```
+
+For an existing pin, use `id=HEX` instead of `ref=NAME`. Reject arguments starting with `--pony` before launch. Require exit 0 and a 40-digit lowercase hexadecimal commit ID followed by a newline. Check the ID against any expected pin. Discard partial output on failure. To read the version offline, set `PIN` to the verified commit ID and run the following command.
+
+```sh
+(cd saved && update offline "$PIN" VERSION)
+```
 
 ### Saving a dependency for offline use
 
@@ -206,7 +230,7 @@ If another publisher wins the race, check the latest deployment before publishin
 Use Git Smart HTTP protocol v0. Keep all requests on the same trusted repository. Check HTTP status and content type before passing a body to the package. Treat all bodies and file contents as raw bytes.
 
 1. GET `info/refs?service=git-upload-pack`. Pass the body to `Discover.upload`. Inspect `Remote.refs` for full ref names and object IDs.
-2. Call `Remote.fetch("refs/heads/main")` or `Remote.fetch_commit(hex)`. POST `Fetch.body` to `git-upload-pack` and pass the response to `Fetch.finish`. To cache the snapshot, save the advertisement, selected name or commit ID, depth and response together.
+2. Call `Remote.fetch("refs/heads/main")` or `Remote.fetch_commit(hex)`. POST `Fetch.body` to `git-upload-pack` and pass the response to `Fetch.finish`. Use [`Fetch.finish_pack`](#saving-one-pinned-snapshot) for detached offline reads. To reconstruct a named snapshot for branch edits, save the advertisement, ref name, depth and response together.
 3. Use `Snapshot.file` and `Snapshot.entries` to inspect the commit. To read several files from a listing, pass each file entry directly to `Snapshot.blob`. On Linux, `Snapshot.export_to` writes a fresh directory. Choose a case-sensitive filesystem under a private, trusted parent. Export rejects symlinks, submodules and names that contain backslashes.
 4. Prepare an `Update` or [`AtomicTags`](#publishing-a-version-tag).
 5. GET `info/refs?service=git-receive-pack` and pass the body to `Update.push` or `AtomicTags.push`. POST `Push.body` to `git-receive-pack`. Pass the response to `Push.finish`. Only `None` confirms success.

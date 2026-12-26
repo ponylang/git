@@ -402,6 +402,21 @@ class val Remote
     | let err: GitError => err
     end
 
+class val PackedSnapshot
+  """
+  A snapshot with the original version 2 pack from the server.
+  Keep snapshot.commit.hex with your trusted pins. Use ReadPack with
+  that ID to reopen pack later. The reopened snapshot has no ref name.
+  The pack can include other objects. Keep it private. Holding pack
+  can keep the entire upload response in memory.
+  """
+  let snapshot: Snapshot
+  let pack: String
+
+  new val _create(view: Snapshot, bytes: String) =>
+    snapshot = view
+    pack = bytes
+
 class val Fetch
   """
   Send body to git-upload-pack on the repository that supplied the refs.
@@ -430,14 +445,30 @@ class val Fetch
     Return FetchRejected for a standalone Git ERR packet with a message.
     A missing object on a later path or history lookup fails that lookup.
     """
+    match \exhaustive\ finish_pack(response)
+    | let result: PackedSnapshot => result.snapshot
+    | let err: GitError => err
+    end
+
+  fun finish_pack(response: String): (PackedSnapshot | GitError) =>
+    """
+    Apply the same checks as finish and keep the pack for offline use.
+    The pack omits the protocol headers. A later lookup can still fail
+    if the server omitted a required object, such as a parent commit.
+    """
     try
       match \exhaustive\ _Upload.pack(response, _shallow)?
       | FetchRejected => FetchRejected
       | let bytes: String =>
         let store: _Objects = recover val _Pack.read(bytes)? end
-        match \exhaustive\ _name
-        | let name: String => _Read.snapshot(name, _id, store)
-        | None => _Read.snapshot("", _id, store where peel = false)
+        let result =
+          match \exhaustive\ _name
+          | let name: String => _Read.snapshot(name, _id, store)
+          | None => _Read.snapshot("", _id, store where peel = false)
+          end
+        match \exhaustive\ result
+        | let view: Snapshot => PackedSnapshot._create(view, bytes)
+        | let err: GitError => err
         end
       end
     else

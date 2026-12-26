@@ -377,8 +377,21 @@ def exercise(directory, program):
         assert (directory / "files/nested/new").read_bytes() == b"new"
         run("export", main, "files", failure=b"partial directory")
     pack = git("pack-objects", "--stdout", "--revs", data=b"HEAD\n")
-    (directory / "objects.pack").write_bytes(pack)
-    assert run("offline", plain.strip(), "docs/VERSION") == value
+    objects = directory / "objects.pack"
+    read = ("offline", plain.strip(), "docs/VERSION")
+    assert run(*read, failure=b"Cannot read objects.pack") == b""
+    with objects.open("wb") as stream:
+        stream.truncate(64 * 1024 * 1024 + 1)
+    assert run(*read, failure=b"Cannot read objects.pack") == b""
+    with objects.open("r+b") as stream:
+        stream.truncate(64 * 1024 * 1024)
+    assert run(*read, failure=b"malformed") == b""
+    objects.write_bytes(pack)
+    assert run("offline", plain.strip(), "missing", failure=b"path does not exist") == b""
+    assert run(*read) == value
+    for args in (read[:-1], (*read, "extra"), ("check-offline", *read[1:]),
+                 ("shallow-offline", *read[1:])):
+        assert run(*args, failure=b"Check the operation") == b""
     git("fsck", "--strict", "--no-dangling")
     print("Git verified the object graph")
 
