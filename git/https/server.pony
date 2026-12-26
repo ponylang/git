@@ -53,6 +53,8 @@ class val Basic
 
   fun _header(): String => _value
 
+type _AllResult is ((git.FetchAll, String) | Failure)
+
 class val Server
   """
   One trusted Git repository over HTTPS. Each exchange uses a new connection.
@@ -166,6 +168,31 @@ class val Server
     Fetch the advertised HEAD, branches and tags in one pack.
     Use fetch for a shallow snapshot or for refs in other namespaces.
     """
+    _fetch_all(
+      {(result: _AllResult) =>
+        match \exhaustive\ result
+        | (let all: git.FetchAll, let body: String) => done(all.finish(body))
+        | let err: Failure => done(err)
+        end
+      } val)
+
+  fun val fetch_bundle(done: {((git.Bundle | Failure))} val) =>
+    """
+    Fetch the same refs as fetch_all and retain the pack for offline use.
+    Send the bundle to your actor to save its chunks in order. If the
+    server advertises shallow boundaries and the upload succeeds, the
+    callback receives Unsupported.
+    """
+    _fetch_all(
+      {(result: _AllResult) =>
+        match \exhaustive\ result
+        | (let all: git.FetchAll, let body: String) =>
+          done(all.finish_bundle(body))
+        | let err: Failure => done(err)
+        end
+      } val)
+
+  fun val _fetch_all(done: {(_AllResult)} val) =>
     discover(
       {(result: (git.Remote | Failure))(server = this) =>
         match \exhaustive\ result
@@ -178,16 +205,13 @@ class val Server
         end
       } val)
 
-  fun _upload_all(
-    all: git.FetchAll,
-    done: {((git.Repository | Failure))} val)
-  =>
+  fun _upload_all(all: git.FetchAll, done: {(_AllResult)} val) =>
     _request(
       "git-upload-pack",
       all.body,
       {(result: (String | Failure)) =>
         match \exhaustive\ result
-        | let body: String => done(all.finish(body))
+        | let body: String => done((all, body))
         | let err: Failure => done(err)
         end
       } val)

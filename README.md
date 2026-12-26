@@ -37,15 +37,25 @@ Use a trusted, stable Git directory with loose or packed refs. The reader scans 
 
 Create an `https.Server` with a trusted host and repository path. Use `discover` to list refs, `fetch` to read a snapshot and `push` to send an update. The [fetch example](examples/fetch/) reads one file. For private repositories, supply `https.Basic(username, token)?` as the optional `credentials` argument. Only share the server with code that can use those credentials. The client checks the certificate and host name. For a private server you can specify a trusted PEM file of certificate authorities with the `roots` argument. It rejects redirects.
 
-Use `Server.fetch_all` to read a small repository in one upload-pack request after discovery. It requests the advertised HEAD, branches and tags. It skips other namespaces such as `refs/pull/`. Each distinct tip appears once in the request. Use the resulting `Repository` to list tags, open a branch or read a locked commit by ID. Fetch again to refresh the repository. Each fetch requests a self-contained pack. To keep locked revisions on disk, [use another HTTP client](#using-another-http-client) and save both responses. `Server.fetch_all` returns the in-memory repository only. A tag deletion or branch rewrite can make an older commit unavailable in a later fetch.
+Use `Server.fetch_all` to read a small repository in one upload-pack request after discovery. It requests the advertised HEAD, branches and tags. It skips other namespaces such as `refs/pull/`. Each distinct tip appears once in the request. Use the resulting `Repository` to list tags, open a branch or read a locked commit by ID. Fetch again to refresh the repository. Each fetch requests a self-contained pack.
 
 Choose an explicit branch such as `refs/heads/main` to prepare a commit. The default fetch requests all history. Pass `where depth = 1` for a shallow snapshot. If `Snapshot.includes` or `Snapshot.replay` needs more history, it can return `MissingObject`. Fetch again with a larger depth.
 
 Call `Snapshot.edit` with an array of `Put` and `Remove` operations, a `Signature` and a message. For tags use `Snapshot.tag_commit`, `Snapshot.annotate` or `Remote.delete_tag`. To start a new branch, call `CreateBranch` with the full branch name, a complete array of `Put` operations, a signature and a message. This proposes a commit with no parents. The push requires the branch to be absent. Send the resulting `Update` to the same repository. Only the callback receiving `None` confirms success.
 
+### Saving a dependency for offline use
+
+Use `Server.fetch_bundle` to get the same refs as `fetch_all` and the bytes of a Git version 2 bundle. The callback receives a `git.Bundle` or an `https.Failure`. Send the bundle to your actor before you write to disk. The [fetch example](examples/fetch/) saves `saved/repo.bundle` when you supply `--bundle` after the host and repository path. Run it in a private working directory. It fails if `saved` exists. Discard partial output after an error.
+
+1. Call `bundle.repository.snapshot("refs/tags/v1")` to select a version from this fetch. Record `snapshot.commit.hex` as the pin. For an annotated tag, `snapshot.tip.hex` identifies the tag itself. If you selected a tip before this fetch, compare its ID with `snapshot.tip.hex` before accepting the pin.
+2. Open a new file in a private directory and call `file.writev(bundle.chunks)`. Dispose of the file and check both the write result and `file.errno()`. Keep older bundles while you use their pins. A branch rewrite or tag deletion can remove a commit from later fetches.
+3. To reopen the file, check its size before reading it. Allow at most 72 MiB. Pass the bytes to `ReadBundle` once. Use `repository.at_id(pin)` to read files or export the pinned commit without a network connection. Verify that you can read the required files or export the snapshot before you publish the pin.
+
+The pack checksum excludes the refs. Keep pins in a trusted location. The reader accepts a header of up to 8 MiB with up to 100,000 names of at most 1,024 bytes each. It accepts HEAD and full names under `refs/`. It checks the pack and each named tip. A later file or history lookup can still return `MissingObject`. Version 3 bundles and bundles with prerequisites return `Unsupported`. The writer rejects servers that advertise shallow boundaries.
+
 ### Publishing a generated site
 
-Use a dedicated branch. On the first deployment, call `CreateBranch`. On later deployments, fetch the branch at depth one and call `Snapshot.replace_all_files` with the complete array of `Put` operations, a signature and a message. The new commit has the previous tip as its only parent. The method returns `NoChanges` for an identical tree.
+Use a dedicated branch. On the first deployment, call `CreateBranch`. On later deployments, fetch the branch at depth one and call `Snapshot.replace_all_files` with the complete array of `Put` operations, a signature and a message. The new commit has the previous tip as its only parent. The method returns `NoChanges` for an identical tree. In that case the [update example](examples/update/) succeeds with no request bytes. Skip the POST.
 
 **Replacement removes every omitted path.** An empty array clears the site. All output files have mode 100644. This operation can replace directories with files and files with directories. Use `Snapshot.edit` to keep other files and existing executable bits.
 
@@ -63,7 +73,7 @@ Use Git Smart HTTP protocol v0. Keep all requests on the same trusted repository
 4. Prepare an `Update` as above.
 5. GET `info/refs?service=git-receive-pack` and pass the body to `Update.push`. POST `Push.body` to `git-receive-pack`. Pass the response to `Push.finish`. Only `None` confirms success.
 
-For the combined fetch, call `Remote.fetch_all()` in step 2. Send `FetchAll.body` and pass the response to `FetchAll.finish`. Save the advertisement and response together. To reopen them offline, call `Discover.upload`, `Remote.fetch_all` and `FetchAll.finish` with the saved data. A tag that names a blob appears in `Repository.refs`. Opening that tag as a commit returns `Unsupported`.
+For the combined fetch, call `Remote.fetch_all()` in step 2. Send `FetchAll.body` and pass the response to either `FetchAll.finish` for a repository or `FetchAll.finish_bundle` to also keep a bundle. For a server with shallow boundaries, save the advertisement and upload response together and use `FetchAll.finish`. If you saved an advertisement and response from an earlier combined fetch, call `Discover.upload`, `Remote.fetch_all` and `FetchAll.finish_bundle` with the saved data. A tag that names a blob appears in `Repository.refs`. Opening that tag as a commit returns `Unsupported`.
 
 For each service, use `application/x-<service>-advertisement` for discovery, `application/x-<service>-request` for POST and `application/x-<service>-result` for the result.
 

@@ -23,7 +23,7 @@ $(BUILD_DIR)/git: $(SOURCES) Makefile
 	mkdir -p $(BUILD_DIR)
 	$(PONYC) $(FLAGS) -o $(BUILD_DIR) git
 
-$(BUILD_DIR)/update: $(SOURCES) $(wildcard examples/update/*.pony) Makefile
+$(BUILD_DIR)/update: $(SOURCES) $(wildcard examples/*.pony) $(wildcard examples/update/*.pony) Makefile
 	mkdir -p $(BUILD_DIR)
 	$(PONYC) $(FLAGS) --checktree -p . -o $(BUILD_DIR) examples/update
 
@@ -65,7 +65,7 @@ $(HTTPS_DIR)/client: $(HTTPS) $(wildcard integration/client/*.pony)
 	mkdir -p $(HTTPS_DIR)
 	$(PONYC) $(FLAGS) $(SSL) -o $(HTTPS_DIR) integration/client
 
-$(HTTPS_DIR)/fetch: $(HTTPS) $(wildcard examples/fetch/*.pony)
+$(HTTPS_DIR)/fetch: $(HTTPS) $(wildcard examples/*.pony) $(wildcard examples/fetch/*.pony)
 	mkdir -p $(HTTPS_DIR)
 	$(PONYC) $(FLAGS) $(SSL) -o $(HTTPS_DIR) examples/fetch
 

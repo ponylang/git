@@ -9,6 +9,8 @@ actor \nodoc\ Main is TestList
     test(_TestPack)
     test(_TestDiscovery)
     test(_TestFetchAll)
+    test(_TestBundle)
+    test(_TestBundleHeader)
     test(_TestCreateBranch)
     test(_TestReplaceFiles)
     test(_TestPush)

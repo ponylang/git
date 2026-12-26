@@ -1,3 +1,4 @@
+use ".."
 use git = "../../git"
 use "files"
 
@@ -9,7 +10,12 @@ actor Main
       let command = if check then args(1)?.trim(6) else args(1)? end
       let shallow = command.at("shallow-")
       let op = if shallow then command.trim(8) else command end
-      let name = if op == "want-all" then "" else args(2)? end
+      let name =
+        if (op == "want-all") or (op == "bundle") then "" else args(2)? end
+      if op.at("bundle-") then
+        _open_bundle(env, op, name)?
+        return
+      end
       if (op == "local") or (op == "pinned") or (op == "limited") then
         let caps =
           recover val
@@ -45,7 +51,25 @@ actor Main
         _send(env, check, root as git.Update)?
         return
       end
-      let remote = git.Discover.upload(_read(env, "upload.refs")?) as git.Remote
+      let ad = _read(env, "upload.refs", 8_388_608)?
+      let remote =
+        match \exhaustive\ git.Discover.upload(ad)
+        | let r: git.Remote => r
+        | let err: git.GitError => _fail(env, err); return
+        end
+      if op == "bundle" then
+        let request =
+          match \exhaustive\ remote.fetch_all()
+          | let all: git.FetchAll => all
+          | let err: git.GitError => _fail(env, err); return
+          end
+        let response = _read(env, "response", 67_108_872)?
+        match \exhaustive\ request.finish_bundle(response)
+        | let bundle: git.Bundle => SaveBundle(env, bundle)
+        | let err: git.GitError => _fail(env, err)
+        end
+        return
+      end
       if (op == "want-all") or (op == "all") or (op == "all-id") then
         let all = remote.fetch_all() as git.FetchAll
         if op == "want-all" then
@@ -78,24 +102,7 @@ actor Main
       let snapshot = result as git.Snapshot
       match op
       | "export" | "limited-export" =>
-        let caps =
-          recover val
-            let rights: FileCaps = FileCaps
-            rights.set(FileMkdir)
-            rights.set(FileStat)
-            rights.set(FileLookup)
-            rights.set(FileCreate)
-            rights.set(FileRead)
-            rights.set(FileWrite)
-            if op == "export" then rights.set(FileChmod) end
-            rights
-          end
-        let dest = FilePath(FileAuth(env.root), args(3)?, caps)
-        match snapshot.export_to(dest)
-        | let err: git.GitError =>
-          env.err.print(err.string())
-          env.exitcode(1)
-        end
+        _export(env, snapshot, op == "export")?
       | "read" => env.out.write(snapshot.file(args(3)?) as String)
       | "commit" => env.out.print(snapshot.commit.hex)
       | "tag" => _send(env, check, snapshot.tag_commit(args(3)?) as git.Update)?
@@ -135,6 +142,58 @@ actor Main
       env.exitcode(1)
     end
 
+  fun _open_bundle(env: Env, op: String, name: String) ? =>
+    let data = _read(env, "repo.bundle", 75_497_472)?
+    let saved =
+      match \exhaustive\ git.ReadBundle(data)
+      | let repo: git.Repository => repo
+      | let err: git.GitError => _fail(env, err); return
+      end
+    let result =
+      if (op == "bundle-id") or (op == "bundle-export") then
+        saved.at_id(name)
+      else
+        saved.snapshot(name)
+      end
+    match \exhaustive\ result
+    | let err: git.GitError => _fail(env, err)
+    | let view: git.Snapshot =>
+      match op
+      | "bundle-info" => env.out.print(view.tip.hex + " " + view.commit.hex)
+      | "bundle-read" | "bundle-id" =>
+        match \exhaustive\ view.file(env.args(3)?)
+        | let bytes: String => env.out.write(bytes)
+        | let err: git.GitError => _fail(env, err)
+        end
+      | "bundle-export" => _export(env, view, true)?
+      else error
+      end
+    end
+
+  fun _fail(env: Env, err: git.GitError) =>
+    env.err.print(err.string())
+    env.exitcode(1)
+
+  fun _export(env: Env, snapshot: git.Snapshot, chmod: Bool) ? =>
+    let caps =
+      recover val
+        let rights: FileCaps = FileCaps
+        rights.set(FileMkdir)
+        rights.set(FileStat)
+        rights.set(FileLookup)
+        rights.set(FileCreate)
+        rights.set(FileRead)
+        rights.set(FileWrite)
+        if chmod then rights.set(FileChmod) end
+        rights
+      end
+    let dest = FilePath(FileAuth(env.root), env.args(3)?, caps)
+    match snapshot.export_to(dest)
+    | let err: git.GitError =>
+      env.err.print(err.string())
+      env.exitcode(1)
+    end
+
   fun _files(env: Env): Array[git.Put] ? =>
     let files: Array[git.Put] = []
     var i: USize = 3
@@ -156,11 +215,14 @@ actor Main
       env.out.write(push.body)
     end
 
-  fun _read(env: Env, name: String): String ? =>
+  fun _read(env: Env, name: String, limit: USize = USize.max_value())
+    : String ?
+  =>
     let file = OpenFile(FilePath(FileAuth(env.root), name)) as File
     let size = file.size()
     // read_string(0) can set FileEOF for an empty file.
-    let data: String = if size == 0 then "" else file.read_string(size) end
+    let data: String =
+      if (size == 0) or (size > limit) then "" else file.read_string(size) end
     file.dispose()
     if (file.errno() isnt FileOK) or (data.size() != size) then error end
     data

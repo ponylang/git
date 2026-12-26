@@ -8,6 +8,11 @@ class val ObjectId is Equatable[ObjectId]
 
   new val _create(raw: String) => hex = _Hex(raw)
 
+  new val _from_hex(text: String) ? =>
+    if text.size() != 40 then error end
+    hex = text.lower()
+    for c in hex.values() do _Hex.nibble(c)? end
+
   fun eq(that: ObjectId): Bool =>
     """
     True when both IDs name the same object.
@@ -24,11 +29,15 @@ primitive _Suffix
 primitive _Names
   fun limit(): USize => 100_000
 
+  fun max_length(): USize => 1024
+
   fun tag_name(name: String): Bool => name.at("refs/tags/") and valid(name)
 
   fun valid(name: String): Bool =>
-    if (name.size() > 1024) or not name.at("refs/") or _Suffix(name, ".") or
-      name.contains("..") or name.contains("@{")
+    if (name.size() > max_length()) or not name.at("refs/") or
+      _Suffix(name, ".") or name.contains("..") or name.contains("@{") or
+      name.contains("//") or _Suffix(name, "/") or name.contains("/.") or
+      name.contains(".lock/") or _Suffix(name, ".lock")
     then
       return false
     end
@@ -36,11 +45,6 @@ primitive _Names
       if (c <= 32) or (c == 127) then return false end
       match c
       | '~' | '^' | ':' | '?' | '*' | '[' | '\\' => return false
-      end
-    end
-    for part in name.split_by("/").values() do
-      if (part.size() == 0) or part.at(".") or _Suffix(part, ".lock") then
-        return false
       end
     end
     true
@@ -89,13 +93,14 @@ primitive _Shallow
 class val _Advertisement
   let refs: Map[String, ObjectId] val
   let caps: Set[String] val
+  let shallow: Bool
 
   new val create(data: String, service: String) ? =>
     if data.size() > 8_388_608 then error end
-    (refs, caps) = recover val _parse(data, service)? end
+    (refs, caps, shallow) = recover val _parse(data, service)? end
 
   fun tag _parse(data: String, service: String)
-    : (Map[String, ObjectId], Set[String]) ?
+    : (Map[String, ObjectId], Set[String], Bool) ?
   =>
     let names = Map[String, ObjectId]
     let features = Set[String]
@@ -106,17 +111,19 @@ class val _Advertisement
       line = packets.read()?
     end
     var first = true
-    var boundaries = false
+    var end_of_refs = false
+    var has_shallow = false
     var previous: String = ""
     while line isnt None do
       let record = line as String
       if not first and record.at("shallow ") then
         _Shallow(record)?
-        boundaries = true
+        has_shallow = true
+        end_of_refs = true
         line = packets.read()?
         continue
       end
-      if boundaries then error end
+      if end_of_refs then error end
       if (record.size() < 42) or (record(40)? != ' ') then error end
       let hex = record.trim(0, 40)
       var name = record.trim(41)
@@ -133,11 +140,11 @@ class val _Advertisement
       if hex == _Names.zero() then
         if not (first and (name == "capabilities^{}")) then error end
         first = false
-        boundaries = true
+        end_of_refs = true
         line = packets.read()?
         continue
       end
-      let id = ObjectId._create(_Hex.decode(hex.lower())?)
+      let id = ObjectId._from_hex(hex)?
       if (service == "git-receive-pack") and (name == ".have") then
         previous = ""
       elseif (previous != "") and (name == (previous + "^{}")) then
@@ -155,7 +162,7 @@ class val _Advertisement
       line = packets.read()?
     end
     if not packets.done() then error end
-    (names, features)
+    (names, features, has_shallow)
 
 primitive Discover
   """
@@ -207,7 +214,7 @@ class val Remote
       end
     end
     if selected.size() == 0 then return MissingRef end
-    FetchAll._create(consume selected, _ad.caps)
+    FetchAll._create(consume selected, _ad.caps, _ad.shallow)
 
   fun delete_tag(name: String): (Update | GitError) =>
     """
@@ -252,12 +259,19 @@ class val Fetch
 class val FetchAll
   """
   Send body to git-upload-pack on the repository that advertised these refs.
-  Save the advertisement and the response together for offline use.
+  Use finish for a repository or finish_bundle to also get the bytes for
+  offline use with ReadBundle.
   """
   let body: String
   let _refs: Map[String, ObjectId] val
+  let _shallow: Bool
 
-  new val _create(names: Map[String, ObjectId] val, caps: Set[String] val) =>
+  new val _create(
+    names: Map[String, ObjectId] val,
+    caps: Set[String] val,
+    shallow: Bool)
+  =>
+    _shallow = shallow
     _refs = names
     body = _Upload.request(names.values(), caps)
 
@@ -268,11 +282,25 @@ class val FetchAll
     A missing object on a later path or history lookup fails that lookup.
     """
     try
-      let store = _Upload.read(response)?
-      for id in _refs.values() do
-        if not store.contains(id._raw()?) then return MissingObject end
+      _Bundle.open(_refs, _Upload.pack(response)?)
+    else
+      InvalidData
+    end
+
+  fun finish_bundle(response: String): (Bundle | GitError) =>
+    """
+    Finish the fetch and retain the pack for offline use with ReadBundle.
+    Check the pack and named tips. Later lookups can return MissingObject.
+    Reject a server that advertises shallow boundaries with Unsupported.
+    A server that supports shallow requests can still supply a full bundle.
+    """
+    if _shallow then return Unsupported end
+    try
+      let pack = _Upload.pack(response)?
+      match \exhaustive\ _Bundle.open(_refs, pack)
+      | let repo: Repository => Bundle._create(repo, pack)
+      | let err: GitError => err
       end
-      Repository._create(_refs, store)
     else
       InvalidData
     end
@@ -307,6 +335,10 @@ primitive _Upload
     consume out
 
   fun read(response: String, shallow: Bool = false): _Objects ? =>
+    let bytes = pack(response, shallow)?
+    recover val _Pack.read(bytes)? end
+
+  fun pack(response: String, shallow: Bool = false): String ? =>
     let packets = _Packets(response)
     if shallow then
       var left: USize = 100_000
@@ -320,5 +352,4 @@ primitive _Upload
       end
     end
     if (packets.read()? as String) != "NAK" then error end
-    let pack = packets.rest()
-    recover val _Pack.read(pack)? end
+    packets.rest()
