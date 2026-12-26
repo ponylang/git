@@ -1,5 +1,6 @@
 """Compare indexed reads with Git and exercise exact pack record boundaries."""
 
+from contextlib import contextmanager
 from hashlib import sha1
 import struct
 import subprocess
@@ -380,6 +381,69 @@ def check_single(repo, env):
     assert repo.run("local", "HEAD", repo.path, path) == value
 
 
+def check_history(repo, env):
+    def commit(tree, *parents):
+        body = b"tree %b\n" % tree.hex().encode()
+        for parent in parents:
+            body += b"parent %b\n" % parent.hex().encode()
+        return repo.loose(b"commit", body + b"\n")
+
+    missing = bytes([1]) * 20
+    shared = b"100644 a\0" + missing
+    root = repo.select(shared)
+    tree = repo.loose(b"tree", shared + b"100644 x\0" + missing)
+    tip = commit(tree, root, missing)
+    head = repo.path / "HEAD"
+    head.write_text(tip.hex() + "\n")
+    assert repo.run("includes", "HEAD", repo.path, root.hex()) == b"included\n"
+    assert not repo.run("includes", "HEAD", repo.path, missing.hex(), failure=MISSING)
+    assert repo.run("added", "HEAD", repo.path, "dir=") == b"x\0"
+    (repo.path / "shallow").write_text(tip.hex() + "\n")
+    assert repo.run("includes", "HEAD", repo.path, root.hex()) == b"included\n"
+    assert repo.run("added", "HEAD", repo.path, "dir=") == b"x\0"
+    for op, arg in (("added", "dir="), ("includes", root.hex())):
+        for command in ("check-" + op, "shallow-" + op):
+            assert not repo.run(command, "HEAD", repo.path, arg, failure=b"Check")
+        assert not repo.run(op, "HEAD", repo.path, arg, "extra", failure=b"Check")
+        assert not repo.run(op + "-pin", "0" * 40, repo.path, arg, failure=b"40 lowercase")
+        assert not repo.run(op, tip.hex(), repo.path, arg, failure=b"ref is missing")
+    assert not repo.run("includes", "HEAD", repo.path, "0" * 40, failure=b"ancestor")
+    assert not repo.run("added", "HEAD", repo.path, "x", failure=b"dir=")
+    assert not repo.run("added", "HEAD", repo.path, "dir=..", failure=b"relative")
+    head.write_bytes(b"bad\n")
+    for op, arg in (("added", "dir="), ("includes", root.hex())):
+        assert not repo.run(op, "HEAD", repo.path, arg, failure=BAD)
+    assert repo.run("added-pin", tip.hex(), repo.path, "dir=") == b"x\0"
+    assert repo.run("includes-pin", tip.hex(), repo.path, root.hex()) == b"included\n"
+
+    no_tree = commit(missing, root)
+    assert repo.run("includes-pin", no_tree.hex(), repo.path, root.hex()) == b"included\n"
+    invalid = repo.loose(b"commit", b"tree bad\n\n")
+    for oid, failure in ((no_tree, MISSING), (commit(tree, no_tree), MISSING),
+                         (commit(tree, missing, root), MISSING), (invalid, BAD),
+                         (commit(tree, tree), BAD)):
+        assert not repo.run("added-pin", oid.hex(), repo.path, "dir=", failure=failure)
+    assert not repo.run("includes-pin", commit(tree, invalid).hex(), repo.path,
+                        invalid.hex(), failure=BAD)
+    for oid in (invalid, commit(tree, tree)):
+        assert not repo.run("includes-pin", oid.hex(), repo.path, root.hex(), failure=BAD)
+
+    with as_link(repo.loose_path(root)):
+        assert not repo.run("includes-pin", tip.hex(), repo.path, root.hex(), failure=IO)
+        assert not repo.run("added-pin", tip.hex(), repo.path, "dir=", failure=IO)
+
+    # Force a CRC error on the packed parent even though it is also loose.
+    body = zlib.decompress(repo.loose_path(root).read_bytes()).split(b"\0", 1)[1]
+    path = repo.install(pack([(root, record(1, body))]))
+    assert repo.run("includes-pin", tip.hex(), repo.path, root.hex()) == b"included\n"
+    assert repo.run("added-pin", tip.hex(), repo.path, "dir=") == b"x\0"
+    idx = path.with_suffix(".idx")
+    data = idx.read_bytes()
+    idx.write_bytes(signed(change(data, 1052, bytes([data[1052] ^ 1]))))
+    assert not repo.run("includes-pin", tip.hex(), repo.path, root.hex(), failure=BAD)
+    assert not repo.run("added-pin", tip.hex(), repo.path, "dir=", failure=BAD)
+
+
 def check_paths(repo, env):
     data = b"abc"
     oid = repo.loose(b"blob", data)
@@ -401,22 +465,28 @@ def check_paths(repo, env):
     repo.check(failure=BAD)
 
 
-def link_check(repo, cid, path, expected):
+@contextmanager
+def as_link(path):
     real = path.with_name(path.name + ".saved")
     path.rename(real)
     path.symlink_to(real)
     try:
+        yield
+    finally:
+        path.unlink()
+        real.rename(path)
+
+
+def link_check(repo, cid, path, expected):
+    with as_link(path):
         repo.check(failure=IO)
         repo.check(failure=IO, pin=cid.hex())
         repo.file(failure=IO, pin=cid.hex())
         repo.file(failure=IO)
-    finally:
-        path.unlink()
-        real.rename(path)
     repo.check(expected)
 
 
 def exercise_indexed(directory, run, env):
-    for case in (check_index, check_deltas, check_depth, check_tree, check_single, check_paths):
+    for case in (check_index, check_deltas, check_depth, check_tree, check_single, check_history, check_paths):
         case(Repository(directory / case.__name__, run), env)
         print("Verified indexed reads", case.__name__)

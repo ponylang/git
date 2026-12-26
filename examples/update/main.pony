@@ -21,7 +21,9 @@ actor Main
         return
       end
       if (op == "indexed") or (op == "indexed-pin") or
-        (op == "file") or (op == "file-pin")
+        (op == "file") or (op == "file-pin") or
+        (op == "includes") or (op == "includes-pin") or
+        (op == "added") or (op == "added-pin")
       then
         if (args(1)? != op) or (args.size() != 5) then error end
         let rights =
@@ -34,19 +36,44 @@ actor Main
           end
         let dir = FilePath(FileAuth(env.root), args(3)?, rights)
         let path = args(4)?
-        let result =
+        let tip: (String | git.ObjectId) =
           match op
-          | "file" => git.OpenRepository.file(dir, name, path)
-          | "file-pin" =>
-            try
-              git.OpenRepository.file(dir, git.ObjectId.from_hex(name)?, path)
+          | "file-pin" | "added-pin" | "includes-pin" =>
+            try git.ObjectId.from_hex(name)?
             else
-              env.err.print(
-                "file-pin requires 40 lowercase hexadecimal digits. " +
-                "The ID cannot be all zeros.")
-              env.exitcode(1)
+              _invalid_id(env, op)
               return
             end
+          else name
+          end
+        match op
+        | "includes" | "includes-pin" =>
+          let ancestor =
+            try git.ObjectId.from_hex(path)?
+            else
+              _invalid_id(env, "The ancestor ID")
+              return
+            end
+          match \exhaustive\ git.OpenRepository.includes(dir, tip, ancestor)
+          | let found: Bool =>
+            env.out.print(if found then "included" else "absent" end)
+          | let err: git.GitError => _fail(env, err)
+          end
+          return
+        | "added" | "added-pin" =>
+          if not path.at("dir=") then
+            _invalid_directory(env)
+            return
+          end
+          let added = git.OpenRepository.additions(dir, tip, path.trim(4))
+          if added is git.InvalidRequest then _invalid_directory(env)
+          else _added(env, added)
+          end
+          return
+        end
+        let result =
+          match op
+          | "file" | "file-pin" => git.OpenRepository.file(dir, tip, path)
           | "indexed" => git.OpenRepository.snapshot(dir, name)
           else git.OpenRepository.at_id(dir, name)
           end
@@ -343,15 +370,7 @@ actor Main
           _fail(env, git.InvalidRequest)
           return
         end
-        match \exhaustive\ view.additions(env.args(3)?.trim(4))
-        | let added: Array[git.Addition] val =>
-          let paths = recover iso String end
-          for item in added.values() do
-            paths .> append(item.path) .> push(0)
-          end
-          env.out.write(consume paths)
-        | let err: git.GitError => _fail(env, err)
-        end
+        _added(env, view.additions(env.args(3)?.trim(4)))
       | "bundle-info" => env.out.print(view.tip.hex + " " + view.commit.hex)
       | "bundle-read" | "bundle-id" =>
         match \exhaustive\ view.file(env.args(3)?)
@@ -371,6 +390,27 @@ actor Main
         _export(env, view, args(4)?.trim(4), true, args(3)?.trim(4))
       else error
       end
+    end
+
+  fun _invalid_id(env: Env, label: String) =>
+    env.err.print(
+      label + " requires 40 lowercase hexadecimal digits. " +
+      "The ID cannot be all zeros.")
+    env.exitcode(1)
+
+  fun _invalid_directory(env: Env) =>
+    env.err.print("Use dir=PATH with a relative directory or dir= for the root.")
+    env.exitcode(1)
+
+  fun _added(env: Env, result: (Array[git.Addition] val | git.GitError)) =>
+    match \exhaustive\ result
+    | let added: Array[git.Addition] val =>
+      let paths = recover iso String end
+      for item in added.values() do
+        paths .> append(item.path) .> push(0)
+      end
+      env.out.write(consume paths)
+    | let err: git.GitError => _fail(env, err)
     end
 
   fun _fail(env: Env, err: git.GitError) =>

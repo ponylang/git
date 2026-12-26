@@ -29,6 +29,8 @@ Build both HTTPS examples with `make https-example ssl=openssl_3.0.x` for OpenSS
 
 ### Local repositories
 
+Use a filesystem that can reliably list the repository directories. On [affected Pony versions](https://github.com/ponylang/ponyc/issues/9034), a directory read error can hide a loose ref. A lookup can then return an older packed ID without reporting an error.
+
 For a local checkout, pass the `.git` directory to `OpenRepository`. For a bare repository, pass its root. Use `Repository.snapshot("HEAD")` or supply a full ref name. Use `Repository.at_id` to read a locked revision. Only snapshots from explicit branch names support branch edits.
 
 If you only need names and IDs, call `OpenRepository.refs(dir)`. It returns the same immutable map as `Repository.refs` without reading the object database. For example, filter the keys by the prefix `refs/tags/` to list tags. The map contains the target ID for each resolved symbolic ref. It omits symbolic refs with missing targets, such as an unborn HEAD. The method returns `InvalidRequest` for a NUL in the path and `ReadFailed` for a read or permission failure. It returns `InvalidData` when it detects a format error or exceeds a limit. This includes symbolic ref cycles and chains longer than 16 links.
@@ -68,6 +70,21 @@ On Unix, the [update example](examples/update/) writes file bytes to standard ou
 build/release/update file HEAD .git VERSION
 build/release/update file-pin "$COMMIT_ID" .git VERSION
 ```
+
+#### Checking local history
+
+Use `OpenRepository.includes(dir, "HEAD", proposal)` to check a saved commit ID against a local tip. Pass a commit `ObjectId` for `proposal`. The search follows every parent until it finds the commit or exhausts the available history. It checks the matching commit itself. A parent ID alone does not establish a match. The search can succeed without the trees. It returns `false` only after a complete search. If the search finishes without a match and any parent is missing, it returns `MissingObject`. Other read errors stop the search.
+
+Use `OpenRepository.additions(dir, "HEAD", ".release-notes")` to list [new paths](#finding-paths-added-by-a-commit) relative to the first parent. Omit the last argument for the whole tree. The comparison checks both root trees and reads the directory listings it needs. It can skip unchanged subtrees. It needs no file contents. A missing first parent or required tree gives `MissingObject`.
+
+Both methods use the same trusted local directory, permissions and target selection as [one file](#reading-one-local-file). The [pack limits](#reading-one-local-snapshot) apply across each operation, including delta bases. The [listing and path limits](#limits) also apply to additions. The reader follows the parent IDs stored in commits. It ignores replace refs, grafts and the shallow boundary file. In a shallow repository it can reach older commits if their objects are present. To check a [pending push](#checking-a-saved-commit-id), fetch updates separately and use the ref that the fetch updates. Your local HEAD can still point to an older commit.
+
+```sh
+build/release/update includes refs/remotes/origin/main .git "$PROPOSAL"
+build/release/update added HEAD .git dir=.release-notes
+```
+
+For a pinned tip use `includes-pin` or `added-pin` and replace the ref name with the full lowercase ID. Reject arguments starting with `-pony` or `--pony` before launch. Check for exit 0. The ancestry commands print `included` or `absent`. A pending push can still complete after a negative result. Never repeat an append on that evidence alone. On Unix the additions commands write each repository-relative path followed by a zero byte. Keep raw paths out of CI logs. Keep the `dir=` prefix. Use `dir=` alone for the whole tree. A failed write can truncate output even at exit 0. Use the library directly when you need a complete list.
 
 ### HTTPS
 
@@ -421,7 +438,7 @@ The reader permits 100,000 advertised refs including HEAD. It permits 100,000 lo
 
 Decoding runs synchronously on the calling actor. The HTTPS client does this work on a network actor. Limit response sizes in the transport. The reader accepts at most 8 MiB of advertisement data, 64 MiB of pack data, 100,000 objects and 128 MiB of decoded data including delta instructions and results. It allows 200,000 DEFLATE blocks, 64 delta levels and 32 tag levels. Paths can have up to 64 components and 4,096 bytes. Export counts each occurrence of a tree or file against 128 MiB and permits 100,000 entries with a total of 16 MiB of relative paths. Edits allow 128 MiB for the original trees on edited paths and 64 MiB for the contents of all puts, rebuilt trees and the commit. This limit counts duplicate input before deduplication. SHA-1 identifies Git objects. Authenticate the server separately.
 
-For `Snapshot.additions`, each side can read 100,000 entries and 128 MiB of tree data across all directory listings. The limits include ancestor listings and repeated visits to shared trees. The comparison can build up to 16 MiB of paths, counting the full path to each directory it descends into and each new leaf. It skips matching subtrees and does not read blobs.
+For `Snapshot.additions` and `OpenRepository.additions`, each side can read 100,000 entries and 128 MiB of tree data across all directory listings. The limits include ancestor listings and repeated visits to shared trees. The comparison can build up to 16 MiB of paths, counting the full path to each directory it descends into and each new leaf. It skips matching subtrees and does not read blobs.
 
 The pack writer uses pure Pony zlib compression. The writer starts a fixed Huffman block for each object of at least 64 bytes. The writer uses stored blocks (uncompressed data) when the fixed block would save no space. For objects larger than 65,535 bytes, it checks the output after the first 32 KiB of input. If the output exceeds the input by more than 1/32 of the input size, the writer switches to stored blocks. Stopping early can save CPU time on incompressible data. The writer can skip a repetitive suffix that would compress well. For a push, compression runs on the actor that prepares the update. For a private refresh with overlapping packs, compression runs on the actor that calls `FetchBundleChanges.finish`. The HTTPS client calls it on a network actor. Git object IDs stay the same across encodings.
 

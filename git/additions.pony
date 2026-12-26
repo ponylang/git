@@ -21,8 +21,9 @@ class _ListingBudget
     entries = max_entries
 
 class _Additions
-  let _snapshot: Snapshot
-  let _store: _Objects
+  let _commit: ObjectId
+  let _root: String
+  let _store: (_Objects | _IndexedStore)
   embed _before: _ListingBudget
   embed _after: _ListingBudget
   let _added: Array[Addition] = Array[Addition]
@@ -30,13 +31,16 @@ class _Additions
   var _failure: GitError = InvalidData
 
   new create(
-    snapshot: Snapshot,
+    store: (_Objects | _IndexedStore),
+    commit: ObjectId,
+    root: String,
     bytes: USize = 134_217_728,
     entries: USize = _Tree.limit(),
     paths: USize = 16_777_216)
   =>
-    _snapshot = snapshot
-    _store = snapshot._store()
+    _commit = commit
+    _root = root
+    _store = store
     _before = _ListingBudget(bytes, entries)
     _after = _ListingBudget(bytes, entries)
     _paths = paths
@@ -48,7 +52,7 @@ class _Additions
       end
     try
       var old = _parent_tree()?
-      var fresh = _snapshot._tree_id()
+      var fresh = _root
       var prefix: String = ""
       for (i, part) in parts.pairs() do
         if fresh == old then return _added end
@@ -65,25 +69,28 @@ class _Additions
     end
 
   fun ref _parent_tree(): String ? =>
-    let commit = _store(_snapshot.commit._raw()?)?
+    let commit = _object(_commit._raw()?)?
     // A tree header occupies 46 bytes. Only the first parent is the base.
     if not commit.body.at("parent ", 46) then return "" end
     let id = ObjectId._create(_Read.header(commit.body, "parent ", 46)?)
-    match _Read.snapshot("", id, _store where peel = false)
-    | let parent: Snapshot => parent._tree_id()
-    | MissingObject =>
-      _failure = MissingObject
+    match \exhaustive\ _Read.target(id, _store where peel = false)
+    | (_, let tree: String) => tree
+    | Unsupported => error
+    | let err: GitError =>
+      _failure = err
       error
-    else
+    end
+
+  fun ref _object(id: String): _Object ? =>
+    match \exhaustive\ _Read._get(_store, id)
+    | let obj: _Object => obj
+    | let err: GitError =>
+      _failure = err
       error
     end
 
   fun ref _list(id: String, budget: _ListingBudget): Array[Entry] val ? =>
-    if not _store.contains(id) then
-      _failure = MissingObject
-      error
-    end
-    let obj = _store(id)?
+    let obj = _object(id)?
     budget.bytes = budget.bytes -? obj.body.size()
     let items = _Tree(obj, budget.entries)?
     budget.entries = budget.entries - items.size()

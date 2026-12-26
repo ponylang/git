@@ -148,6 +148,8 @@ class \nodoc\ iso _TestIndexedAccess is UnitTest
         h.assert_true(OpenRepository.file(dir, "HEAD", "a") is ReadFailed)
         let id = ObjectId._from_hex(hex)?
         h.assert_true(OpenRepository.file(dir, id, "a") is ReadFailed)
+        h.assert_true(OpenRepository.includes(dir, id, id) is ReadFailed)
+        h.assert_true(OpenRepository.additions(dir, "HEAD") is ReadFailed)
       end
     else
       error
@@ -278,6 +280,28 @@ class \nodoc\ iso _TestIndexedTree is UnitTest
     h.assert_true(current.blob(entry) is MissingObject)
 
     let annotation_id = ObjectId._create(annotation.id)
+    // The packed tip uses its parent as a delta base. Count it once.
+    let two = _store(dir, _Budget(where count = 2))?
+    h.assert_true(two.includes(id, old) as Bool)
+    let one = _store(dir, _Budget(where count = 1))?
+    h.assert_true(one.includes(id, old) is InvalidData)
+    // The comparison also needs both loose trees.
+    let four = _store(dir, _Budget(where count = 4))?
+    h.assert_eq[USize](5, (four.additions(id, "") as Array[Addition]).size())
+    let three = _store(dir, _Budget(where count = 3))?
+    h.assert_true(three.additions(id, "") is InvalidData)
+    _closed(h, dir)?
+
+    h.assert_true(OpenRepository.includes(dir, "HEAD", old) as Bool)
+    h.assert_true(OpenRepository.includes(dir, annotation_id, id) as Bool)
+    h.assert_false(OpenRepository.includes(dir, old, id) as Bool)
+    _Added.paths(h, OpenRepository.additions(dir, id, "a"), ["a/run"])?
+    _Added.paths(h, OpenRepository.additions(dir, old), ["run"])?
+    _Added.paths(
+      h,
+      OpenRepository.additions(dir, "refs/tags/v"),
+      ["a/run"; "b/run"; "c"; "link"; "module"])?
+    _closed(h, dir)?
     h.assert_eq[String]("abcd", OpenRepository.file(dir, id, "a/run") as String)
     h.assert_eq[String](
       "abce", OpenRepository.file(dir, annotation_id, "c") as String)
@@ -299,6 +323,8 @@ class \nodoc\ iso _TestIndexedTree is UnitTest
     _IndexFixture.write(packs, last, "bad")?
     h.assert_true(OpenRepository.at_id(dir, hex) is InvalidData)
     h.assert_true(OpenRepository.file(dir, id, "a/run") is InvalidData)
+    h.assert_true(OpenRepository.includes(dir, id, old) is InvalidData)
+    h.assert_true(OpenRepository.additions(dir, id) is InvalidData)
     _closed(h, dir)?
     h.assert_true(dir.join("objects")?.remove())
     h.assert_eq[String]("abcd", named.file("a/run") as String)
@@ -336,11 +362,14 @@ class \nodoc\ iso _TestIndexedTree is UnitTest
     index_limit: USize = _Index.limit())
     : Bool ?
   =>
-    let reader = _Local(dir)
-    let objects = dir.join("objects")?
-    let store = _IndexedStore(reader, objects, reader._list(objects)?, budget)
+    let store = _store(dir, budget)?
     match store.load(id, limit, index_limit)
     | InvalidData => false
     | let err: GitError => error
     else true
     end
+
+  fun _store(dir: FilePath, budget: _Budget): _IndexedStore ? =>
+    let reader = _Local(dir)
+    let objects = dir.join("objects")?
+    _IndexedStore(reader, objects, reader._list(objects)?, budget)

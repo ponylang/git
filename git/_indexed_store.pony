@@ -136,6 +136,31 @@ class _IndexedStore
     _close()
     result
 
+  fun ref includes(id: ObjectId, ancestor: ObjectId): (Bool | GitError) =>
+    let result =
+      match \exhaustive\ _prepare(_Index.limit())
+      | None =>
+        match \exhaustive\ _Read.commit_target(id, this, true)
+        | (let commit: ObjectId, _) => _Read.includes(this, commit, ancestor)
+        | let err: GitError => err
+        end
+      | let err: GitError => err
+      end
+    _close()
+    result
+
+  fun ref additions(id: ObjectId, directory: String)
+    : (Array[Addition] | GitError)
+  =>
+    let result =
+      match \exhaustive\ _resolve(id, _Index.limit())
+      | (let commit: ObjectId, let root: String) =>
+        _Additions(this, commit, root)(directory)
+      | let err: GitError => err
+      end
+    _close()
+    result
+
   fun ref _close() =>
     for pack in _packs.values() do pack.dispose() end
 
