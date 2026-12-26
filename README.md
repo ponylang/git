@@ -217,6 +217,24 @@ For the combined fetch, call `Remote.fetch_all()` in step 2. Send `FetchAll.body
 
 For each service, use `application/x-<service>-advertisement` for discovery, `application/x-<service>-request` for POST and `application/x-<service>-result` for the result.
 
+### Archiving release notes
+
+Use two `Put` edits to archive a file and clear the original in one commit. The [update example](examples/update/) reads `.release-notes/next-release.md`, copies the exact bytes to `.release-notes/1.2.3.md` and empties the source. It requires a regular source with mode 100644 and an unused archive path. Supply a version with three groups of ASCII digits separated by dots.
+
+When you publish notes from an announcement revision, compare its draft with the draft in the fetched branch before each push. Stop if the bytes differ. Otherwise you could archive notes that belong to the next release. The example checks only the branch you fetched.
+
+Use a private directory on Unix. Reject arguments that start with `--pony` before launching the example. Keep all [Git messages](#using-another-http-client) from the same trusted repository. Before sending either request, require exit 0 and capture the complete, nonempty standard output in memory.
+
+1. Save the upload advertisement as `upload.refs`. Run `update shallow-want refs/heads/main`. Send the request to upload-pack and save the reply as `response`.
+2. Save the receive advertisement as `receive.refs`. Run `update shallow-rotate refs/heads/main version=1.2.3`. Save the proposed commit ID from the 40 bytes at offset 45 of the push request. Send the request to receive-pack only after you check the proposed change.
+3. Save only that push’s reply as `status`. Keep the same input files. Run `update check-shallow-rotate refs/heads/main version=1.2.3`. Exit 0 from the check confirms success.
+
+For a full fetch, use `want`, `rotate` and `check-rotate`. If the server rejects the push, check both paths again before you prepare another rotation.
+
+If the reply is missing or malformed, fetch again. Run `update shallow-commit refs/heads/main` after a shallow fetch or `update commit refs/heads/main` after a full fetch. Compare the printed ID without its trailing newline with the proposed commit ID. A match confirms the commit is on the branch. A different tip leaves the result uncertain. Stop and check the branch history. Library callers can keep `Update.new_id` for the [ancestry check](#retrying-a-push).
+
+For `Snapshot.edit` and `Snapshot.replay`, the writer can omit a blob when an edited regular or executable file already has those bytes in the expected parent. It requires the blob in the snapshot and checks only the paths in the edit. The input still counts toward the [edit limit](#limits).
+
 ### Publishing a version tag
 
 Use `Snapshot.annotate_and_delete_tag` to create an annotated version tag and delete a release trigger in one push. Use one trusted repository. The version tag must be absent. The trigger must be an ordinary tag with its original ID. A move away and back to the same ID passes this check.
@@ -266,6 +284,22 @@ On `UnknownOutcome`, the example checks `Snapshot.includes` at depth two. If `Sn
 - Exit 0 means Git confirmed the push or the example found the proposed commit in the branch history. Standard output contains the commit ID.
 - Exit 1 indicates a definite failure, including retry exhaustion.
 - Exit 2 means the outcome is unresolved. Check the commit ID on the `Unresolved` line in standard error. If the server applies that push, running the command again can append a duplicate entry.
+
+#### Collecting release notes
+
+The [retry example](examples/retry/) also demonstrates how a CI job can collect several files in one commit. **This command pushes a commit that deletes each named file from the branch.** Use a trusted test repository that permits anonymous HTTPS pushes and only fast-forward branch updates.
+
+```text
+build/release/libressl/retry --push-notes HOST PORT /path.git refs/heads/BRANCH note=first.md note=second.md [ca=CA_FILE]
+```
+
+Use `--added dir=.release-notes` to find added paths. Discard paths without the exact `.release-notes/` prefix. Remove only that prefix. Skip names that still contain a slash. Taking the basename of a nested file can select an unrelated file for deletion. Remove duplicate names across commits.
+
+Select the files before running the command. Pass one to 100 distinct filenames directly under `.release-notes`, in the order you want to append them. Each name needs a nonempty stem and a `.md` suffix. The example rejects slashes, backslashes, `next-release.md` and version names like `1.2.3.md` with three groups of ASCII digits. Each full repository path can contain up to 4,096 bytes. Reject arguments that start with `--pony` before launch. Keep each `note=` prefix.
+
+The example appends to `.release-notes/next-release.md` or creates it if absent. It preserves the existing bytes. For each selected file it removes trailing ASCII whitespace and appends the remaining bytes and two line feeds. Use LF line endings. The destination and inputs must be regular or executable files. The example accepts up to 64 MiB of input including the existing destination. Each filename counts separately even when two files contain the same bytes. The [edit limit](#limits) also applies to the result.
+
+The example calls `Snapshot.edit` once per attempt with a `Put` and one `Remove` per source. It follows the same [retry and exit rules](#concurrent-edits-to-one-file) as the single entry command. **A retry can consume another writer’s changes to the named files.** Use this command only when you want the latest contents at those paths. If a source disappears, the example stops before pushing a new proposal.
 
 ### Limits
 

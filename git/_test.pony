@@ -33,6 +33,7 @@ actor \nodoc\ Main is TestList
     test(_TestCreateBranch)
     test(_TestReplaceFiles)
     test(_TestParentBlobs)
+    test(_TestEditBlobs)
     test(_TestParentBounds)
     test(_TestPush)
     test(_TestTagRef)

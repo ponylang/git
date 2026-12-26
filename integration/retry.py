@@ -22,7 +22,7 @@ class Retry:
         self.requests = requests
         self.sibling = git("hash-object", "-w", "--stdin", data=b"sibling").strip()
         self.hooks = root / "reject"
-        self.hooks.mkdir()
+        self.hooks.mkdir(exist_ok=True)
         hook = self.hooks / "pre-receive"
         hook.write_text("#!/bin/sh\nexit 1\n")
         hook.chmod(0o700)
@@ -135,8 +135,14 @@ class Retry:
         self.commit(ORIGINAL, mode)
         args = self.args + ["file=" + path, "entry=" + entry]
         result = self.run(args)
-        assert result.returncode == status, (steps, result, self.requests)
         assert entry.encode() not in result.stdout + result.stderr
+        self.check_exchange(result, status, verify)
+        self.check_tip()
+        print("Verified", steps, "depths", self.depths, "exit", status, flush=True)
+
+    def check_exchange(self, result, status, verify):
+        steps = self.steps
+        assert result.returncode == status, (steps, result, self.requests)
         proposed = re.findall(rb"^Proposed ([a-f0-9]{40})$", result.stderr, re.M)
         assert len(proposed) == len(steps), (steps, result)
         expected = []
@@ -160,11 +166,8 @@ class Retry:
                 assert result.stderr.endswith(b"Unresolved " + proposed[-1] + b"\n")
             else:
                 assert b"Unresolved" not in result.stderr
-        self.check_tip()
-        print("Verified", steps, "depths", self.depths, "exit", status, flush=True)
 
     def exercise(self):
-        main = self.git("rev-parse", "HEAD")
         valid = self.args + ["file=history", "entry=event"]
         untrusted = self.run(valid, trusted=False)
         assert untrusted.returncode == 1 and not self.requests and not untrusted.stdout
@@ -204,4 +207,145 @@ class Retry:
         self.check(mixed[:5] + ["drop"], 0, [2])
         self.check(mixed[:5] + ["absent"], 2, [2, 4])
         self.check(mixed[:5] + ["drop"], 2, [2], fail_depth=2)
-        assert self.git("rev-parse", "HEAD") == main
+
+
+class NoteRetry(Retry):
+    target = "next-release.md"
+
+    def tree(self):
+        """Build a whole expected tree independently of the client."""
+        def tree(rows):
+            return self.git("mktree", "-z", data=b"".join(rows)).strip()
+
+        if not self.files:
+            return tree([b"100644 blob " + self.sibling + b"\tsibling\0"])
+        nested = tree([b"100644 blob " + self.sibling + b"\tother.md\0"])
+        rows = [b"040000 tree " + nested + b"\tnested\0"]
+        ids = {}
+        for name, (mode, data) in self.files.items():
+            if data not in ids:
+                ids[data] = self.git("hash-object", "-w", "--stdin", data=data).strip()
+            rows.append(mode + b" blob " + ids[data] + b"\t" + name.encode() + b"\0")
+        notes = tree(rows)
+        return tree([b"040000 tree " + notes + b"\t.release-notes\0",
+                     b"100644 blob " + self.sibling + b"\tsibling\0"])
+
+    def publish(self, parent=None):
+        parents = [] if parent is None else ["-p", parent]
+        self.tip = self.git("commit-tree", self.tree(), *parents, data=b"Base").strip()
+        self.git("update-ref", BRANCH, self.tip)
+
+    def advance(self, remove=False):
+        self.files[self.target] = (b"100755", b"competing writer\n")
+        if remove:
+            del self.files[self.names[-1]]
+        else:
+            self.files[self.names[0]] = (b"100644", b"revised fragment\n")
+        self.publish(self.tip)
+
+    def applied(self, proposed):
+        assert self.git("rev-parse", BRANCH).strip() == proposed
+        assert self.git("show", "-s", "--format=%P", proposed).strip() == self.tip
+        mode, data = self.files.get(self.target, (b"100644", b""))
+        for name in self.names:
+            _, note = self.files.pop(name)
+            data += note.rstrip() + b"\n\n"
+        self.files[self.target] = (mode, data)
+        self.tip = proposed
+        self.check_tip()
+
+    def check_tip(self):
+        assert self.git("rev-parse", BRANCH).strip() == self.tip
+        actual = self.git("rev-parse", BRANCH + "^{tree}").strip()
+        assert self.tree() == actual
+        if self.target in self.files:
+            path = BRANCH + ":.release-notes/" + self.target
+            assert self.git("show", path) == self.files[self.target][1]
+
+    def check_notes(self, names, steps, status=0, *, initial=None, verify=(),
+                    diagnostic=None):
+        self.names = names
+        self.steps, self.index = steps, -1
+        self.pending, self.fail_depth, self.descendants = None, 0, 0
+        self.depths, self.posts = [], {}
+        self.files = {
+            "skip.md": (b"100644", b"keep"),
+            "1.0.0.md": (b"100644", b"old release"),
+        }
+        if initial == {}:
+            self.files.clear()
+        elif initial is None:
+            self.files.update({
+                self.target: (b"100755", ORIGINAL + b"\n"),
+                "z.md": (b"100644", b"  private note  \t\r\n"),
+                "a.md": (b"100755", b"second\0line\f\v"),
+                "empty.md": (b"100644", b""),
+            })
+        else:
+            self.files.update(initial)
+        self.publish()
+        result = self.run(self.args + ["note=" + name for name in names])
+        for private in (b"private note", b"revised fragment", b"competing writer"):
+            assert private not in result.stdout + result.stderr
+        self.check_exchange(result, status, verify)
+        if status == 1:
+            assert diagnostic and diagnostic in result.stderr, result
+        self.check_tip()
+        print("Verified notes", len(names), steps, status, flush=True)
+
+    def exercise(self):
+        self.args[1] = "--push-notes"
+        limit = "x" * (4096 - len(".release-notes/.md")) + ".md"
+        for bad, diagnostic in (
+            ([], b"1 to 100"),
+            (["note="], b".md filename"),
+            (["note=.md"], b".md filename"),
+            (["note=bad.txt"], b".md filename"),
+            (["note=next-release.md"], b"version files"),
+            (["note=0.00.123.md"], b"version files"),
+            (["note=nested/x.md"], b".md filename"),
+            (["note=..\\x.md"], b".md filename"),
+            (["note=a.md", "note=a.md"], b"only once"),
+            (["note=a.md", "entry=x"], b"Use note="),
+            (["ca=x", "note=a.md"], b"Use note="),
+            (["note=x" + limit], b"4096 bytes"),
+            (["note=%d.md" % n for n in range(101)], b"1 to 100"),
+        ):
+            result = self.run(self.args + bad)
+            assert result.returncode == 1 and diagnostic in result.stderr, result
+            assert not self.requests and not result.stdout
+        missing = b"path does not exist"
+        invalid = b"edit is invalid"
+        names = ["z.md", "a.md", "empty.md"]
+        self.check_notes(names, ["ok"])
+        self.check_notes(names, ["stale", "ok"])
+        self.check_notes(names, ["race", "ok"])
+        self.check_notes(names, ["remove"], 1, diagnostic=missing)
+        self.check_notes(names, ["drop"], verify=[2])
+        self.check_notes(names, ["absent"], 2, verify=[2])
+        self.check_notes(["z.md", "missing.md"], [], 1, diagnostic=missing)
+        self.check_notes(["x.md"], [], 1, initial={}, diagnostic=missing)
+        self.check_notes(["x.md"], [], 1, diagnostic=invalid,
+                         initial={"x.md": (b"120000", b"skip.md")})
+        self.check_notes(["skip.md"], [], 1, diagnostic=invalid,
+                         initial={self.target: (b"120000", b"skip.md")})
+        many = {str(i) + ".md": (b"100644", b"small") for i in range(97)}
+        many["1.2..md"] = (b"100644", b"valid")
+        many["1.2.x.md"] = (b"100644", b"valid")
+        many[limit] = (b"100644", b"last")
+        self.check_notes(list(many), ["ok"], initial=many)
+        # Whitespace trims to an empty fragment, so the independent edit
+        # budget cannot mask a missing aggregate input check.
+        chunk = b" " * (1024 * 1024)
+        repeated = {str(i) + ".md": (b"100644", chunk) for i in range(64)}
+        self.check_notes(list(repeated), ["ok"], initial=repeated)
+        over = {**repeated, self.target: (b"100644", b"!")}
+        self.check_notes(list(repeated), [], 1, initial=over, diagnostic=invalid)
+        # The final separator exceeds the output limit. If that check
+        # disappears, the next lookup fails with a different diagnostic.
+        text = b"a" * len(chunk)
+        full = {name: (b"100644", text) for name in repeated}
+        last = str(len(full) - 1) + ".md"
+        full[last] = (b"100644", text[:1 - (2 * len(full))])
+        self.check_notes([*full, "absent.md"], [], 1, initial=full,
+                         diagnostic=invalid)

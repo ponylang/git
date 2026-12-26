@@ -219,6 +219,18 @@ actor Main
           let unchanged = not check and (err is git.NoChanges)
           env.exitcode(if unchanged then 2 else 1 end)
         end
+      | "rotate" =>
+        if (args.size() != 4) or not name.at("refs/heads/") then
+          _fail(env, git.InvalidRequest)
+          return
+        end
+        match \exhaustive\ _Rotate(snapshot, args(3)?, who)
+        | _ArchiveExists =>
+          env.err.print("The release notes archive already exists.")
+          env.exitcode(1)
+        | let update: git.Update => _send(env, check, update)?
+        | let err: git.GitError => _fail(env, err)
+        end
       | "edit" | "replay" =>
         let edits: Array[git.Edit] =
           [git.Put(args(3)?, ReadInput(env, "value")?)]

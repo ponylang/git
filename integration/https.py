@@ -9,7 +9,7 @@ import sys
 import tempfile
 import threading
 
-from retry import Retry
+from retry import NoteRetry, Retry
 
 
 if not __debug__:
@@ -654,8 +654,13 @@ def test(root, program, retry_program):
             atomic("moved-tag", b"The advertised ref differs from the expected value.", False)
             atomic("drop", unknown, True)
             case, mode = "normal", "retry"
+            original_head = git("rev-parse", "HEAD")
             retry = Retry(root, git, retry_program, port, cert, env, requests)
             retry.exercise()
+            assert git("rev-parse", "HEAD") == original_head
+            retry = NoteRetry(root, git, retry_program, port, cert, env, requests)
+            retry.exercise()
+            assert git("rev-parse", "HEAD") == original_head
             git("fsck", "--strict", "--no-dangling")
         finally:
             server.shutdown()

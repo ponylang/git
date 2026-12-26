@@ -630,6 +630,104 @@ def exercise(directory, program):
     local("HEAD", repo, "docs/VERSION", failure=b"malformed")
     print("Verified local loose and packed repositories")
 
+    repo = directory / "rotation.git"
+    repo.mkdir()
+    git("init", "--bare", "-q", "--initial-branch=main", "--object-format=sha1")
+    branch = "refs/heads/main"
+    version = "version=1.2.3"
+    draft = ".release-notes/next-release.md"
+    archive = ".release-notes/1.2.3.md"
+    release = b"Note\n\n\0binary\xff" * 100
+    original = git("hash-object", "-w", "--stdin", data=release).strip()
+
+    keep = git("hash-object", "-w", "--stdin", data=b"keep").strip()
+
+    def rotation_base(mode=b"100644"):
+        rows = b"100644 blob " + keep + b"\tkeep.md\n"
+        if mode:
+            rows += mode + b" blob " + original + b"\tnext-release.md\n"
+        notes = git("mktree", data=rows).strip()
+        tree = git("mktree", data=b"040000 tree " + notes + b"\t.release-notes\n")
+        tip = git("commit-tree", tree.strip(), data=b"Before rotation").strip()
+        git("update-ref", branch, tip)
+        return tip
+
+    for shallow in (False, True):
+        old = rotation_base()
+        fetch(branch, shallow)
+        op = "shallow-rotate" if shallow else "rotate"
+        request = push(op, branch, version)
+        assert [body for body, _ in packed_blobs(request)] == [b""]
+        assert git("show", "-s", "--format=%P", "HEAD").strip() == old
+        assert git("rev-parse", "HEAD:" + archive).strip() == original
+        assert git("show", "HEAD:" + draft) == b""
+        assert git("show", "HEAD:.release-notes/keep.md") == b"keep"
+        for path in (archive, draft):
+            assert git("ls-tree", "HEAD", "--", path).startswith(b"100644 blob ")
+        expected = git("commit-tree", "HEAD^{tree}", "-p", old,
+                       data=b"Rotate release notes for 1.2.3\n")
+        assert expected == git("rev-parse", "HEAD")
+        fetch(branch, shallow)
+        assert run(op, branch, version, failure=b"archive already exists") == b""
+        request = push(op, branch, "version=1.2.4")
+        assert packed_blobs(request) == []
+        assert git("show", "HEAD:" + draft) == b""
+        assert git("show", "HEAD:.release-notes/1.2.4.md") == b""
+        assert git("rev-parse", "HEAD:" + archive).strip() == original
+
+    rotation_base()
+    fetch(branch)
+    for args in ((), (version, "extra"), ("version=",), ("1.2.3",),
+                 ("release=1.2.3",),
+                 ("version=1..3",), ("version=1.2.x",), ("version=1.2.",),
+                 ("version=1.2",), ("version=1.2.3.4",), ("version=../x",)):
+        assert run("rotate", branch, *args, failure=b"edit is invalid") == b""
+    assert run("rotate", "HEAD", version, failure=b"edit is invalid") == b""
+    push("rotate", branch, version, race=True)
+    assert git("show", "HEAD:" + draft) == release
+    assert not git("ls-tree", "HEAD", "--", archive)
+    fetch(branch)
+    assert run("read", branch, draft) == release
+    push("rotate", branch, version)
+    assert git("show", "HEAD:" + draft) == b""
+    assert git("show", "HEAD:" + archive) == release
+    assert git("show", "HEAD:docs/other") == b"concurrent"
+
+    rotation_base()
+    fetch(branch)
+    (directory / "value").write_bytes(release)
+    push("edit", branch, archive, draft, race=True)
+    competing = git("rev-parse", branch)
+    for src, dest in (("upload.refs", "old.refs"), ("response", "old.response")):
+        (directory / dest).write_bytes((directory / src).read_bytes())
+    fetch(branch)
+    request = push("replay", branch, archive, draft)
+    assert packed_blobs(request) == []
+    assert git("rev-parse", "HEAD^") == competing
+    assert git("rev-parse", "HEAD:" + archive).strip() == original
+    assert not git("ls-tree", "HEAD", "--", draft)
+    assert git("show", "HEAD:docs/other") == b"concurrent"
+    tree = git("mktree").strip()
+    tip = git("commit-tree", tree, data=b"No notes").strip()
+    git("update-ref", branch, tip)
+    fetch(branch)
+    assert run("rotate", branch, version, failure=b"path does not exist") == b""
+
+    tip = rotation_base()
+    fetch(branch)
+    trees = git("rev-parse", "HEAD^{tree}", "HEAD:.release-notes")
+    partial = git("pack-objects", "--stdout", data=tip + b"\n" + trees)
+    (directory / "response").write_bytes(b"0008NAK\n" + partial)
+    assert run("rotate", branch, version, failure=b"object is missing") == b""
+
+    for mode in (None, b"100755"):
+        rotation_base(mode)
+        fetch(branch)
+        error = b"edit is invalid" if mode else b"path does not exist"
+        assert run("rotate", branch, version, failure=error) == b""
+    git("fsck", "--strict", "--no-dangling")
+    print("Verified release note rotation, pack reuse and concurrent update")
+
     repo = directory / "additions.git"
     repo.mkdir()
     git("init", "-q", "--bare", "--object-format=sha1", "--initial-branch=main")
