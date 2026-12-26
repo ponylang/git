@@ -139,6 +139,8 @@ def exercise(directory, program):
         (folder / "VERSION").write_bytes(b"0\n")
         (folder / "VERSION").chmod(0o755)
         (folder / "old").write_bytes(b"remove")
+        (folder / "assets").mkdir()
+        (folder / "assets/empty").write_bytes(b"")
     (repo / "docs.md").write_bytes(b"keep")
     (repo / "link").symlink_to("docs")
     git("add", ".")
@@ -499,6 +501,10 @@ def exercise(directory, program):
         if sys.platform == "linux":
             run("bundle-export", plain.strip(), "snapshot", cwd=cache)
             assert (cache / "snapshot/docs/VERSION").read_bytes() == value
+    if sys.platform == "linux":
+        linked = git("rev-parse", plain.strip() + b"^").strip()
+        assert git("ls-tree", linked, "link").startswith(b"120000 ")
+        selected_export(offline, linked, original_tag, git, run)
     print("Verified bundle exchange with Git and offline pin after tag movement")
     source = repo
     repo = directory / "shallow.git"
@@ -517,12 +523,71 @@ def exercise(directory, program):
     repo.mkdir()
     git("init", "-q", "--bare", "--object-format=sha1", "--initial-branch=main")
     additions(directory, git, run)
+    if sys.platform == "linux":
+        selection_limit(directory, git, run)
 
     repo = directory / "atomic.git"
     repo.mkdir()
     git("init", "-q", "--bare", "--object-format=sha1", "--initial-branch=main")
     atomic_tags(directory, git, run, advertise, fetch)
 
+
+def selection_limit(directory, git, run):
+    blob = git("hash-object", "-w", "--stdin", data=b"value").strip()
+    line = b"100644 blob " + blob + b"\t"
+    files = b"".join(line + b"a%05d\n" % i for i in range(49999))
+
+    def tree(entries, child):
+        return git("mktree", data=entries + b"040000 tree " + child + b"\tz\n").strip()
+
+    selected = git("mktree", data=line + b"marker\n").strip()
+    nested = tree(files, selected)
+    for count in (100000, 100001):
+        cache = directory / ("selection-" + str(count))
+        cache.mkdir()
+        root = tree(files if count == 100000 else files + line + b"b\n", nested)
+        pin = git("commit-tree", root, data=b"Lookup budget").strip()
+        git("update-ref", "refs/heads/lookup", pin)
+        git("bundle", "create", str(cache / "repo.bundle"), "refs/heads/lookup")
+        failure = None if count == 100000 else b"malformed"
+        run("bundle-export-dir", pin, "dir=z/z", "out=result", cwd=cache, failure=failure)
+        if count == 100000:
+            assert (cache / "result/marker").read_bytes() == b"value"
+        else:
+            assert not (cache / "result").exists()
+    print("Verified aggregate directory lookup limit")
+
+
+def selected_export(cache, pin, tag, git, run):
+    command = "bundle-export-dir"
+    name = "--ponyhelp"
+    out = "out=" + name
+    dest = cache / name
+    run("bundle-export", pin, "whole", cwd=cache, failure=b"format")
+    for args in [(pin, "docs", out), (pin, "dir=docs", "bare"), (pin, "dir=", out),
+                 (pin, "dir=link", out), (pin, "dir=docs", out, "extra"),
+                 (tag, "dir=docs", out), (pin, "dir=docs", "out="),
+                 (pin, "dir=docs")]:
+        assert not run(command, *args, cwd=cache, failure=b"is invalid")
+    for prefix in ("check-", "shallow-"):
+        assert not run(prefix + command, pin, "dir=docs", out, cwd=cache,
+                       failure=b"is invalid")
+    run(command, pin, "dir=absent", out, cwd=cache, failure=b"path does not exist")
+    assert not dest.exists() and not (cache / "whole").exists()
+    assert not (cache / "bare").exists()
+    assert not run(command, pin, "dir=docs", out, cwd=cache)
+    expected = set()
+    for record in git("ls-tree", "-rz", pin, "docs").split(b"\0")[:-1]:
+        meta, path = record.split(b"\t")
+        assert path.startswith(b"docs/")
+        file = dest / path[len(b"docs/"):].decode()
+        assert file.read_bytes() == git("show", pin + b":" + path)
+        assert bool(file.stat().st_mode & 0o111) == meta.startswith(b"100755 ")
+        expected.add(file)
+    assert expected and expected == {f for f in dest.rglob("*") if f.is_file()}
+    run(command, pin, "dir=copy", out, cwd=cache, failure=b"partial directory")
+    assert (dest / "VERSION").read_bytes() == git("show", pin + b":docs/VERSION")
+    print("Verified selected export against Git despite sibling link")
 
 def atomic_tags(directory, git, run, advertise, fetch):
     branch = "refs/heads/main"

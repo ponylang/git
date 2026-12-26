@@ -11,7 +11,8 @@ its refs with a new advertisement. Use Snapshot.additions to list
 paths added by a commit relative to its first parent.
 
 Use Snapshot.file to read one file or Snapshot.export_to to write a new
-directory on Linux. A snapshot from a branch also supports Snapshot.edit.
+directory on Linux. Use Snapshot.export_directory to write just one
+directory's contents. A snapshot from a branch also supports Snapshot.edit.
 For a new branch use CreateBranch with the complete set of files. For
 later deployments Snapshot.replace_all_files replaces the entire tree.
 Use Snapshot.annotate_and_delete_tag to create a version tag and delete

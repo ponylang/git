@@ -94,11 +94,21 @@ Use `Server.fetch_bundle` to get the same refs as `fetch_all` and the bytes of a
 
 1. Call `bundle.repository.snapshot("refs/tags/v1")` to select a version from this fetch. Record `snapshot.commit.hex` as the pin. For an annotated tag, `snapshot.tip.hex` identifies the tag itself. If you selected a tip before this fetch, compare its ID with `snapshot.tip.hex` before accepting the pin.
 2. Open a new file in a private directory and call `file.writev(bundle.chunks)`. Dispose of the file and check both the write result and `file.errno()`. Keep older bundles while you use their pins. A branch rewrite or tag deletion can remove a commit from later fetches.
-3. To reopen the file, check its size before reading it. Allow at most 72 MiB. Pass the bytes to `ReadBundle` once. Use `repository.at_id(pin)` to read files or export the pinned commit without a network connection. Verify that you can read the required files or export the snapshot before you publish the pin.
+3. To reopen the file, check its size before reading it. Allow at most 72 MiB. Pass the bytes to `ReadBundle` once. Use `repository.at_id(pin)` to read files or export the pinned commit without a network connection. Verify that you can read the required files or export the intended directory or snapshot before you publish the pin.
 
-To use the update example with a saved bundle, run `bundle-info`, `bundle-read`, `bundle-id`, [`bundle-added`](#finding-paths-added-by-a-commit) or `bundle-export` in the directory with `repo.bundle`. For a saved single ref, `export` grants the required file permissions and `limited-export` shows what happens without `FileChmod`.
+To use the update example with a saved bundle, run `bundle-info`, `bundle-read`, `bundle-id`, [`bundle-added`](#finding-paths-added-by-a-commit), `bundle-export` or [`bundle-export-dir`](#exporting-one-directory) in the directory with `repo.bundle`. For a saved single ref, `export` grants the required file permissions and `limited-export` shows what happens without `FileChmod`.
 
 The pack checksum excludes the refs. Keep pins in a trusted location. The reader accepts a header of up to 8 MiB with up to 100,000 names of at most 1,024 bytes each. It accepts HEAD and full names under `refs/`. It checks the pack and each named tip. A later file or history lookup can still return `MissingObject`. Version 3 bundles and bundles with prerequisites return `Unsupported`. The writer rejects servers that advertise shallow boundaries.
+
+### Exporting one directory
+
+On case-sensitive Linux, call `snapshot.export_directory("src/package", destination)` to write the contents of `src/package` directly into a fresh directory. For example, `src/package/main.pony` becomes `main.pony` there. Use a literal repository path with no leading or trailing slash or backslashes. For an empty path, the method returns `InvalidRequest`. Use `export_to` to export the whole tree.
+
+A symlink or submodule outside the selected directory does not prevent export. The method never follows one. If the selected directory contains a link or submodule, the method returns `Unsupported` before any writes. The [export limits](#limits) start at the selected directory. To find the directory, the method reads up to 100,000 entries across all ancestor directories. The path can contain up to 64 components and 4,096 bytes.
+
+Choose a destination under an existing private, trusted parent. Grant `FileStat`, `FileMkdir`, `FileLookup`, `FileCreate`, `FileRead`, `FileWrite` and `FileChmod`. Keep other writers out during export. Discard any partial directory after `ExportFailed`.
+
+With a saved `repo.bundle`, run `update bundle-export-dir HEX dir=src/package out=chosen`. Use a full lowercase commit ID for `HEX`. The example rejects a tag object ID. Pass each prefixed argument as one string. Reject arguments starting with `--pony` before launching the example.
 
 ### Refreshing a saved bundle
 

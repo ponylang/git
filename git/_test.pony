@@ -37,4 +37,6 @@ actor \nodoc\ Main is TestList
     test(_TestEdit)
     test(_TestReplay)
     test(_TestExport)
+    test(_TestExportDirectory)
+    test(_TestSelectedDepth)
     test(_TestBudget)
