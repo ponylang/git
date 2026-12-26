@@ -58,6 +58,10 @@ actor Main
         fetch.SavePack(env, server, 5)
         return
       end
+      if mode == "--includes" then
+        fetch.CheckHistory(env, server, 5)
+        return
+      end
       if mode == "--added" then
         fetch.AddedPaths(env, server, 5)
         return

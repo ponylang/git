@@ -25,12 +25,12 @@ class \nodoc\ iso _TestHistory is UnitTest
     h.assert_true(branch.replay(tagged, [put], who, "x") is InvalidRequest)
     h.assert_true(snapshot.includes(tagged.commit) as Bool)
     h.assert_false(snapshot.includes(tagged.tip) as Bool)
-    let first = ObjectId._create(left.id)
+    let first = ObjectId.from_hex(_Hex(left.id))?
     h.assert_true(snapshot.includes(first) as Bool)
     let partial_merge =
       _Fixture.snapshot(merge, recover val [tree; left; merge] end)?
     h.assert_true(partial_merge.includes(first) as Bool)
-    let other = ObjectId._create(right.id)
+    let other = ObjectId.from_hex(_Hex(right.id))?
     h.assert_true(snapshot.includes(snapshot.commit) as Bool)
     h.assert_true(snapshot.includes(other) as Bool)
     h.assert_false(_Fixture.snapshot(left, all)?.includes(other) as Bool)
@@ -360,5 +360,26 @@ class \nodoc\ iso _TestSelectedDepth is UnitTest
         h.assert_true(dest.join("empty")?.exists())
       then
         h.assert_true(temp.remove())
+      end
+    end
+
+class \nodoc\ iso _TestObjectId is UnitTest
+  fun name(): String => "git/object-id"
+
+  fun apply(h: TestHelper) ? =>
+    let digits = "0123456789abcdef0123456789abcdef01234567"
+    let id = ObjectId.from_hex(digits)?
+    h.assert_eq[String](digits, id.hex)
+    h.assert_true(id == ObjectId._create(_Hex.decode(digits)?))
+    h.assert_true(id != ObjectId.from_hex("1" + digits.trim(1))?)
+    for bad in
+      [ as String: ""; digits.trim(1); digits + "0"; _Names.zero()
+        digits.upper(); "A" + digits.trim(1); digits.trim(0, 39) + "g"
+        digits.trim(0, 39) + "\x00"; digits.trim(0, 39) + "\n"
+      ].values()
+    do
+      try
+        ObjectId.from_hex(bad)?
+        h.fail("Accepted an invalid object ID")
       end
     end

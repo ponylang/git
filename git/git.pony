@@ -26,6 +26,8 @@ later deployments Snapshot.replace_all_files replaces the entire tree.
 Use Snapshot.annotate_and_delete_tag to create a version tag and delete
 a trigger tag in one transaction. Pass a fresh receive advertisement to
 Update.push or AtomicTags.push and verify the response with Push.finish.
+After a lost branch push reply, use ObjectId.from_hex to read the saved
+commit ID. Fetch the branch again and check Snapshot.includes.
 
 Use git/https for a client with verified TLS and optional Basic credentials.
 You can also supply your own HTTP client. Send each request to the

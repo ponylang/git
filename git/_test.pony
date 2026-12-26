@@ -41,6 +41,7 @@ actor \nodoc\ Main is TestList
     test(_TestAtomicPrepare)
     test(_TestAtomicPush)
     test(_TestAtomicStatus)
+    test(_TestObjectId)
     test(_TestHistory)
     test(_TestAdditions)
     test(_TestAdditionKinds)

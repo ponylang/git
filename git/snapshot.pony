@@ -260,6 +260,7 @@ class val Snapshot
     Check whether this commit equals or descends from ancestor. After a lost
     branch push reply, fetch the branch again and check the proposed commit.
     For an annotated tag pass its peeled Snapshot.commit as the ancestor.
+    Use ObjectId.from_hex for a commit ID saved by a previous run.
     False means a complete search found no match. An incomplete search
     without a match returns MissingObject.
     """
