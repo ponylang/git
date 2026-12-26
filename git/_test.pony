@@ -8,6 +8,8 @@ actor \nodoc\ Main is TestList
     test(_TestZlib)
     test(_TestPack)
     test(_TestDiscovery)
+    test(_TestFetchAll)
+    test(_TestCreateBranch)
     test(_TestPush)
     test(_TestHistory)
     test(_TestEdit)

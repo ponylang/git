@@ -58,10 +58,75 @@ class val Signature
 
   fun _format(): String => _line
 
+primitive CreateBranch
+  """
+  Prepare the first commit of a new branch, with no parents.
+  """
+  fun apply(
+    name: String,
+    files: Array[Put] box,
+    author: Signature,
+    message: String)
+    : (Update | GitError)
+  =>
+    """
+    Supply a full refs/heads/ name and the complete set of regular files.
+    Use each path once. No file can be a parent directory of another file.
+    An empty set creates an empty tree. Supply a nonempty message without
+    NUL bytes and include any final newline. CreateBranch returns
+    InvalidRequest for invalid input. On servers with report-status,
+    Update.push returns StaleRef if the branch already appears in discovery.
+    """
+    if not name.at("refs/heads/") or not _Names.valid(name) then
+      return InvalidRequest
+    end
+    let empty: _Objects = recover val Map[String, _Object] end
+    _Commit(name, None, empty, "", files.values(), author, message)
+
+primitive _Commit
+  fun limit(): USize => 67_108_864
+
+  fun entry_size(mode: String, name: String): USize =>
+    // The space, NUL and raw object ID take another 22 bytes.
+    mode.size() + name.size() + 22
+
+  fun valid(message: String): Bool =>
+    (message.size() > 0) and (message.size() <= _Commit.limit()) and
+      not message.contains("\x00")
+
+  fun apply(
+    name: String,
+    parent: (ObjectId | None),
+    objects: _Objects,
+    root: String,
+    changes: Iterator[Edit],
+    author: Signature,
+    message: String)
+    : (Update | GitError)
+  =>
+    if not valid(message) then return InvalidRequest end
+    let reader: _TreeReader = _TreeReader
+    try
+      let batch: _Changes = _Changes
+      for change in changes do batch.add(change, parent is None)? end
+      if (parent isnt None) and (batch.nodes.size() == 0) then
+        return NoChanges
+      end
+      let builder = _Builder(objects, reader)
+      let tree = builder.tree(root, batch)?
+      if (parent isnt None) and (tree == root) then return NoChanges end
+      builder.build(name, parent, tree, message, author)?
+    else
+      reader.failure
+    end
+
 class _Changes
   embed nodes: Map[String, (Edit | _Changes)] = Map[String, (Edit | _Changes)]
+  var _remaining: USize
 
-  fun ref add(edit: Edit) ? =>
+  new create(limit: USize = _Commit.limit()) => _remaining = limit
+
+  fun ref add(edit: Edit, initial: Bool = false) ? =>
     let path =
       match \exhaustive\ edit
       | let p: Put => p.path
@@ -70,11 +135,19 @@ class _Changes
     let parts = _Path.parts(path)?
     var dir = this
     for (i, part) in parts.pairs() do
-      if (i + 1) == parts.size() then
-        if dir.nodes.contains(part) then error end
+      let leaf = (i + 1) == parts.size()
+      let exists = dir.nodes.contains(part)
+      if initial and not exists then
+        if dir.nodes.size() >= _Tree.limit() then error end
+        let mode = if leaf then "100644" else "40000" end
+        _remaining = _remaining -? _Commit.entry_size(mode, part)
+        if leaf then _remaining = _remaining -? (edit as Put).data.size() end
+      end
+      if leaf then
+        if exists then error end
         dir.nodes(part) = edit
       else
-        if not dir.nodes.contains(part) then dir.nodes(part) = _Changes end
+        if not exists then dir.nodes(part) = _Changes end
         dir = dir.nodes(part)? as _Changes
       end
     end
@@ -100,7 +173,7 @@ class _Builder
   let _old: _Objects
   embed _seen: Set[String] = Set[String]
   embed _new: Array[_Object] = Array[_Object]
-  var _budget: USize = 67_108_864
+  var _budget: USize = _Commit.limit()
 
   new create(objects: _Objects, reader: _TreeReader) =>
     _old = objects
@@ -152,7 +225,7 @@ class _Builder
     let keys = Array[String](entries.size())
     var bytes: USize = 0
     for e in entries.values() do
-      bytes = bytes +? (e.name.size() + e.mode.size() + 22)
+      bytes = bytes +? _Commit.entry_size(e.mode, e.name)
       if bytes > _budget then error end
       keys.push(e._key())
     end
@@ -171,7 +244,7 @@ class _Builder
 
   fun ref build(
     branch: String,
-    parent: ObjectId,
+    parent: (ObjectId | None),
     root: String,
     message: String,
     author: Signature)
@@ -179,9 +252,14 @@ class _Builder
   =>
     let tree_id = if root == "" then _save(2, "")? else root end
     let who = author._format()
+    let lineage: String =
+      match \exhaustive\ parent
+      | let id: ObjectId => "parent " + id.hex + "\n"
+      | None => ""
+      end
     let header: String =
-      "tree " + _Hex(tree_id) + "\nparent " + parent.hex + "\nauthor " +
-      who + "committer " + who + "\n"
+      "tree " + _Hex(tree_id) + "\n" + lineage + "author " + who +
+      "committer " + who + "\n"
     if (header.size() + message.size()) > _budget then error end
     let body: String = header + message
     let next = ObjectId._create(_save(1, body)?)

@@ -61,7 +61,10 @@ def exercise(directory, program):
             assert request[4:44] == git("rev-parse", args[1]).strip()
         elif args[0] == "tag":
             assert request[-32:-20] == b"PACK\0\0\0\2\0\0\0\0"
-        if race:
+        if race and args[0] == "create":
+            winner = git("rev-parse", "HEAD")
+            git("update-ref", args[1], winner.strip())
+        elif race:
             git("read-tree", "HEAD")
             extra = git("hash-object", "-w", "--stdin", data=b"concurrent")
             git("update-index", "--add", "--cacheinfo", "100644", extra.strip(), "docs/other")
@@ -75,8 +78,8 @@ def exercise(directory, program):
         run("check-" + args[0], *args[1:], failure=b"rejected" if race else None)
         (directory / "status").unlink()
         if race:
-            assert git("rev-parse", "HEAD") == winner
-            assert b"ng refs/heads/main " in status
+            assert git("rev-parse", args[1]) == winner
+            assert b"ng " + args[1].encode() + b" " in status
         else:
             assert b"unpack ok" in status
         print("Verified", *args, "(race)" if race else "")
@@ -230,6 +233,39 @@ def exercise(directory, program):
     print("Git verified the object graph")
 
     git("tag", "-a", "pinned", "-m", "Pinned")
+    pages = "refs/heads/generated-documentation"
+    target = "api/index.html"
+    html = b"<h1>API</h1>\n"
+    (directory / "value").write_bytes(html)
+    push("create", "refs/heads/competing", target, "value", race=True)
+    css = b"body {color: black;}\n"
+    (directory / "second").write_bytes(css)
+    (directory / "marker").write_bytes(b"")
+    push("create", pages, target, "value", "api/style.css", "second", ".nojekyll", "marker")
+    assert git("rev-list", "--count", pages) == b"1\n"
+    assert git("ls-tree", "--name-only", "-r", pages) == b".nojekyll\napi/index.html\napi/style.css\n"
+    assert git("show", pages + ":.nojekyll") == b""
+    for filename in (target, "api/style.css", ".nojekyll"):
+        assert git("ls-tree", pages, filename).startswith(b"100644 ")
+    assert git("show", pages + ":api/style.css") == css
+    assert git("show", pages + ":" + target) == html
+    assert git("rev-parse", main) == plain
+    git("tag", "docs", pages)
+    advertise("upload-pack", "upload.refs")
+    request = run("want-all")
+    result = git("upload-pack", "--stateless-rpc", ".", data=request)
+    (directory / "response").write_bytes(result)
+    assert run("all", "refs/tags/pinned", "docs/VERSION") == value
+    assert run("all", main, "docs/VERSION") == value
+    assert run("all", pages, target) == html
+    assert run("all", "refs/tags/docs", target) == html
+    assert run("all-id", base.strip(), "docs/VERSION") == b"0\n"
+    assert run("all", main, "docs/new") == b"new"
+    run("all-id", competing.strip(), "docs/new", failure=b"Check")
+    assert competing.strip() not in git("show-ref").split()
+    assert run("all-id", competing.strip(), "docs/other") == b"concurrent"
+    git("fsck", "--strict", "--no-dangling")
+    print("Verified new branch and combined fetch with independent histories")
     git("gc", "--quiet")
     assert local(topic, repo, "docs/VERSION") == b"0\n"
     assert local("refs/tags/pinned", repo, "docs/VERSION") == value

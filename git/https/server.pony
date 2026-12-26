@@ -161,6 +161,37 @@ class val Server
         end
       } val)
 
+  fun val fetch_all(done: {((git.Repository | Failure))} val) =>
+    """
+    Fetch the advertised HEAD, branches and tags in one pack.
+    Use fetch for a shallow snapshot or for refs in other namespaces.
+    """
+    discover(
+      {(result: (git.Remote | Failure))(server = this) =>
+        match \exhaustive\ result
+        | let remote: git.Remote =>
+          match \exhaustive\ remote.fetch_all()
+          | let all: git.FetchAll => server._upload_all(all, done)
+          | git.MissingRef => done(git.MissingRef)
+          end
+        | let err: Failure => done(err)
+        end
+      } val)
+
+  fun _upload_all(
+    all: git.FetchAll,
+    done: {((git.Repository | Failure))} val)
+  =>
+    _request(
+      "git-upload-pack",
+      all.body,
+      {(result: (String | Failure)) =>
+        match \exhaustive\ result
+        | let body: String => done(all.finish(body))
+        | let err: Failure => done(err)
+        end
+      } val)
+
   fun val push(update: git.Update, done: {((None | Failure))} val) =>
     """
     Check an update from this same repository against fresh receive refs.

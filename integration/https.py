@@ -80,7 +80,10 @@ def test(root, program):
             data = b"%04x" % (4 + len(line)) + line + b"0000"
             if case == "raw" or (case == "raw-push" and service == "git-receive-pack"):
                 data = b""
-            data += git(service[4:], "--stateless-rpc", "--advertise-refs", ".")
+            if case == "empty":
+                data += b"0000"
+            else:
+                data += git(service[4:], "--stateless-rpc", "--advertise-refs", ".")
             self.reply(service, "advertisement", data)
 
         def do_POST(self):
@@ -104,6 +107,13 @@ def test(root, program):
             assert self.headers.get("Authorization") == auth
             self.close_connection = True
             push = phase == ("git-receive-pack", "result")
+            if case == "post-status" and kind == "result":
+                self.send_response(503)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            if case == "bad-pack" and kind == "result":
+                data = data[:-1]
             if case == "stall":
                 release.wait(12)
                 return
@@ -219,6 +229,11 @@ def test(root, program):
             check("raw-push", "push", invalid, 3)
             for name in ("untrusted", "wrong", "other-root"):
                 check(name, "read", error, 0)
+            check("normal", "all", b"1 to 2", 2)
+            check("empty", "all", b"The ref is missing from the available refs.", 1)
+            check("bad-pack", "all", invalid, 2)
+            check("307", "all", b"HTTP 307", 1)
+            check("post-status", "all", b"HTTP 503", 2)
             check("normal", "read", b"full 2", 3)
             check("chunked", "read", b"full 2", 3)
             check("normal", "shallow", b"A required Git object is missing.", 3)

@@ -71,12 +71,14 @@ class _Packets
 
 primitive _Packet
   fun apply(body: String): String =>
-    let n = body.size() + 4
+    header(body.size()) + body
+
+  fun header(bytes: USize): String =>
+    let n = bytes + 4
     let out = recover iso String end
     for shift in [as USize: 12; 8; 4; 0].values() do
       out.push(_Hex.digit(((n >> shift) and 15).u8()))
     end
-    out.append(body)
     consume out
 
 primitive _Shallow
@@ -191,6 +193,22 @@ class val Remote
     end
     Fetch._create(name, id, _ad.caps, depth)
 
+  fun fetch_all(): (FetchAll | MissingRef) =>
+    """
+    Request the advertised HEAD, branches and tags in one pack.
+    Omit other namespaces such as refs/pull/. Return MissingRef if none
+    of the selected names appear in the advertisement.
+    """
+    let selected = recover iso Map[String, ObjectId] end
+    for (name, id) in refs.pairs() do
+      if (name == "HEAD") or name.at("refs/heads/") or name.at("refs/tags/")
+      then
+        selected(name) = id
+      end
+    end
+    if selected.size() == 0 then return MissingRef end
+    FetchAll._create(consume selected, _ad.caps)
+
   fun delete_tag(name: String): (Update | GitError) =>
     """
     Propose deletion of the advertised tag at its original object ID.
@@ -218,20 +236,7 @@ class val Fetch
     _shallow = depth > 0
     _name = name
     _id = id
-    let options = String
-    for c in ["ofs-delta"; "no-progress"].values() do
-      if caps.contains(c) then options.append(" " + c) end
-    end
-    let deepen: String =
-      if _shallow then
-        options.append(" shallow")
-        _Packet("deepen " + depth.string() + "\n")
-      else
-        ""
-      end
-    body =
-      _Packet("want " + id.hex + options + "\n") + deepen +
-      "00000009done\n"
+    body = _Upload.request([id].values(), caps, depth)
 
   fun finish(response: String): (Snapshot | GitError) =>
     """
@@ -239,22 +244,81 @@ class val Fetch
     A missing object on a later path or history lookup fails that lookup.
     """
     try
-      let packets = _Packets(response)
-      if _shallow then
-        var left: USize = 100_000
-        while true do
-          match \exhaustive\ packets.read()?
-          | None => break
-          | let line: String =>
-            left = left -? 1
-            _Shallow(line)?
-          end
-        end
-      end
-      if (packets.read()? as String) != "NAK" then return InvalidData end
-      let pack = packets.rest()
-      let objects: _Objects = recover val _Pack.read(pack)? end
-      _Read.snapshot(_name, _id, objects)
+      _Read.snapshot(_name, _id, _Upload.read(response, _shallow)?)
     else
       InvalidData
     end
+
+class val FetchAll
+  """
+  Send body to git-upload-pack on the repository that advertised these refs.
+  Save the advertisement and the response together for offline use.
+  """
+  let body: String
+  let _refs: Map[String, ObjectId] val
+
+  new val _create(names: Map[String, ObjectId] val, caps: Set[String] val) =>
+    _refs = names
+    body = _Upload.request(names.values(), caps)
+
+  fun finish(response: String): (Repository | GitError) =>
+    """
+    Require all requested tips in the pack. A tag can point to a blob or
+    tree. Repository.snapshot checks for a commit when you open a ref.
+    A missing object on a later path or history lookup fails that lookup.
+    """
+    try
+      let store = _Upload.read(response)?
+      for id in _refs.values() do
+        if not store.contains(id._raw()?) then return MissingObject end
+      end
+      Repository._create(_refs, store)
+    else
+      InvalidData
+    end
+
+primitive _Upload
+  fun request(
+    ids: Iterator[ObjectId],
+    caps: Set[String] val,
+    depth: U16 = 0)
+    : String
+  =>
+    let options = String
+    for c in ["ofs-delta"; "no-progress"].values() do
+      if caps.contains(c) then options.append(" " + c) end
+    end
+    if depth > 0 then options.append(" shallow") end
+    let seen = Set[String]
+    let out = recover iso String end
+    let prefix: String = _Packet.header("want ".size() + 40 + 1) + "want "
+    for id in ids do
+      if seen.contains(id.hex) then continue end
+      seen.set(id.hex)
+      // Only the first want can carry capabilities.
+      if seen.size() == 1 then
+        out.append(_Packet("want " + id.hex + options + "\n"))
+      else
+        out .> append(prefix) .> append(id.hex) .> push('\n')
+      end
+    end
+    if depth > 0 then out.append(_Packet("deepen " + depth.string() + "\n")) end
+    out.append("00000009done\n")
+    consume out
+
+  fun read(response: String, shallow: Bool = false): _Objects ? =>
+    let packets = _Packets(response)
+    if shallow then
+      var left: USize = 100_000
+      while true do
+        match \exhaustive\ packets.read()?
+        | None => break
+        | let line: String =>
+          left = left -? 1
+          _Shallow(line)?
+        end
+      end
+    end
+    if (packets.read()? as String) != "NAK" then error end
+    let pack = packets.rest()
+    recover val _Pack.read(pack)? end

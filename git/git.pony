@@ -2,10 +2,13 @@
 Use OpenRepository for a stable local Git directory. Use ReadPack for a
 single self-contained pack and a pinned object ID. For a remote repository,
 start with Discover.upload and select a ref with Remote.fetch. Pass the
-server response to Fetch.finish to get a Snapshot.
+server response to Fetch.finish to get a Snapshot. To read HEAD, branches
+and tags together, use Remote.fetch_all and FetchAll.finish to get a
+Repository.
 
 Use Snapshot.file to read one file or Snapshot.export_to to write a new
 directory on Linux. A snapshot from a branch also supports Snapshot.edit.
+For a new branch use CreateBranch with the complete set of files.
 Use Update.push with a fresh receive advertisement and verify the response
 with Push.finish.
 

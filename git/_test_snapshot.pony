@@ -86,7 +86,10 @@ class \nodoc\ iso _TestEdit is UnitTest
     h.assert_eq[String](s.name, removal.name)
     h.assert_true(s.tag_commit("refs/heads/no") is InvalidRequest)
     h.assert_true(s.annotate("refs/tags/ok", who, "") is InvalidRequest)
-    let proposed = s.edit([Put("note", "new")], who, "x") as Update
+    let replace: Array[Edit] = [Put("note", "new")]
+    h.assert_true(s.edit(replace, who, "x\x00y") is InvalidRequest)
+    h.assert_true(s.annotate(tag_name, who, "x\x00y") is InvalidRequest)
+    let proposed = s.edit(replace, who, "x") as Update
     h.assert_eq[String]("text", s.file("note") as String)
     h.assert_eq[String](s.commit.hex, (proposed.old_id as ObjectId).hex)
     h.assert_true(proposed.push(_Fixture.ad(_Hex(tree.id))) is StaleRef)

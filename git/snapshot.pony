@@ -234,28 +234,15 @@ class val Snapshot
     : (Update | GitError)
   =>
     """
-    Propose one commit on an explicit refs/heads/ branch. Use each path once and
-    include any final newline in the message. Refuse edits through symlinks,
-    submodules and files. Return NoChanges if the tree stays the same.
+    Propose one commit on an explicit refs/heads/ branch. Use each path once.
+    Supply a nonempty message without NUL bytes and include any final newline.
+    Refuse edits through symlinks, submodules and files. Return NoChanges
+    if the tree stays the same.
     """
-    if not name.at("refs/heads/") or (tip != commit) or
-      (message.size() == 0) or (message.size() > 67_108_864) or
-      message.contains("\x00")
-    then
+    if not name.at("refs/heads/") or (tip != commit) then
       return InvalidRequest
     end
-    let reader: _TreeReader = _TreeReader
-    try
-      let batch: _Changes = _Changes
-      for change in changes.values() do batch.add(change)? end
-      if changes.size() == 0 then return NoChanges end
-      let builder = _Builder(_objects, reader)
-      let tree = builder.tree(_root, batch)?
-      if tree == _root then return NoChanges end
-      builder.build(name, commit, tree, message, author)?
-    else
-      reader.failure
-    end
+    _Commit(name, commit, _objects, _root, changes.values(), author, message)
 
   fun tag_commit(ref_name: String): (Update | GitError) =>
     """
@@ -275,21 +262,18 @@ class val Snapshot
   =>
     """
     Propose a new annotated tag on this commit. Supply a full refs/tags/
-    name and the exact message bytes, including any final newline.
+    name and a nonempty message without NUL bytes. Include any final newline.
     The server must have the commit. On servers with report-status,
     Update.push returns StaleRef for an advertised tag.
     """
-    if not _Names.tag_name(ref_name) or (message.size() == 0) or
-      (message.size() > 67_108_864) or
-      message.contains("\x00")
-    then
+    if not _Names.tag_name(ref_name) or not _Commit.valid(message) then
       return InvalidRequest
     end
     try
       let header: String =
         "object " + commit.hex + "\ntype commit\ntag " + ref_name.trim(10) +
         "\ntagger " + tagger._format() + "\n"
-      if (header.size() + message.size()) > 67_108_864 then
+      if (header.size() + message.size()) > _Commit.limit() then
         return InvalidRequest
       end
       let body: String = header + message
@@ -366,8 +350,9 @@ primitive ReadPack
   fun apply(pack: String, hex: String): (Snapshot | GitError) =>
     """
     Supply the bytes starting at PACK and a 40-digit lowercase object ID.
-    For a saved upload response use Fetch.finish instead. An offline snapshot
-    has an empty name. It cannot produce a branch commit.
+    For a saved upload response use Fetch.finish for one ref or
+    FetchAll.finish for a combined fetch. A snapshot from ReadPack has
+    an empty name. It cannot produce a branch commit.
     """
     if hex.size() != 40 then return InvalidRequest end
     try

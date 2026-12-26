@@ -37,9 +37,11 @@ Use a trusted, stable Git directory with loose or packed refs. The reader scans 
 
 Create an `https.Server` with a trusted host and repository path. Use `discover` to list refs, `fetch` to read a snapshot and `push` to send an update. The [fetch example](examples/fetch/) reads one file. For private repositories, supply `https.Basic(username, token)?` as the optional `credentials` argument. Only share the server with code that can use those credentials. The client checks the certificate and host name. For a private server you can specify a trusted PEM file of certificate authorities with the `roots` argument. It rejects redirects.
 
+Use `Server.fetch_all` to read a small repository in one upload-pack request after discovery. It requests the advertised HEAD, branches and tags. It skips other namespaces such as `refs/pull/`. Each distinct tip appears once in the request. Use the resulting `Repository` to list tags, open a branch or read a locked commit by ID. Fetch again to refresh the repository. Each fetch requests a self-contained pack. To keep locked revisions on disk, [use another HTTP client](#using-another-http-client) and save both responses. `Server.fetch_all` returns the in-memory repository only. A tag deletion or branch rewrite can make an older commit unavailable in a later fetch.
+
 Choose an explicit branch such as `refs/heads/main` to prepare a commit. The default fetch requests all history. Pass `where depth = 1` for a shallow snapshot. If `Snapshot.includes` or `Snapshot.replay` needs more history, it can return `MissingObject`. Fetch again with a larger depth.
 
-Call `Snapshot.edit` with an array of `Put` and `Remove` operations, a `Signature` and a message. For tags use `Snapshot.tag_commit`, `Snapshot.annotate` or `Remote.delete_tag`. Send the resulting `Update` to the same repository. Only the callback receiving `None` confirms success.
+Call `Snapshot.edit` with an array of `Put` and `Remove` operations, a `Signature` and a message. For tags use `Snapshot.tag_commit`, `Snapshot.annotate` or `Remote.delete_tag`. To start a new branch, call `CreateBranch` with the full branch name, a complete array of `Put` operations, a signature and a message. This proposes a commit with no parents. The push requires the branch to be absent. Send the resulting `Update` to the same repository. Only the callback receiving `None` confirms success.
 
 ### Using another HTTP client
 
@@ -51,13 +53,17 @@ Use Git Smart HTTP protocol v0. Keep all requests on the same trusted repository
 4. Prepare an `Update` as above.
 5. GET `info/refs?service=git-receive-pack` and pass the body to `Update.push`. POST `Push.body` to `git-receive-pack`. Pass the response to `Push.finish`. Only `None` confirms success.
 
+For the combined fetch, call `Remote.fetch_all()` in step 2. Send `FetchAll.body` and pass the response to `FetchAll.finish`. Save the advertisement and response together. To reopen them offline, call `Discover.upload`, `Remote.fetch_all` and `FetchAll.finish` with the saved data. A tag that names a blob appears in `Repository.refs`. Opening that tag as a commit returns `Unsupported`.
+
 For each service, use `application/x-<service>-advertisement` for discovery, `application/x-<service>-request` for POST and `application/x-<service>-result` for the result.
 
 ### Retrying a push
 
 A lost reply can follow a successful push. Fetch the branch again and check `Snapshot.includes` with the proposed commit ID. For a tag, compare the advertised object ID with the proposed ID. For deletion, check that the tag is absent. This check requires continued access to the same refs. A server can hide an existing tag. Two annotated tags can point to the same commit and still differ.
 
-After a rejected branch update, `Snapshot.replay` checks ancestry and compares the original modes and object IDs of the edited paths. A change to another file can still affect the edit. Check all inputs before replay. For example, if a changelog entry depends on a version number, read the version again. Recompute the edit if necessary.
+If another publisher creates a branch first, fetch that branch and prepare edits against its contents.
+
+After a rejected edit to an existing branch, `Snapshot.replay` checks ancestry and compares the original modes and object IDs of the edited paths. A change to another file can still affect the edit. Check all inputs before replay. For example, if a changelog entry depends on a version number, read the version again. Recompute the edit if necessary.
 
 ### Limits
 
@@ -65,7 +71,7 @@ The reader permits 100,000 advertised refs including HEAD. It permits 100,000 lo
 
 Decoding runs synchronously on the calling actor. The HTTPS client does this work on a network actor. Limit response sizes in the transport. The reader accepts at most 8 MiB of advertisement data, 64 MiB of pack data, 100,000 objects and 128 MiB of decoded data including delta instructions and results. It allows 200,000 DEFLATE blocks, 64 delta levels and 32 tag levels. Paths can have up to 64 components and 4,096 bytes. Export counts each occurrence of a tree or file against 128 MiB and permits 100,000 entries with a total of 16 MiB of relative paths. Edits allow 128 MiB for the original trees on edited paths and 64 MiB for the contents of all puts, rebuilt trees and the commit. This limit counts duplicate input before deduplication. SHA-1 identifies Git objects. Authenticate the server separately.
 
-The library does not update a working tree or Git index. It does not implement general rebase or merge. See the [update example](examples/update/) for a complete exchange with saved messages.
+The library does not update a working tree or Git index. It does not implement general rebase or merge. See the [update example](examples/update/) for the steps that use saved messages. Run `make integration` for a complete exchange with a local Git server, including a push race and replay.
 
 ## API Documentation
 

@@ -8,7 +8,7 @@ actor Main
       let shallow = args(1)?.at("shallow-")
       let command = if shallow then args(1)?.trim(8) else args(1)? end
       let op = if command.at("check-") then command.trim(6) else command end
-      let name = args(2)?
+      let name = if op == "want-all" then "" else args(2)? end
       if (op == "local") or (op == "pinned") or (op == "limited") then
         let caps =
           recover val
@@ -37,7 +37,32 @@ actor Main
         env.out.write(saved.file(args(3)?) as String)
         return
       end
+      let who = git.Signature("CI Bot", "ci@example.org", 1700000000)?
+      if op == "create" then
+        let files: Array[git.Put] = []
+        var i: USize = 3
+        while i < args.size() do
+          files.push(git.Put(args(i)?, _read(env, args(i + 1)?)?))
+          i = i + 2
+        end
+        let root = git.CreateBranch(name, files, who, "Publish docs\n")
+        _send(env, root as git.Update)?
+        return
+      end
       let remote = git.Discover.upload(_read(env, "upload.refs")?) as git.Remote
+      if (op == "want-all") or (op == "all") or (op == "all-id") then
+        let all = remote.fetch_all() as git.FetchAll
+        if op == "want-all" then
+          env.out.write(all.body)
+          return
+        end
+        let repo = all.finish(_read(env, "response")?) as git.Repository
+        let view =
+          if op == "all" then repo.snapshot(name) else repo.at_id(name) end
+        let selected = view as git.Snapshot
+        env.out.write(selected.file(args(3)?) as String)
+        return
+      end
       if op == "delete" then
         _send(env, remote.delete_tag(name) as git.Update)?
         return
@@ -55,7 +80,6 @@ actor Main
         return
       end
       let snapshot = result as git.Snapshot
-      let who = git.Signature("CI Bot", "ci@example.org", 1700000000)?
       match op
       | "export" | "limited-export" =>
         let caps =

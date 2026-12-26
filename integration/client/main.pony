@@ -32,6 +32,25 @@ actor Main
           credentials,
           args(3)?.u64()?,
           roots)?
+      if mode == "all" then
+        server.fetch_all(
+          {(result: (git.Repository | https.Failure)) =>
+            match \exhaustive\ result
+            | let repo: git.Repository =>
+              try
+                let first = repo.snapshot("refs/tags/base") as git.Snapshot
+                let last = repo.snapshot("refs/heads/main") as git.Snapshot
+                let a = first.file("VERSION") as String
+                let b = last.file("VERSION") as String
+                env.out.print(a + " to " + b)
+              else
+                env.exitcode(5)
+              end
+            | let err: https.Failure => env.out.print(err.string())
+            end
+          } val)
+        return
+      end
       let name = if mode == "missing" then "HEADLESS" else "refs/heads/main" end
       server.fetch(
         name,

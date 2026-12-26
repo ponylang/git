@@ -8,4 +8,4 @@ Reads one file over HTTPS with `Server.fetch` at depth one. It writes the file b
 
 ## [update](update/)
 
-Reads a local repository with `OpenRepository` or a saved pack with `ReadPack`. The same program uses saved protocol messages to prepare commits and tags. The `export` command grants the required file permissions and `limited-export` shows what happens without `FileChmod`. Run `make integration` to exercise a push race and replay against a local Git server.
+Reads a local repository with `OpenRepository` or a saved pack with `ReadPack`. It uses saved messages to fetch branches and tags together, prepare edits and create a new documentation branch. The `create` command takes a full branch name followed by pairs of repository paths and local source filenames. The `export` command grants the required file permissions and `limited-export` shows what happens without `FileChmod`.
