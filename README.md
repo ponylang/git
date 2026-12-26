@@ -287,6 +287,24 @@ If another publisher creates a branch first, fetch that branch and prepare edits
 
 After a rejected edit to an existing branch, `Snapshot.replay` checks ancestry and compares the original modes and object IDs of the edited paths. A change to another file can still affect the edit. Check all inputs before replay. For example, if a changelog entry depends on a version number, read the version again. Recompute the edit if necessary.
 
+#### Checking a saved commit ID
+
+A new process can check a proposed commit after a lost reply. Parse the saved ID with `git.ObjectId.from_hex(text)?`. Supply exactly 40 lowercase hexadecimal digits. The constructor rejects the all-zero ID. Parsing checks only the spelling. Use the commit ID, even if a tag points to that commit.
+
+Fetch the same trusted branch again and call `snapshot.includes(id)`. The method returns `true` if the ID matches the branch tip or any ancestor, including ancestors reached through a merge. A complete search without a match returns `false`. If the search finds no match and lacks history, it returns `MissingObject`. Try a greater fetch depth if you need more history.
+
+Use the [fetch example](examples/fetch/) only if the same repository accepts anonymous reads on port 443 with the default CA certificates. For any other endpoint or access scope, create an `https.Server` with the original port, trust roots and credentials and call `fetch`.
+
+For the read-only command, set `ID` to the saved commit ID. Reject arguments starting with `--pony` before launch.
+
+```sh
+fetch HOST /OWNER/REPO.git --includes ref=refs/heads/main "id=$ID" depth=16
+```
+
+Use a full branch name and one through five decimal digits for depth. Zero requests all available history. The largest depth is 65535. Require exit 0 and exactly `included` or `absent` followed by a newline. Missing history without a match gives exit 1. An error or incomplete output leaves the result unresolved.
+
+Use a branch that accepts only fast-forward updates. The server can still complete a pending push after you get `absent`. Never repeat an append on that evidence alone.
+
 ### Concurrent edits to one file
 
 The [retry example](examples/retry/) appends text to an existing file. **It pushes to the specified branch.** Use a trusted test repository that accepts anonymous HTTPS pushes. Require a branch that permits only fast-forward updates. Run `make https-test ssl=libressl config=debug` with the nightly compiler to exercise the example on a local TLS server.
@@ -307,7 +325,7 @@ On `UnknownOutcome`, the example checks `Snapshot.includes` at depth two. If `Sn
 
 - Exit 0 means Git confirmed the push or the example found the proposed commit in the branch history. Standard output contains the commit ID.
 - Exit 1 indicates a definite failure, including retry exhaustion.
-- Exit 2 means the outcome is unresolved. Check the commit ID on the `Unresolved` line in standard error. If the server applies that push, running the command again can append a duplicate entry.
+- Exit 2 means the outcome is unresolved. [Check the commit ID](#checking-a-saved-commit-id) on the `Unresolved` line in standard error. If the server applies that push, running the command again can append a duplicate entry.
 
 #### Collecting release notes
 

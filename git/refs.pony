@@ -13,7 +13,11 @@ class val ObjectId is Equatable[ObjectId]
     hex = text.lower()
     for c in hex.values() do _Hex.nibble(c)? end
 
-  new val _pin(text: String) ? =>
+  new val from_hex(text: String) ? =>
+    """
+    Parse exactly 40 lowercase hexadecimal digits. Reject the all-zero
+    ID. This checks the spelling only. It does not look up the object.
+    """
     _Names.check_id(text)?
     hex = text.clone()
 
@@ -255,7 +259,7 @@ class val Remote
     A positive depth requires shallow support. Zero requests the full
     history. The snapshot has no branch.
     """
-    let id = try ObjectId._pin(hex)? else return InvalidRequest end
+    let id = try ObjectId.from_hex(hex)? else return InvalidRequest end
     _fetch(None, id, depth)
 
   fun fetch_commits(ids: Array[String] box, depth: U16 = 1)
@@ -273,7 +277,7 @@ class val Remote
     let pins: Array[ObjectId] val =
       try
         let checked = recover iso Array[ObjectId](ids.size()) end
-        for hex in ids.values() do checked.push(ObjectId._pin(hex)?) end
+        for hex in ids.values() do checked.push(ObjectId.from_hex(hex)?) end
         consume checked
       else
         return InvalidRequest

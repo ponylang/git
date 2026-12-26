@@ -63,6 +63,7 @@ def test(root, program, retry_program):
     private_uploads = []
     pack_uploads = []
     pack_modes = {"--pack", "pack-commit-full", "pack-full"}
+    history_wants = []
 
     def rpc(service, *args, data=b""):
         opts = []
@@ -160,6 +161,8 @@ def test(root, program, retry_program):
                     result = b"0010ERR withheld"
                 else:
                     result = rpc(service, data=data)
+            if mode == "--includes":
+                history_wants.append(data)
             if mode == "private":
                 private_uploads.append((data, result))
             if mode in pack_modes:
@@ -382,6 +385,69 @@ def test(root, program, retry_program):
             git("tag", "-a", "-m", "tag", "marked", pin)
             run(b"ref=refs/tags/marked", oid=pin)
             git("tag", "-d", "marked")
+
+        def history_tests(parent):
+            branch = b"ref=refs/heads/main"
+            tip = git("rev-parse", "HEAD").strip()
+            other = git("commit-tree", "HEAD^{tree}", data=b"Unrelated").strip()
+            usage = b"Supply ref=refs/heads/BRANCH id=HEX depth=0..65535."
+
+            def run(args, expected, *, failure=False, count=2, scenario="normal"):
+                nonlocal case, mode
+                case, mode = scenario, "--includes"
+                requests.clear()
+                history_wants.clear()
+                refs = git("show-ref")
+                result = subprocess.run(
+                    [program, mode, port, "5000", cert, *args, "--ponymaxthreads=1"],
+                    env=env, cwd=root, timeout=7, capture_output=True,
+                )
+                exchange = [("GET", "/a/r.git/info/refs?service=git-upload-pack"),
+                            ("POST", "/a/r.git/git-upload-pack")]
+                assert requests == exchange[:count] and refs == git("show-ref")
+                assert result.returncode == int(failure), result
+                output = expected + b"\n"
+                assert result.stdout == (b"" if failure else output), result
+                assert result.stderr == (output if failure else b""), result
+                if count == 2:
+                    level = int(args[2][6:])
+                    depth = b""
+                    line = b"want " + tip + b" ofs-delta no-progress"
+                    if level:
+                        line += b" shallow"
+                        deepen = b"deepen %d\n" % level
+                        depth = b"%04x" % (4 + len(deepen)) + deepen
+                    line += b"\n"
+                    want = b"%04x" % (len(line) + 4) + line + depth + b"00000009done\n"
+                    assert history_wants == [want], history_wants
+                print("Verified history", args, expected, flush=True)
+
+            for oid, level in ((tip, 1), (parent, 2), (parent, 0), (parent, 65535),
+                               (other, 0)):
+                match = subprocess.run(
+                    ["git", "merge-base", "--is-ancestor", oid, tip],
+                    cwd=repo, env=env, timeout=7, check=False,
+                )
+                assert match.returncode in (0, 1)
+                run([branch, b"id=" + oid, b"depth=%d" % level],
+                    b"absent" if match.returncode else b"included")
+            selector = b"id=" + parent
+            args = [branch, selector, b"depth=1"]
+            run(args, b"A required Git object is missing.", failure=True)
+            run(args, b"HTTP 503", failure=True, scenario="post-status")
+            run(args, invalid, failure=True, scenario="bad-pack")
+            run(args, b"The server rejected the fetch.", failure=True, scenario="refused")
+            run([b"ref=refs/heads/missing", *args[1:]],
+                b"The ref is missing from the available refs.", failure=True, count=1)
+            for bad in ([], args[:-1], [*args, b"extra"], [b"ref=HEAD", *args[1:]],
+                        [b"ref=refs/tags/base", *args[1:]], [b"ref=refs/heads/", *args[1:]],
+                        [branch, b"xx=" + parent, args[2]],
+                        [branch, parent, args[2]], [branch, b"id=bad", args[2]],
+                        [branch, b"id=" + (b"0" * 40), args[2]],
+                        [branch, selector, b"level=1"]):
+                run(bad, usage, failure=True, count=0)
+            for level in (b"", b"+1", b"-1", b"1_1", b"1 ", b"000001", b"65536", b"99999"):
+                run([branch, selector, b"depth=" + level], usage, failure=True, count=0)
 
         def batch_tests():
 
@@ -699,6 +765,7 @@ def test(root, program, retry_program):
             check("307", "all", b"HTTP 307", 1)
             check("post-status", "all", b"HTTP 503", 2)
             pin = git("rev-parse", "refs/tags/base").strip()
+            history_tests(pin)
             git("tag", "-d", "base")
             bad_id = b"The name, object ID, ID count, metadata or file edit is invalid."
             missing = b"Unsupported capability, object type or format."

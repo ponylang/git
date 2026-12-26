@@ -32,6 +32,10 @@ actor Main
         SavePack(env, server, 4)
         return
       end
+      if args(3)? == "--includes" then
+        CheckHistory(env, server, 4)
+        return
+      end
       if args(3)? == "--added" then
         AddedPaths(env, server, 4)
         return

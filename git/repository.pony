@@ -298,7 +298,9 @@ class _Local
         target = names(key)?
         hops = hops + 1
       end
-      if not target.at("ref: ") then result(name) = ObjectId._pin(target)? end
+      if not target.at("ref: ") then
+        result(name) = ObjectId.from_hex(target)?
+      end
     end
     consume result
 
