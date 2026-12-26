@@ -20,6 +20,33 @@ actor Main
         _open_bundle(env, op, name)?
         return
       end
+      if (op == "indexed") or (op == "indexed-pin") then
+        if (args(1)? != op) or (args.size() != 5) then error end
+        let rights =
+          recover val
+            FileCaps
+              .> set(FileRead)
+              .> set(FileStat)
+              .> set(FileLookup)
+              .> set(FileSeek)
+          end
+        let dir = FilePath(FileAuth(env.root), args(3)?, rights)
+        let result =
+          if op == "indexed" then
+            git.OpenRepository.snapshot(dir, name)
+          else
+            git.OpenRepository.at_id(dir, name)
+          end
+        match \exhaustive\ result
+        | let s: git.Snapshot =>
+          match \exhaustive\ s.file(args(4)?)
+          | let bytes: String => env.out.write(bytes)
+          | let err: git.GitError => _fail(env, err)
+          end
+        | let err: git.GitError => _fail(env, err)
+        end
+        return
+      end
       if (op == "local") or (op == "pinned") or (op == "limited") or
         (op == "local-id")
       then

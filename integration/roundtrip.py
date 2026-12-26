@@ -7,6 +7,8 @@ import sys
 import tempfile
 import zlib
 
+from indexed import exercise_indexed
+
 
 if not __debug__:
     raise RuntimeError("Run with assertions enabled")
@@ -126,6 +128,7 @@ def exercise(directory, program):
         return run("local", name, root, path, **kwargs)
 
     dot = repo / ".git"
+    exercise_indexed(directory, run, env)
 
     def local_id(name="HEAD", root=dot, **kwargs):
         return run("local-id", name, root, **kwargs)
@@ -171,6 +174,13 @@ def exercise(directory, program):
     assert local(topic, dot, "docs/VERSION") == b"0\n"
     assert local("HEAD", dot, "docs/VERSION") == b"0\n"
     commit = git("rev-parse", "HEAD")
+    assert run("indexed", "HEAD", dot, "docs/VERSION") == b"0\n"
+    assert run("indexed-pin", commit.strip(), dot, "copy/old") == b"remove"
+    for op, selector in (("indexed", "HEAD"), ("indexed-pin", commit.strip())):
+        assert run(op, selector, dot, "copy/old", "extra", failure=b"Check") == b""
+        assert run(op, selector, dot, "absent", failure=b"path does not exist") == b""
+    for op in ("check-indexed", "shallow-indexed", "check-indexed-pin"):
+        assert run(op, "HEAD", dot, "copy/old", failure=b"Check") == b""
     packed = dot / "packed-refs"
     packed.write_bytes(b"")
     assert local("HEAD", dot, "docs/VERSION") == b"0\n"
@@ -582,6 +592,9 @@ def exercise(directory, program):
     git("fsck", "--strict", "--no-dangling")
     print("Verified clean site replacement and concurrent publication")
     git("gc", "--quiet")
+    assert run("indexed", topic, repo, "docs/VERSION") == b"0\n"
+    assert run("indexed", "refs/tags/pinned", repo, "docs/VERSION") == value
+    assert run("indexed-pin", commit.strip(), repo, "docs/VERSION") == b"0\n"
     assert local(topic, repo, "docs/VERSION") == b"0\n"
     assert local("refs/tags/pinned", repo, "docs/VERSION") == value
     assert run("pinned", commit.strip(), repo, "docs/VERSION") == b"0\n"

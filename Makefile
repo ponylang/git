@@ -17,7 +17,7 @@ unit-tests: $(BUILD_DIR)/git
 build-examples: $(BUILD_DIR)/update
 
 integration: $(BUILD_DIR)/update
-	python3 integration/roundtrip.py $<
+	python3 -B integration/roundtrip.py $<
 
 $(BUILD_DIR)/git: $(SOURCES) Makefile
 	mkdir -p $(BUILD_DIR)

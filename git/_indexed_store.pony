@@ -1,0 +1,161 @@
+use "collections"
+use "files"
+
+class _IndexedStore
+  let _local: _Local
+  let _dir: FilePath
+  let _items: Set[String]
+  let _budget: _Budget
+  embed _crc: _Crc32 = _Crc32
+  embed _packs: Array[_IndexedPack] = Array[_IndexedPack]
+  embed _loose: Map[String, Set[String]] = Map[String, Set[String]]
+  // Keep delta bases out of the snapshot. Repacking must not make
+  // history or unrelated blobs visible to a caller.
+  let _selected: Map[String, _Object] = Map[String, _Object]
+
+  new create(
+    reader: _Local,
+    dir: FilePath,
+    items: Set[String],
+    budget: _Budget = _Budget)
+  =>
+    _local = reader
+    _dir = dir
+    _items = items
+    _budget = budget
+
+  fun ref _prepare(index_limit: USize): (None | GitError) =>
+    if not _items.contains("pack") then return None end
+    try
+      let dir = _dir.join("pack")?
+      let files = _local._list(dir)?
+      let names = Array[String]
+      for name in files.values() do
+        if name.at("pack-") and _Suffix(name, ".pack") then
+          if (name.size() != 50) or (names.size() >= _Index.packs()) then
+            return InvalidData
+          end
+          names.push(name)
+        end
+      end
+      var remaining = index_limit
+      // Duplicates can have different encodings and decoding costs.
+      for name in Sort[Array[String], String](names).values() do
+        let idx: String = name.trim(0, 45) + ".idx"
+        if not files.contains(idx) then return InvalidData end
+        let data = _local._read(dir.join(idx)?, remaining)?
+        remaining = remaining - data.size()
+        (let file, let size) = _local._open(dir.join(name)?)?
+        match \exhaustive\ _open(file, size, name.trim(5, 45), data)
+        | let pack: _IndexedPack => _packs.push(pack)
+        | let err: GitError =>
+          file.dispose()
+          return err
+        end
+      end
+      None
+    else
+      _local.failure()
+    end
+
+  fun _open(file: File, size: USize, hex: String, data: String)
+    : (_IndexedPack | GitError)
+  =>
+    match \exhaustive\ _Index.check_size(size)
+    | None => None
+    | let err: (InvalidData | Unsupported) => return err
+    end
+    try
+      let header = _PackRange(file, 0, 12)?
+      let trailer = _PackRange(file, size - 20, 20)?
+      match \exhaustive\ _Index(data, header, trailer, size, hex)
+      | let index: _PackIndex => _IndexedPack(file, index)
+      | let err: GitError => err
+      end
+    else
+      ReadFailed
+    end
+
+  fun ref get(id: String): (_Object | GitError) =>
+    try return _selected(id)? end
+    for pack in _packs.values() do
+      match \exhaustive\ pack.find(id, _budget, _crc)
+      | None => None
+      | let obj: _Object =>
+        _selected(obj.id) = obj
+        return obj
+      | let err: GitError => return err
+      end
+    end
+    let hex = _Hex(id)
+    let prefix = hex.trim(0, 2)
+    if not _items.contains(prefix) then return MissingObject end
+    try
+      let dir = _dir.join(prefix)?
+      if not _loose.contains(prefix) then
+        _loose(prefix) = _local._list(dir)?
+      end
+      let suffix = hex.trim(2)
+      if not _loose(prefix)?.contains(suffix) then return MissingObject end
+      let data = _local._read(dir.join(suffix)?, _budget.encoded)?
+      let obj = _Loose(data, _budget)?
+      if obj.id != id then return InvalidData end
+      _selected(obj.id) = obj
+      obj
+    else
+      _local.failure()
+    end
+
+  fun ref load(
+    id: ObjectId,
+    limit: USize = _Tree.limit(),
+    index_limit: USize = _Index.limit())
+    : ((ObjectId, String, Map[String, _Object]) | GitError)
+  =>
+    try
+      match \exhaustive\ _prepare(index_limit)
+      | let err: GitError => return err
+      | None => None
+      end
+      match \exhaustive\ _Read.target(id, this, true)
+      | (let commit: ObjectId, let root: String) =>
+        match \exhaustive\ _trees(_selected(root)?, limit)
+        | None => (commit, root, _selected)
+        | let err: GitError => err
+        end
+      | let err: GitError => err
+      end
+    else
+      InvalidData
+    then
+      for pack in _packs.values() do pack.dispose() end
+    end
+
+  fun ref _trees(root: _Object, limit: USize): (None | GitError) =>
+    try
+      let pending = [root]
+      var left = limit
+      while pending.size() > 0 do
+        let entries = _Tree(pending.pop()?, left)?
+        left = left - entries.size()
+        for e in entries.values() do
+          if e.mode == "160000" then continue end
+          let id = e.id._raw()?
+          let directory = e.mode == "40000"
+          let seen = directory and _selected.contains(id)
+          match \exhaustive\ get(id)
+          | let obj: _Object =>
+            if directory then
+              if obj.kind != 2 then return InvalidData end
+              if not seen then pending.push(obj) end
+            elseif obj.kind != 3 then
+              return InvalidData
+            end
+          | let err: GitError => return err
+          end
+        end
+      end
+      None
+    else
+      InvalidData
+    end

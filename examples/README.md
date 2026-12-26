@@ -8,7 +8,7 @@ Reads one file over HTTPS at depth one with `Server.fetch` for a ref or `Server.
 
 ## [update](update/)
 
-Reads a local repository with `OpenRepository` or just the refs with `OpenRepository.refs` in [`local-id`](../README.md#local-repositories). Prepare requests for [pins](../README.md#fetching-an-exact-commit) and [bundle refresh](../README.md#refreshing-a-saved-bundle) or use [`bundle-export-dir`](../README.md#exporting-one-directory) to export one directory at a pinned commit. For [site publication](../README.md#publishing-a-generated-site), reject arguments that start with `--pony` before launch and handle exit 2 for an unchanged site. Use [`atomic`](../README.md#publishing-a-version-tag) to prepare a version tag and trigger deletion together and `check-atomic` to check the reply.
+Reads a local repository with `OpenRepository`, [one tree](../README.md#reading-one-local-snapshot) with `OpenRepository.snapshot` or `OpenRepository.at_id`, or just the refs with `OpenRepository.refs` in [`local-id`](../README.md#local-repositories). Prepare requests for [pins](../README.md#fetching-an-exact-commit) and [bundle refresh](../README.md#refreshing-a-saved-bundle) or use [`bundle-export-dir`](../README.md#exporting-one-directory) to export one directory at a pinned commit. For [site publication](../README.md#publishing-a-generated-site), reject arguments that start with `--pony` before launch and handle exit 2 for an unchanged site. Use [`atomic`](../README.md#publishing-a-version-tag) to prepare a version tag and trigger deletion together and `check-atomic` to check the reply.
 
 ## [retry](retry/)
 

@@ -1,0 +1,325 @@
+use "collections"
+use "files"
+use "pony_test"
+
+primitive \nodoc\ _IndexFixture
+  fun word(n: USize): String =>
+    recover val
+      String(4)
+        .> push((n >> 24).u8())
+        .> push((n >> 16).u8())
+        .> push((n >> 8).u8())
+        .> push(n.u8())
+    end
+
+  fun index(
+    ids: Array[String] box,
+    offsets: Array[USize] box,
+    checks: Array[U32] box,
+    trailer: String)
+    : String ?
+  =>
+    let out = recover iso String .> push(255) .> append("tOc") end
+    out.append(word(2))
+    var n: USize = 0
+    for bucket in Range[USize].till(0, 256) do
+      while (n < ids.size()) and (ids(n)?(0)?.usize() == bucket) do
+        n = n + 1
+      end
+      out.append(word(n))
+    end
+    for id in ids.values() do out.append(id) end
+    for check in checks.values() do out.append(word(check.usize())) end
+    for pos in offsets.values() do out.append(word(pos)) end
+    out.append(trailer)
+    let body: String = consume out
+    body + _Sha1(body)?
+
+  fun write(dir: FilePath, path: String, data: String) ? =>
+    let file = CreateFile(dir.join(path)?) as File
+    let ok = file.write(data)
+    file.dispose()
+    if not ok or (file.errno() isnt FileOK) then error end
+
+  fun pack(
+    dir: FilePath,
+    objects: Array[_Object] box,
+    records: Array[String] box)
+    : USize ?
+  =>
+    let body = _WritePack.header(objects.size())
+    let ids = Array[String]
+    let offsets = Array[USize]
+    let checks = Array[U32]
+    let crc = _Crc32
+    for (i, obj) in objects.pairs() do
+      var row: USize = 0
+      while (row < ids.size()) and (ids(row)? < obj.id) do row = row + 1 end
+      ids.insert(row, obj.id)?
+      offsets.insert(row, body.size())?
+      checks.insert(row, crc(records(i)?)?)?
+      body.append(records(i)?)
+    end
+    let trailer = _Sha1(body)?
+    let path = "objects/pack/pack-" + _Hex(trailer)
+    write(dir, path + ".pack", body + trailer)?
+    write(dir, path + ".idx", index(ids, offsets, checks, trailer)?)?
+    body.size() - 12
+
+class \nodoc\ iso _TestIndex is UnitTest
+  fun name(): String => "git/index"
+
+  fun apply(h: TestHelper) ? =>
+    let crc = _Crc32
+    h.assert_eq[U32](0, crc("")?)
+    h.assert_eq[U32](0xcbf43926, crc("123456789")?)
+    h.assert_eq[U32](0xac616edf, crc(_Hex.decode("ff0080")?)?)
+    let prefix = _Hex.decode(_Names.zero())?.trim(0, 19)
+    let a: String = prefix + "\x00"
+    let b: String = prefix + _Hex.decode("fe")?
+    let c: String = _Hex.decode("ff")? + prefix
+    let header: String = "PACK" + _IndexFixture.word(2) + _IndexFixture.word(3)
+    let data = _IndexFixture.index([a; b; c], [24; 29; 12], [1; 2; 3], a)?
+    let idx = _Index(data, header, a, 58, _Hex(a)) as _PackIndex
+    h.assert_eq[USize](24, idx.find(a)? as USize)
+    h.assert_eq[USize](29, idx.find(b)? as USize)
+    h.assert_eq[USize](12, idx.find(c)? as USize)
+    h.assert_true(idx.find(prefix + _Hex.decode("80")?)? is None)
+    h.assert_true(idx.find(c.trim(0, 19) + "\x01")? is None)
+    (let length, let id, let check) = idx.record(29)?
+    h.assert_eq[USize](9, length)
+    h.assert_eq[String](b, id)
+    h.assert_eq[U32](2, check)
+    try
+      idx.record(25)?
+      h.fail("Accepted a position inside a record")
+    end
+    for ids in [[b; a; c]; [a; a; c]].values() do
+      let invalid = _IndexFixture.index(ids, [24; 29; 12], [1; 2; 3], a)?
+      h.assert_true(_Index(invalid, header, a, 58, _Hex(a)) is InvalidData)
+    end
+    let dir = FilePath.mkdtemp(FileAuth(h.env.root), "tmp.git.")?
+    try
+      _IndexFixture.write(dir, "short", "PACK01234567x")?
+      let path = dir.join("short")?
+      let pack = _IndexedPack(OpenFile(path) as File, idx)
+      h.assert_true(pack.find(c, _Budget, crc) is ReadFailed)
+      pack.dispose()
+      ifdef linux and lp64 then
+        let input = OpenFile(path) as File
+        try
+          _PackRange(input, USize.max_value(), 1)?
+          h.fail("Accepted a negative seek")
+        else
+          h.assert_true(input.errno() isnt FileOK)
+        then
+          input.dispose()
+        end
+      end
+    then
+      h.assert_true(dir.remove())
+    end
+    h.assert_true(_Index.check_size(31) is InvalidData)
+    h.assert_true(_Index.check_size(32) is None)
+    h.assert_true(_Index.check_size(0x7fff_ffff) is None)
+    h.assert_true(_Index.check_size(0x8000_0000) is Unsupported)
+
+class \nodoc\ iso _TestIndexedAccess is UnitTest
+  fun name(): String => "git/indexed-access"
+
+  fun apply(h: TestHelper) ? =>
+    let auth = FileAuth(h.env.root)
+    let temp = FilePath.mkdtemp(auth, "tmp.git.")?
+    try
+      let invalid = FilePath(auth, temp.path + "\x00bad")
+      let hex = _Names.zero()
+      h.assert_true(OpenRepository.snapshot(invalid, "HEAD") is InvalidRequest)
+      h.assert_true(OpenRepository.at_id(invalid, hex) is InvalidRequest)
+      h.assert_true(OpenRepository.at_id(temp, "abc") is InvalidRequest)
+      h.assert_true(temp.join("objects")?.mkdir())
+      h.assert_true(OpenRepository.at_id(temp, hex) is MissingObject)
+      for missing in [FileRead; FileStat; FileLookup; FileSeek].values() do
+        let rights = recover val FileCaps .> all() .> unset(missing) end
+        let dir = FilePath(auth, temp.path, rights)
+        h.assert_true(OpenRepository.snapshot(dir, "HEAD") is ReadFailed)
+        h.assert_true(OpenRepository.at_id(dir, hex) is ReadFailed)
+      end
+    then
+      h.assert_true(temp.remove())
+    end
+
+class \nodoc\ iso _TestIndexedTree is UnitTest
+  fun name(): String => "git/indexed-tree"
+
+  fun apply(h: TestHelper) ? =>
+    let dir = FilePath.mkdtemp(FileAuth(h.env.root), "tmp.git.")?
+    try
+      _exercise(h, dir)?
+    then
+      h.assert_true(dir.remove())
+    end
+
+  fun _exercise(h: TestHelper, dir: FilePath) ? =>
+    h.assert_true(dir.join("objects/pack")?.mkdir())
+    h.assert_true(dir.join("refs/heads")?.mkdir())
+    h.assert_true(dir.join("refs/tags")?.mkdir())
+    let base = _Object(3, "abc")?
+    let file = _Object(3, "abcd")?
+    let other = _Object(3, "abce")?
+    let child = _Object(2, "100755 run\x00" + file.id)?
+    let entries: String =
+      "40000 a\x00" + child.id + "40000 b\x00" + child.id +
+      "100644 c\x00" + other.id + "120000 link\x00" + file.id +
+      "160000 module\x00" + _Hex.decode(_Names.zero())?
+    let tree = _Object(2, entries)?
+    let parent = _Fixture.commit(child, [], "old")?
+    let tip =
+      _Object(
+        1,
+        "tree " + _Hex(tree.id) + "\nparent " + _Hex(parent.id) + "\n\nnew")?
+    let annotation =
+      _Object(4, "object " + _Hex(tip.id) + "\ntype commit\ntag v\n")?
+    let hex = _Hex(tip.id)
+    let id = ObjectId._create(tip.id)
+    let branch = "refs/heads/main"
+    _IndexFixture.write(dir, "HEAD", "ref: " + branch + "\n")?
+    _IndexFixture.write(dir, branch, hex + "\n")?
+    _IndexFixture.write(dir, "refs/tags/v", _Hex(annotation.id) + "\n")?
+
+    // Two REF deltas share a base that the snapshot must not expose.
+    let prefix: String = "v" + base.id
+    let code: String = _Hex.decode("0304900301")?
+    let records: Array[String] =
+      [ prefix + _Zlib.store(code + "d")
+        "3" + _Zlib.store(base.body)
+        prefix + _Zlib.store(code + "e") ]
+    let packed = _IndexFixture.pack(dir, [file; base; other], records)?
+    // The tip needs its parent to decode, but the snapshot omits it.
+    let head = _WritePack(recover val [parent] end)?
+    let record = head.trim(12, head.size() - 20)
+    let n = tip.body.size().u8()
+    h.assert_true((parent.body.size() < 128) and (tip.body.size() < 128))
+    let delta: String =
+      String.from_array([parent.body.size().u8(); n; n]) + tip.body
+    let size = delta.size().u8()
+    let start: String = String.from_array([0xf0 or (size and 15); size >> 4])
+    let ref_delta: String = start + parent.id + _Zlib.store(delta)
+    let second = _IndexFixture.pack(dir, [tip; parent], [ref_delta; record])?
+    var encoded = packed + second
+    var decoded = tip.body.size() + delta.size() + parent.body.size() +
+      3 + (2 * (6 + 4))
+    for obj in [tree; child; annotation].values() do
+      let kind = if obj.kind == 2 then "tree" else "tag" end
+      let data: String = kind + " " + obj.body.size().string() +
+        "\x00" + obj.body
+      let key = _Hex(obj.id)
+      let path: String = "objects/" + key.trim(0, 2)
+      h.assert_true(dir.join(path)?.mkdir())
+      let bytes = _Zlib.store(data)
+      _IndexFixture.write(dir, path + "/" + key.trim(2), bytes)?
+      if obj.kind == 2 then
+        encoded = encoded + bytes.size()
+        decoded = decoded + data.size()
+      end
+    end
+
+    let exact = _Budget(decoded, encoded, 7, 7)
+    let index_bytes: USize = (2 * 1072) + (5 * 28)
+    h.assert_true(_read(dir, id, exact, 6, index_bytes)?)
+    _closed(h, dir)?
+    h.assert_false(_read(dir, id, _Budget, 6, index_bytes - 1)?)
+    _closed(h, dir)?
+    h.assert_eq[USize](0, exact.decoded)
+    h.assert_eq[USize](0, exact.encoded)
+    h.assert_eq[USize](0, exact.objects)
+    h.assert_eq[USize](0, exact.streams.remaining())
+    for short in
+      [ _Budget(decoded - 1); _Budget(where compressed = encoded - 1)
+        _Budget(where count = 6); _Budget(where blocks = 6) ].values()
+    do
+      h.assert_false(_read(dir, id, short, 6)?)
+    end
+    h.assert_false(_read(dir, id, _Budget, 5)?)
+    _closed(h, dir)?
+
+    let author = Signature("Bot", "a@b", 1)?
+    let edits: Array[Edit] = [Put("a/run", "changed")]
+    let named = OpenRepository.snapshot(dir, branch) as Snapshot
+    let update = named.edit(edits, author, "x") as Update
+    h.assert_eq[String](hex, (update.old_id as ObjectId).hex)
+    let tagged = OpenRepository.snapshot(dir, "refs/tags/v") as Snapshot
+    h.assert_eq[String](_Hex(annotation.id), tagged.tip.hex)
+    h.assert_eq[String](hex, tagged.commit.hex)
+    h.assert_true(tagged.tag_ref() isnt InvalidRequest)
+    let pin = OpenRepository.at_id(dir, _Hex(annotation.id)) as Snapshot
+    let current = OpenRepository.snapshot(dir, "HEAD") as Snapshot
+    for s in [pin; current; tagged].values() do
+      h.assert_true(s.edit(edits, author, "x") is InvalidRequest)
+    end
+    h.assert_eq[String]("", pin.name)
+    h.assert_eq[String](hex, pin.commit.hex)
+    h.assert_true(current.includes(id) as Bool)
+    let old = ObjectId._create(parent.id)
+    h.assert_true(current.includes(old) is MissingObject)
+    h.assert_true(current.additions() is MissingObject)
+    let full = (OpenRepository(dir) as Repository).snapshot("HEAD") as Snapshot
+    h.assert_true(full.includes(old) as Bool)
+    let entry = Entry._create("old", "100644", base.id)
+    h.assert_eq[String]("abc", full.blob(entry) as String)
+    h.assert_true(current.blob(entry) is MissingObject)
+
+    // A malformed index fails after the reader opens the pack.
+    let packs = dir.join("objects/pack")?
+    let names = _Local(dir)._list(packs)?
+    for key in names.values() do
+      if _Suffix(key, ".idx") then
+        _IndexFixture.write(packs, key, "bad")?
+        break
+      end
+    end
+    h.assert_true(OpenRepository.at_id(dir, hex) is InvalidData)
+    _closed(h, dir)?
+    h.assert_true(dir.join("objects")?.remove())
+    h.assert_eq[String]("abcd", named.file("a/run") as String)
+    h.assert_eq[String]("abcd", named.file("b/run") as String)
+    h.assert_eq[String]("abce", named.file("c") as String)
+    h.assert_true(named.file("link") is InvalidRequest)
+    h.assert_true(named.file("module") is InvalidRequest)
+    ifdef linux then
+      h.assert_true(named.export_to(dir.join("all")?) is Unsupported)
+      h.assert_true(named.export_directory("b", dir.join("only")?) is None)
+    end
+
+  fun _closed(h: TestHelper, dir: FilePath) ? =>
+    ifdef linux then
+      let path = FilePath(FileAuth(h.env.root), "/proc/self/fd")
+      if not path.exists() then return end
+      let fds = Directory(path)?
+      let entries: Array[String] val =
+        try fds.entries()? else error then fds.dispose() end
+      let prefix: String = dir.canonical()?.path + "/"
+      for entry in entries.values() do
+        // Descriptors can disappear between listing and lookup.
+        try
+          let target = path.join(entry)?.canonical()?.path
+          h.assert_false(target.at(prefix) and _Suffix(target, ".pack"))
+        end
+      end
+    end
+
+  fun _read(
+    dir: FilePath,
+    id: ObjectId,
+    budget: _Budget,
+    limit: USize,
+    index_limit: USize = _Index.limit())
+    : Bool ?
+  =>
+    let reader = _Local(dir)
+    let objects = dir.join("objects")?
+    let store = _IndexedStore(reader, objects, reader._list(objects)?, budget)
+    match store.load(id, limit, index_limit)
+    | InvalidData => false
+    | let err: GitError => error
+    else true
+    end
