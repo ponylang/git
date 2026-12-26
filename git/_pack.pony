@@ -221,6 +221,7 @@ primitive _WritePack
     out.push((count >> 16).u8())
     out.push((count >> 8).u8())
     out.push(count.u8())
+    let encoder: _Deflate = _Deflate
     for obj in objects.values() do
       var n = obj.body.size()
       var b = (obj.kind << 4) or (n.u8() and 15)
@@ -231,7 +232,7 @@ primitive _WritePack
         n = n >> 7
       end
       out.push(b)
-      _Zlib.append(out, obj.body)
+      encoder.append(out, obj.body)?
     end
     out.append(_Sha1(out)?)
     out

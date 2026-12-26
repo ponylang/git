@@ -18,8 +18,15 @@ primitive _Zlib
     end
 
   fun append(out: String ref, data: String) =>
+    _header(out)
+    _stored(out, data)
+    _trailer(out, data)
+
+  fun _header(out: String ref) =>
     out.push(0x78)
     out.push(1)
+
+  fun _stored(out: String ref, data: String) =>
     var pos: USize = 0
     repeat
       let len = (data.size() - pos).min(65535)
@@ -31,6 +38,8 @@ primitive _Zlib
       out.append(data, pos, len)
       pos = pos + len
     until pos == data.size() end
+
+  fun _trailer(out: String ref, data: String) =>
     let sum = _adler(data)
     out.push((sum >> 24).u8())
     out.push((sum >> 16).u8())

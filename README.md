@@ -162,6 +162,8 @@ Decoding runs synchronously on the calling actor. The HTTPS client does this wor
 
 For `Snapshot.additions`, each side can read 100,000 entries and 128 MiB of tree data across all directory listings. The limits include ancestor listings and repeated visits to shared trees. The comparison can build up to 16 MiB of paths, counting the full path to each directory it descends into and each new leaf. It skips matching subtrees and does not read blobs.
 
+The pack writer uses pure Pony zlib compression. The writer starts a fixed Huffman block for each object of at least 64 bytes. The writer uses stored blocks (uncompressed data) when the fixed block would save no space. For objects larger than 65,535 bytes, it checks the output after the first 32 KiB of input. If the output exceeds the input by more than 1/32 of the input size, the writer switches to stored blocks. Stopping early can save CPU time on incompressible data. The writer can skip a repetitive suffix that would compress well. Compression runs on the actor that prepares the update. Git object IDs stay the same across encodings.
+
 The library does not update a working tree or Git index. It does not implement general rebase or merge. See the [update example](examples/update/) for the steps that use saved messages. Run `make integration` for a complete exchange with a local Git server, including a push race and replay.
 
 ## API Documentation
