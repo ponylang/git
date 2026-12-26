@@ -127,3 +127,67 @@ class \nodoc\ iso _TestBundleHeader is UnitTest
     end
     let delta: String = magic + "-" + id + " prior\n" + record + tail
     h.assert_true(ReadBundle(delta) is Unsupported)
+
+class \nodoc\ iso _TestRefresh is UnitTest
+  fun name(): String => "git/refresh-bundle"
+
+  fun apply(h: TestHelper) ? =>
+    let tree = _Object(2, "")?
+    let a = _Fixture.commit(tree, [], "a")?
+    let b = _Fixture.commit(tree, [], "b")?
+    let x = _Hex(a.id)
+    let y = _Hex(b.id)
+    let tag' = _Object(4, "object " + x + "\ntype commit\ntag v1\n\nv1")?
+    let tag_id = _Hex(tag'.id)
+    let pack = _WritePack(recover val [tree; a; b; tag'] end)?
+    let header: String =
+      "# v2 git bundle\n" + x + " HEAD\n" + x + " refs/heads/a\n" +
+      x + " refs/heads/alias\n" + y + " refs/heads/b\n" +
+      tag_id + " refs/tags/v1\n"
+    let saved = ReadBundle(header + "\n" + pack) as Repository
+    let head = _Packet(x + " HEAD\x00shallow symref=HEAD:refs/heads/alias\n")
+    let branches: String =
+      _Packet(y + " refs/heads/b\n") + _Packet(x + " refs/heads/a\n")
+    let alias' = _Packet(x + " refs/heads/alias\n")
+    let version = _Packet(tag_id + " refs/tags/v1\n")
+    let peeled = _Packet(x + " refs/tags/v1^{}\n")
+    let pull = _Packet(y + " refs/pull/1/head\n")
+    let refs: String = head + branches + alias' + version
+    for records in [refs; refs + peeled + pull].values() do
+      h.assert_true(_remote(records)?.refresh_bundle(saved) is RefsUnchanged)
+    end
+    let extra =
+      ReadBundle(header + x + " refs/remotes/r/a\n\n" + pack) as Repository
+    let replacement = _remote(refs)?.refresh_bundle(extra) as FetchAll
+    h.assert_true(replacement.body.size() > 0)
+    let boundary = _Packet("shallow " + x + "\n")
+    for records in [""; pull; pull + boundary].values() do
+      h.assert_true(_remote(records)?.refresh_bundle(saved) is MissingRef)
+    end
+    let moved = _Packet(y + " HEAD\n")
+    let added = _Packet(x + " refs/heads/new\n")
+    for records in [refs; head; moved; added].values() do
+      let shallow = _remote(records + boundary)?
+      h.assert_true(shallow.refresh_bundle(saved) is Unsupported)
+    end
+    // Moving an alias can leave the set of wanted IDs unchanged.
+    for changed in
+      [ as String: branches + alias' + version
+        _Packet(y + " HEAD\n") + branches + alias' + version
+        head + branches + version
+        head + branches + _Packet(y + " refs/heads/alias\n") + version
+        head + branches + _Packet(x + " refs/heads/Alias\n") + version
+        head + branches + alias' + _Packet(x + " refs/tags/v1\n")
+        refs + _Packet(y + " refs/tags/more\n")
+      ].values()
+    do
+      let remote = _remote(changed)?
+      let fetch = remote.refresh_bundle(saved) as FetchAll
+      h.assert_true(fetch.body == (remote.fetch_all() as FetchAll).body)
+      let result = fetch.finish_bundle("0008NAK\n" + pack) as Bundle
+      h.assert_true(remote.refresh_bundle(result.repository) is RefsUnchanged)
+      h.assert_true(_remote(refs)?.refresh_bundle(saved) is RefsUnchanged)
+    end
+
+  fun _remote(records: String): Remote ? =>
+    Discover.upload(records + "0000") as Remote

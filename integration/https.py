@@ -98,6 +98,10 @@ def test(root, program, retry_program):
                 data += b"0000"
             else:
                 data += rpc(service, "--advertise-refs")
+                if case == "boundary":
+                    record = b"shallow " + git("rev-parse", "HEAD")
+                    assert data.endswith(b"0000")
+                    data = data[:-4] + b"%04x" % (4 + len(record)) + record + b"0000"
                 if mode in pin_modes:
                     assert pin not in data
             self.reply(service, "advertisement", data)
@@ -267,6 +271,26 @@ def test(root, program, retry_program):
             assert git("show", "HEAD:VERSION") == before + (b"!" if applied else b"")
             print("Verified", scenario, action, flush=True)
 
+        def refresh(scenario, work, count, *, output=None, failure=None):
+            nonlocal case, mode
+            case, mode = scenario, "refresh"
+            requests.clear()
+            before = git("show-ref")
+            result = subprocess.run(
+                [program, mode, port, "5000", cert, "--ponymaxthreads=1"],
+                env=env, cwd=work, timeout=7, capture_output=True,
+            )
+            if failure is None:
+                assert result.returncode == 0 and result.stdout == output + b"\n", result
+            else:
+                assert result.returncode == 1 and not result.stdout, result
+                assert result.stderr.count(failure) == 1, result
+            exchange = [("GET", "/a/r.git/info/refs?service=git-upload-pack"),
+                        ("POST", "/a/r.git/git-upload-pack")]
+            assert requests == exchange[:count], (scenario, requests)
+            assert git("show-ref") == before
+            print("Verified refresh", scenario, requests, flush=True)
+
         case = mode = ""
         try:
             alias = root / "alias"
@@ -289,6 +313,47 @@ def test(root, program, retry_program):
             check("post-status", "bundle", b"HTTP 503", 2)
             check("post-type", "bundle", error, 2)
             check("normal", "bundle", b"2", 2)
+            original = (root / "bundle-normal/saved.bundle").read_bytes()
+            work = root / "refresh"
+            work.mkdir()
+            saved = work / "repo.bundle"
+            refresh("normal", work, 0, failure=b"Cannot read")
+            saved.write_bytes(original[:-1])
+            refresh("normal", work, 0, failure=invalid)
+            saved.write_bytes(original)
+            refresh("normal", work, 1, output=b"unchanged")
+            refresh("empty", work, 1, failure=b"ref is missing")
+            refresh("boundary", work, 1, failure=b"Unsupported")
+            refresh("307", work, 1, failure=b"HTTP 307")
+            blob = git("hash-object", "-w", "--stdin", data=b"fresh").strip()
+            tree = git("mktree", data=b"100644 blob " + blob + b"\tVERSION\n").strip()
+            tip = git("commit-tree", tree, "-p", "HEAD", data=b"Refresh").strip()
+            git("tag", "alias", tip)
+            refresh("bad-pack", work, 2, failure=invalid)
+            refresh("post-status", work, 2, failure=b"HTTP 503")
+            assert not (work / "saved").exists()
+            refresh("normal", work, 2, output=b"saved/repo.bundle")
+            output = work / "saved/repo.bundle"
+            names = git("bundle", "list-heads", output)
+            assert set(names.splitlines()) == set(git("show-ref", "--head").splitlines())
+            imported = work / "import.git"
+            git("init", "--bare", "-q", "--object-format=sha1",
+                "--initial-branch=main", imported)
+
+            def inspect(*args):
+                return git("-C", imported, *args)
+
+            inspect("fetch", "-q", output, "refs/heads/*:refs/heads/*",
+                    "refs/tags/*:refs/tags/*")
+            assert inspect("show", "refs/tags/alias:VERSION") == b"fresh"
+            inspect("fsck", "--strict", "--no-dangling")
+            replacement = output.read_bytes()
+            git("tag", "-d", "alias")
+            refresh("normal", work, 1, output=b"unchanged")
+            git("tag", "different")
+            refresh("normal", work, 2, failure=b"Cannot create")
+            git("tag", "-d", "different")
+            assert output.read_bytes() == replacement and saved.read_bytes() == original
             check("normal", "all", b"1 to 2", 2)
             check("empty", "all", b"The ref is missing from the available refs.", 1)
             check("bad-pack", "all", invalid, 2)

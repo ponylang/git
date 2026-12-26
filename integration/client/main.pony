@@ -1,3 +1,4 @@
+use fetch = "../../examples/fetch"
 use "files"
 use "net"
 use git = "../../git"
@@ -73,6 +74,10 @@ actor Main
         else
           server.fetch_commit(args(5)?, done, 0)
         end
+        return
+      end
+      if mode == "refresh" then
+        fetch.RefreshBundle(env, server)
         return
       end
       if mode == "bundle" then

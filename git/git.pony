@@ -6,7 +6,8 @@ commit ID with Remote.fetch_commit. Pass the server response to Fetch.finish
 to get a Snapshot. To read HEAD, branches and tags together, use
 Remote.fetch_all and FetchAll.finish to get a Repository.
 Use FetchAll.finish_bundle to save the refs and pack together.
-Open a saved bundle with ReadBundle. Use Snapshot.additions to list
+Use ReadBundle to open a saved bundle. Remote.refresh_bundle compares
+its refs with a new advertisement. Use Snapshot.additions to list
 paths added by a commit relative to its first parent.
 
 Use Snapshot.file to read one file or Snapshot.export_to to write a new

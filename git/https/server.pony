@@ -210,13 +210,47 @@ class val Server
     callback receives Unsupported.
     """
     _fetch_all(
-      {(result: _AllResult) =>
+      {(result: _AllResult)(server = this) =>
+        done(server._finish_bundle(result))
+      } val)
+
+  fun val refresh_bundle(
+    saved: git.Repository,
+    done: {((git.RefsUnchanged | git.Bundle | Failure))} val)
+  =>
+    """
+    Check a trusted bundle from this repository with the same access
+    rights. Pass the result of ReadBundle or a fetched bundle's repository.
+    On RefsUnchanged, reuse the saved data. On a change, save the new
+    bundle on your actor. To replace incomplete data, use fetch_bundle.
+
+    If no HEAD, branch or tag remains, the callback receives MissingRef.
+    Otherwise, if the server advertises shallow boundaries, the callback
+    receives Unsupported. Both cases skip the POST.
+    """
+    discover(
+      {(result: (git.Remote | Failure))(server = this, callback = done) =>
         match \exhaustive\ result
-        | (let all: git.FetchAll, let body: String) =>
-          done(all.finish_bundle(body))
-        | let err: Failure => done(err)
+        | let remote: git.Remote =>
+          match \exhaustive\ remote.refresh_bundle(saved)
+          | let all: git.FetchAll =>
+            server._upload_all(
+              all,
+              {(reply: _AllResult) =>
+                callback(server._finish_bundle(reply))
+              } val)
+          | git.RefsUnchanged => callback(git.RefsUnchanged)
+          | let err: git.GitError => callback(err)
+          end
+        | let err: Failure => callback(err)
         end
       } val)
+
+  fun _finish_bundle(result: _AllResult): (git.Bundle | Failure) =>
+    match \exhaustive\ result
+    | (let all: git.FetchAll, let body: String) => all.finish_bundle(body)
+    | let err: Failure => err
+    end
 
   fun val _fetch_all(done: {(_AllResult)} val) =>
     discover(
