@@ -64,6 +64,10 @@ actor Main
         fetch.SavePack.select(env, server, 5)
         return
       end
+      if mode == "--refresh-pack" then
+        fetch.SavePack.refresh(env, server, 5)
+        return
+      end
       if mode == "--pack" then
         fetch.SavePack(env, server, 5)
         return

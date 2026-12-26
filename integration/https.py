@@ -176,7 +176,7 @@ def test(root, program, retry_program):
                 history_wants.append(data)
             if mode == "private":
                 private_uploads.append((data, result))
-            if mode in pack_modes or mode in ("--select", "listing"):
+            if mode in pack_modes or mode in ("--select", "--refresh-pack", "listing"):
                 pack_uploads.append((data, result))
             self.reply(service, "result", result)
 
@@ -489,6 +489,79 @@ def test(root, program, retry_program):
             for args in ([], [b"tag="], [b"ref=main"], [first, b"id=bad"]):
                 choose(args, want=None, discover=False,
                        failure=b"Supply one or more tag=NAME arguments after --select.")
+            def packed(*ids):
+                return git("pack-objects", "--stdout", data=b"".join(oid + b"\n" for oid in ids))
+
+            tagged = git("pack-objects", "--stdout", "--revs", data=tag + b"\n")
+            branch = git("pack-objects", "--stdout", "--revs", data=head + b"\n")
+            marked = [b"ref=" + selected_tag]
+            main = [b"ref=refs/heads/main"]
+
+            def refresh(data, args=marked, *, scenario="normal", want=None,
+                        oid=pin, failure=None, discover=True, blocked=False):
+                with tempfile.TemporaryDirectory() as work:
+                    source = Path(work) / "objects.pack"
+                    saved = Path(work) / "saved"
+                    path = saved / "objects.pack"
+                    if data is not None:
+                        source.write_bytes(data)
+                    if blocked:
+                        saved.mkdir()
+                        path.write_bytes(b"retained")
+                    result = run(work, "--refresh-pack", args, scenario,
+                                 [want] if want else [], discover)
+                    if failure is None:
+                        assert result.returncode == 0 and not result.stderr, result
+                        prefix = b"" if want else b"cached "
+                        assert result.stdout == prefix + oid + b"\n", result
+                    else:
+                        assert result.returncode == 1 and not result.stdout, result
+                        assert failure in result.stderr, result
+                    if blocked:
+                        assert path.read_bytes() == b"retained"
+                    elif want and failure is None:
+                        [(_, reply)] = pack_uploads
+                        assert path.read_bytes() == reply[reply.index(b"PACK"):]
+                        git("index-pack", path)
+                    else:
+                        assert not saved.exists()
+                    if data is not None:
+                        assert source.read_bytes() == data
+
+            refresh(tagged)
+            refresh(tagged, scenario="307", failure=b"HTTP 307")
+            refresh(tagged, scenario="raw", failure=invalid)
+            refresh(branch, main, oid=head)
+            refresh(branch, [b"ref=HEAD"], oid=head, scenario="no-shallow")
+            refresh(branch, want=one, scenario="move-selection")
+            refresh(tagged, main, want=single_want(head, 1), oid=head)
+            # A missing tag target or root also needs a fresh pack.
+            refresh(packed(tag), want=one)
+            refresh(packed(tag, pin), want=one)
+            refresh(branch, [b"ref=refs/tags/absent"], failure=no_ref)
+            refresh(branch, scenario="no-shallow", failure=missing)
+            refresh(branch, scenario="refuse-selection", want=one,
+                    failure=b"The server rejected the fetch.")
+            refresh(branch, scenario="bad-pack", want=one, failure=invalid)
+            refresh(branch, blocked=True, want=one, failure=b"Cannot create saved/")
+            refresh(tagged[:-1], failure=invalid)
+            refresh(None, discover=False, failure=b"Cannot read objects.pack")
+            for args in ([], [b"ref="], [first], marked + main):
+                refresh(None, args, discover=False, failure=b"Supply one ref=NAME")
+            with tempfile.TemporaryDirectory() as work:
+                source = Path(work) / "objects.pack"
+                limit = 64 * 1024 * 1024
+                for size, message in ((limit + 1, b"Cannot read objects.pack"),
+                                      (limit, invalid)):
+                    with source.open("wb") as stream:
+                        stream.truncate(size)
+                    result = run(work, "--refresh-pack", marked, "normal", [],
+                                 discover=(size == limit))
+                    assert result.returncode == 1 and not result.stdout, result
+                    assert message in result.stderr, result
+                    assert source.stat().st_size == size
+                    assert not (Path(work) / "saved").exists()
+            print("Verified single-pack cache hits, replacements and failures", flush=True)
             git("tag", "-d", "keep", "0.8.0", "0.7.0", "blob")
             assert git("show-ref") == before
 

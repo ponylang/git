@@ -204,6 +204,23 @@ On case-sensitive Linux, you can export the saved tree or just one directory. Us
 
 Both commands require the exact lowercase commit ID. They reject an annotated tag object ID even if the pack contains its target. Check the exit status before using the files. A write failure can leave a partial directory. The [directory export limits](#exporting-one-directory) apply.
 
+### Refreshing one saved pack
+
+Use `--refresh-pack` to follow one ref when the full history exceeds the [reader limits](#limits). Start with a trusted, complete `objects.pack` from a depth-one fetch. Use the same repository, server and access rights. Keep the file stable in a private directory without a `saved` entry. For example, run this command from the directory that contains the pack.
+
+```sh
+fetch github.com /ponylang/msgpack.git --refresh-pack ref=refs/tags/0.8.0
+```
+
+The example calls `Server.discover_for_fetch` once. It passes the advertised ID to `ReadPack`. For an annotated tag the pack must contain the tag object too. If the ID, a tag target or the root tree is missing, the example calls `AdvertisedRefs.fetch_pack` at depth one. The request uses the same listing. It sends no old IDs from the cache. The server can move the ref after discovery.
+
+Check for exit 0 and one of these two output lines. In both cases `HEX` is the 40-digit lowercase commit ID after peeling tags.
+
+- `cached HEX` means the reader found the commit and its root tree in `objects.pack`. The client skipped the POST.
+- `HEX` alone means the example wrote a new pack to `saved/objects.pack`. The original file stays in place.
+
+Other errors stop the command. Discard partial output on failure. A cache hit does not verify all files or prove the ref stayed at the same ID. Check any expected pin and [export the files you need](#saving-one-pinned-snapshot) before replacing a pack. Keep older packs for pins you still use.
+
 ### Saving a dependency for offline use
 
 Use `Server.fetch_bundle` to get the same refs as `fetch_all` and the bytes of a Git version 2 bundle. The callback receives a `git.Bundle` or an `https.Failure`. Send the bundle to your actor before you write to disk. The [fetch example](examples/fetch/) saves `saved/repo.bundle` when you supply `--bundle` after the host and repository path. Run it in a private working directory. It fails if `saved` exists. Discard partial output after an error.

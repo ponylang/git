@@ -32,6 +32,10 @@ actor Main
         SavePack.select(env, server, 4)
         return
       end
+      if args(3)? == "--refresh-pack" then
+        SavePack.refresh(env, server, 4)
+        return
+      end
       if args(3)? == "--pack" then
         SavePack(env, server, 4)
         return
