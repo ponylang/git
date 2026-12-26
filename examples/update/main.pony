@@ -104,25 +104,10 @@ actor Main
         end
         return
       end
-      if op == "offline" then
-        if (args(1)? != op) or (args.size() != 4) then error end
-        let pack =
-          try
-            ReadInput(env, "objects.pack", 67_108_864)?
-          else
-            env.err.print("Cannot read objects.pack. Check the path and size.")
-            env.exitcode(1)
-            return
-          end
-        let data =
-          match \exhaustive\ git.ReadPack(pack, name)
-          | let saved: git.Snapshot => saved.file(args(3)?)
-          | let err: git.GitError => err
-          end
-        match \exhaustive\ data
-        | let bytes: String => env.out.write(bytes)
-        | let err: git.GitError => _fail(env, err)
-        end
+      if (op == "offline") or (op == "offline-export") or
+        (op == "offline-export-dir")
+      then
+        _open_pack(env, op, name)?
         return
       end
       let who = git.Signature("CI Bot", "ci@example.org", 1700000000)?
@@ -293,6 +278,45 @@ actor Main
     else
       env.err.print("Check the operation, ref, path and input files.")
       env.exitcode(1)
+    end
+
+  fun _open_pack(env: Env, op: String, pin: String) ? =>
+    let args = env.args
+    let selected = op == "offline-export-dir"
+    let count: USize = if selected then 5 else 4 end
+    if (args(1)? != op) or (args.size() != count) then error end
+    let last = args(count - 1)?
+    if (op != "offline") and (not last.at("out=") or (last.size() == 4)) then
+      error
+    end
+    let directory =
+      if selected then
+        let arg = args(3)?
+        if not arg.at("dir=") or (arg.size() == 4) then error end
+        arg.trim(4)
+      end
+    let pack =
+      try
+        ReadInput(env, "objects.pack", 67_108_864)?
+      else
+        env.err.print("Cannot read objects.pack. Check the path and size.")
+        env.exitcode(1)
+        return
+      end
+    match \exhaustive\ git.ReadPack(pack, pin)
+    | let err: git.GitError => _fail(env, err)
+    | let saved: git.Snapshot =>
+      if op == "offline" then
+        match \exhaustive\ saved.file(last)
+        | let bytes: String => env.out.write(bytes)
+        | let err: git.GitError => _fail(env, err)
+        end
+      elseif saved.commit.hex != pin then
+        env.err.print("Supply the commit ID for export. A tag ID is invalid.")
+        env.exitcode(1)
+      else
+        _export(env, saved, last.trim(4), true, directory)
+      end
     end
 
   fun _open_bundle(env: Env, op: String, name: String) ? =>

@@ -44,6 +44,50 @@ def packed_blobs(request):
     return blobs
 
 
+def export_pack(directory, git, run, objects, pin):
+    # Include a tag and one commit with its tree, but omit the parent.
+    tag = git("mktag", data=b"object " + pin + b"\ntype commit\ntag saved\n"
+              b"tagger CI Bot <ci@example.org> 1700000000 +0000\n\nSaved\n").strip()
+    ids = tag + b"\n" + pin + b"\n" + git("rev-parse", "HEAD^{tree}")
+    ids += git("ls-tree", "-rt", "--format=%(objectname)", "HEAD")
+    pack = git("pack-objects", "--stdout", data=ids)
+    whole = "offline-export"
+    selected = "offline-export-dir"
+    out = "out=unwritten"
+    objects.write_bytes(pack)
+    assert run("offline", tag, "docs/VERSION") == git("show", "HEAD:docs/VERSION")
+    for root, source, command in (
+        ("whole", "HEAD", [whole, pin, "out=whole"]),
+        ("selected", "HEAD:docs", [selected, pin, "dir=docs", "out=selected"]),
+    ):
+        assert not run(*command)
+        dest = directory / root
+        paths = git("ls-tree", "-rz", "--name-only", source).split(b"\0")[:-1]
+        actual = [os.fsencode(f.relative_to(dest)) for f in dest.rglob("*") if f.is_file()]
+        assert sorted(actual) == sorted(paths)
+        version = dest / ("docs/VERSION" if root == "whole" else "VERSION")
+        assert version.stat().st_mode & 0o111
+        assert version.read_bytes() == git("show", "HEAD:docs/VERSION")
+        version.write_bytes(b"keep this file")
+        assert not run(*command, failure=b"partial directory")
+        assert version.read_bytes() == b"keep this file"
+    for op, params in ((whole, []), (selected, ["dir=docs"])):
+        for args in ([op, pin, *params], [op, pin, *params, out, "extra"],
+                     [op, pin, *params, "out="], [op, pin, *params, "unwritten"],
+                     ["check-" + op, pin, *params, out], ["shallow-" + op, pin, *params, out]):
+            assert not run(*args, failure=b"Check the operation")
+        assert not run(op, tag, *params, out, failure=b"Supply the commit ID for export")
+        assert not run(op, git("rev-parse", "HEAD^").strip(), *params, out,
+                       failure=b"object is missing")
+    for invalid in ("dir=", "docs"):
+        assert not run(selected, pin, invalid, out, failure=b"Check the operation")
+    assert not run(selected, pin, "dir=absent", out, failure=b"path does not exist")
+    objects.write_bytes(pack[:-1])
+    assert not run(whole, pin, out, failure=b"malformed")
+    assert not (directory / "unwritten").exists()
+    print("Verified offline export from a single commit pack")
+
+
 def exercise(directory, program):
     env = {
         "PATH": os.environ["PATH"],
@@ -393,6 +437,8 @@ def exercise(directory, program):
     for args in (read[:-1], (*read, "extra"), ("check-offline", *read[1:]),
                  ("shallow-offline", *read[1:])):
         assert run(*args, failure=b"Check the operation") == b""
+    if sys.platform == "linux":
+        export_pack(directory, git, run, objects, plain.strip())
     git("fsck", "--strict", "--no-dangling")
     print("Git verified the object graph")
 
