@@ -12,4 +12,4 @@ Reads [local refs](../README.md#local-repositories) or [one tree](../README.md#r
 
 ## [retry](retry/)
 
-Appends one entry and pushes the commit over HTTPS to a [test repository](../README.md#concurrent-edits-to-one-file). With [`--push-notes`](../README.md#collecting-release-notes) it appends selected notes and deletes their files in one commit. After a rejection it reads all inputs again and recomputes the change with `Snapshot.edit`. After a lost reply it checks the proposed commit with `Snapshot.includes` and stops.
+Appends one entry and pushes the commit over HTTPS to a [test repository](../README.md#concurrent-edits-to-one-file). With [`--push-notes`](../README.md#collecting-release-notes) it appends selected notes and deletes their files in one commit. With [`--push-rotate`](../README.md#checking-the-announced-draft) it checks the announced draft before each attempt to archive and clear it. After a lost reply it checks the proposed commit with `Snapshot.includes` and stops.

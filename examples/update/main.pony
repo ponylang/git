@@ -239,9 +239,14 @@ actor Main
           _fail(env, git.InvalidRequest)
           return
         end
-        match \exhaustive\ _Rotate(snapshot, args(3)?, who)
-        | _ArchiveExists =>
-          env.err.print("The release notes archive already exists.")
+        let version = args(3)?
+        if not version.at("version=") then
+          _fail(env, git.InvalidRequest)
+          return
+        end
+        match \exhaustive\ RotateReleaseNotes(snapshot, version.trim(8), who)
+        | ArchiveExists =>
+          env.err.print(ArchiveExists.string())
           env.exitcode(1)
         | let update: git.Update => _send(env, check, update)?
         | let err: git.GitError => _fail(env, err)

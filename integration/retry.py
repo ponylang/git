@@ -12,6 +12,17 @@ DISCOVER = ("GET", "/a/r.git/info/refs?service=git-receive-pack")
 PUSH = ("POST", "/a/r.git/git-receive-pack")
 
 
+def single_want(oid, level):
+    line = b"want " + oid + b" ofs-delta no-progress"
+    depth = b""
+    if level:
+        line += b" shallow"
+        deepen = b"deepen %d\n" % level
+        depth = b"%04x" % (4 + len(deepen)) + deepen
+    line += b"\n"
+    return b"%04x" % (4 + len(line)) + line + depth + b"00000009done\n"
+
+
 class Retry:
     def __init__(self, root, git, program, port, cert, env, requests):
         self.git = git
@@ -73,8 +84,8 @@ class Retry:
 
     def post(self, service, data):
         if service == "git-upload-pack":
-            assert data[4:].startswith(b"want " + self.tip + b" ")
             depth = int(re.search(rb"deepen (\d+)\n", data)[1])
+            assert data == single_want(self.tip, depth), data
             self.depths.append(depth)
             if depth == self.fail_depth:
                 return 503
@@ -140,12 +151,12 @@ class Retry:
         self.check_tip()
         print("Verified", steps, "depths", self.depths, "exit", status, flush=True)
 
-    def check_exchange(self, result, status, verify):
+    def check_exchange(self, result, status, verify, *, announced=False):
         steps = self.steps
         assert result.returncode == status, (steps, result, self.requests)
         proposed = re.findall(rb"^Proposed ([a-f0-9]{40})$", result.stderr, re.M)
         assert len(proposed) == len(steps), (steps, result)
-        expected = []
+        expected = FETCH.copy() if announced else []
         for i, action in enumerate(steps):
             expected.extend(FETCH)
             expected.append(DISCOVER)
@@ -349,3 +360,113 @@ class NoteRetry(Retry):
         full[last] = (b"100644", text[:1 - (2 * len(full))])
         self.check_notes([*full, "absent.md"], [], 1, initial=full,
                          diagnostic=invalid)
+
+
+class RotationRetry(NoteRetry):
+    source = "refs/tags/published"
+
+    def post(self, service, data):
+        if service == "git-upload-pack" and not self.read_announcement:
+            assert data == single_want(self.announced, 1), data
+            self.read_announcement = True
+            if self.change == "partial":
+                trees = self.git("rev-parse", self.source + "^{tree}",
+                                 self.source + ":.release-notes")
+                pack = self.git("pack-objects", "--stdout", data=self.announced + b"\n" + trees)
+                return b"00000008NAK\n" + pack
+            if self.change == "refused":
+                return b"0010ERR withheld"
+            return self.git("upload-pack", "--stateless-rpc", ".", data=data)
+        return super().post(service, data)
+
+    def advance(self, remove=False):
+        if self.change == "race":
+            self.files[self.target] = (b"100644", b"next release")
+        else:
+            self.files["keep.md"] = (b"100755", b"changed")
+        self.publish(self.tip)
+
+    def applied(self, proposed):
+        assert self.git("show", "-s", "--format=%P", proposed).strip() == self.tip
+        self.files[self.archive] = self.files[self.target]
+        self.files[self.target] = (b"100644", b"")
+        self.tip = proposed
+        self.check_tip()
+
+    def rotate(self, steps, status=0, change=None, verify=(), diagnostic=None,
+               version="1.2.3"):
+        self.steps, self.index = steps, -1
+        self.pending, self.fail_depth, self.descendants = None, 0, 0
+        self.depths, self.posts = [], {}
+        self.archive = version + ".md"
+        self.change, self.read_announcement = change, False
+        self.files = {"keep.md": (b"100644", b"unchanged")}
+        if change == "no-directory":
+            self.files = {}
+        elif change != "missing-source":
+            mode = b"100755" if change == "mode-source" else b"100644"
+            self.files[self.target] = (mode, b"" if change == "empty" else ORIGINAL)
+        self.publish()
+        self.announced = self.tip
+        self.git("update-ref", self.source, self.announced)
+        if change == "newer":
+            self.files[self.target] = (b"100644", b"next release")
+        elif change == "mode":
+            self.files[self.target] = (b"100755", ORIGINAL)
+        elif change == "missing":
+            del self.files[self.target]
+        elif change == "exists":
+            del self.files[self.target]
+            self.files[self.archive] = (b"100644", b"earlier release")
+        self.files["new.md"] = (b"100644", b"late addition")
+        self.publish(self.tip)
+
+        args = ["version=" + version, "announced=" + self.announced.decode()]
+        result = self.run(self.args + args)
+        assert self.read_announcement and self.requests[:2] == FETCH, result
+        assert b"next release" not in result.stdout + result.stderr
+        assert self.git("rev-parse", self.source).strip() == self.announced
+        if diagnostic:
+            assert diagnostic in result.stderr, result
+        failed_source = change in ("partial", "refused", "mode-source", "missing-source",
+                                   "no-directory")
+        assert (b"Cannot read the announced draft." in result.stderr) == failed_source
+        if failed_source:
+            assert b"Proposed " not in result.stderr
+            assert result.returncode == 1 and not result.stdout, result
+            assert self.requests == FETCH and not self.posts
+        else:
+            self.check_exchange(result, status, verify, announced=True)
+        self.check_tip()
+        print("Verified rotation", steps, change, status, flush=True)
+
+    def exercise(self):
+        self.args[1] = "--push-rotate"
+        maximum = "1.2." + "3" * (4096 - len(".release-notes/1.2..md"))
+        good = "announced=" + "1" * 40
+        version = "version=1.2.3"
+        for args in ([version], [version, "announced=" + "0" * 40],
+                     [version, "announced=" + "A" * 40], [version, good, good],
+                     [version, "id=" + "1" * 40], ["version=1.2", good],
+                     ["version=" + maximum + "3", good]):
+            result = self.run(self.args + args)
+            assert not self.requests and result.returncode == 1 and not result.stdout, result
+        self.rotate(["ok"])
+        self.rotate(["ok"], change="empty")
+        self.rotate(["stale", "ok"])
+        self.rotate(["reject", "ok"])
+        self.rotate(["race", "ok"])
+        self.rotate(["drop"], verify=[2])
+        self.rotate(["absent"], 2, verify=[2])
+        conflict = b"The branch or an edited path changed."
+        self.rotate(["race"], 1, "race", [1], conflict)
+        self.rotate(["stale"], 1, "race", [1], conflict)
+        self.rotate([], 1, "newer", diagnostic=conflict)
+        self.rotate([], 1, "exists", diagnostic=b"archive already exists")
+        self.rotate([], 1, "refused", diagnostic=b"server rejected the fetch")
+        self.rotate([], 1, "partial", diagnostic=b"object is missing")
+        self.rotate(["stale", "ok"], version=maximum)
+        for change in ("missing", "missing-source", "no-directory"):
+            self.rotate([], 1, change, diagnostic=b"path does not exist")
+        for change in ("mode", "mode-source"):
+            self.rotate([], 1, change, diagnostic=b"edit is invalid")

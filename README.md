@@ -60,6 +60,8 @@ Create an `https.Server` with a trusted host and repository path. Use `discover`
 
 Use `Server.fetch_all` to read a small repository in one upload-pack request after discovery. It requests the advertised HEAD, branches and tags. It skips other namespaces such as `refs/pull/`. Each distinct tip appears once in the request. Use the resulting `Repository` to list tags, open a branch or read a locked commit by ID. Fetch again to refresh the repository. Each `fetch_all` requests a self-contained pack.
 
+For every branch push, ensure the destination is never a symbolic ref. Git can follow a symbolic branch and change another ref. The advertised ID alone cannot tell you whether the branch is symbolic.
+
 Choose an explicit branch such as `refs/heads/main` to prepare a commit. The default fetch requests all history. Pass `where depth = 1` for a shallow snapshot. If `Snapshot.includes` or `Snapshot.replay` needs more history, it can return `MissingObject`. Fetch again with a larger depth.
 
 Call `Snapshot.edit` with an array of `Put` and `Remove` operations, a `Signature` and a message. For tags use `Snapshot.tag_commit`, `Snapshot.annotate` or `Remote.delete_tag`. To start a new branch, call `CreateBranch` with the full branch name, a complete array of `Put` operations, a signature and a message. This proposes a commit with no parents. The push requires the branch to be absent. Send the resulting `Update` to the same repository. Only the callback receiving `None` confirms success.
@@ -263,7 +265,7 @@ For each service, use `application/x-<service>-advertisement` for discovery, `ap
 
 Use two `Put` edits to archive a file and clear the original in one commit. The [update example](examples/update/) reads `.release-notes/next-release.md`, copies the exact bytes to `.release-notes/1.2.3.md` and empties the source. It requires a regular source with mode 100644 and an unused archive path. Supply a version with three groups of ASCII digits separated by dots.
 
-When you publish notes from an announcement revision, compare its draft with the draft in the fetched branch before each push. Stop if the bytes differ. Otherwise you could archive notes that belong to the next release. The example checks only the branch you fetched.
+When you publish notes from an announcement revision, compare its draft with the draft in the fetched branch before each push. Stop if the bytes differ. Otherwise you could archive notes that belong to the next release. The update example checks only the branch you fetched. The [retry example](#checking-the-announced-draft) can compare both revisions.
 
 Use a private directory on Unix. Reject arguments that start with `--pony` before launching the example. Keep all [Git messages](#using-another-http-client) from the same trusted repository. Before sending either request, require exit 0 and capture the complete, nonempty standard output in memory.
 
@@ -325,7 +327,7 @@ Use a branch that accepts only fast-forward updates. The server can still comple
 
 ### Concurrent edits to one file
 
-The [retry example](examples/retry/) appends text to an existing file. **It pushes to the specified branch.** Use a trusted test repository that accepts anonymous HTTPS pushes. Require a branch that permits only fast-forward updates. Run `make https-test ssl=libressl config=debug` with the nightly compiler to exercise the example on a local TLS server.
+The [retry example](examples/retry/) appends text to an existing file. **It pushes to the specified branch.** Use a trusted test repository that accepts anonymous HTTPS pushes. For all retry commands, require a direct branch ref throughout the operation and permit only fast-forward updates. Run `make https-test ssl=libressl config=debug` with the nightly compiler to exercise the example on a local TLS server.
 
 Build with `make https-example ssl=libressl`. Run `retry` as follows.
 
@@ -347,7 +349,7 @@ On `UnknownOutcome`, the example checks `Snapshot.includes` at depth two. If `Sn
 
 #### Collecting release notes
 
-The [retry example](examples/retry/) also demonstrates how a CI job can collect several files in one commit. **This command pushes a commit that deletes each named file from the branch.** Use a trusted test repository that permits anonymous HTTPS pushes and only fast-forward branch updates.
+The [retry example](examples/retry/) also demonstrates how a CI job can collect several files in one commit. **This command pushes a commit that deletes each named file from the branch.** Use a trusted test repository that permits anonymous HTTPS pushes and only fast-forward branch updates. Require a direct branch ref throughout the operation.
 
 ```text
 build/release/libressl/retry --push-notes HOST PORT /path.git refs/heads/BRANCH note=first.md note=second.md [ca=CA_FILE]
@@ -360,6 +362,20 @@ Select the files before running the command. Pass one to 100 distinct filenames 
 The example appends to `.release-notes/next-release.md` or creates it if absent. It preserves the existing bytes. For each selected file it removes trailing ASCII whitespace and appends the remaining bytes and two line feeds. Use LF line endings. The destination and inputs must be regular or executable files. The example accepts up to 64 MiB of input including the existing destination. Each filename counts separately even when two files contain the same bytes. The [edit limit](#limits) also applies to the result.
 
 The example calls `Snapshot.edit` once per attempt with a `Put` and one `Remove` per source. It follows the same [retry and exit rules](#concurrent-edits-to-one-file) as the single entry command. **A retry can consume another writer’s changes to the named files.** Use this command only when you want the latest contents at those paths. If a source disappears, the example stops before pushing a new proposal.
+
+#### Checking the announced draft
+
+**This command pushes a commit that archives and empties the draft.** Use a trusted test repository that permits anonymous HTTPS pushes and only fast-forward branch updates. Require a direct branch ref throughout the operation.
+
+```text
+build/release/libressl/retry --push-rotate HOST PORT /path.git refs/heads/BRANCH version=1.2.3 announced=HEX [ca=CA_FILE]
+```
+
+Record the exact commit that the publishing job used to read `.release-notes/next-release.md`. Pass its full lowercase ID as `announced=HEX`. If the job checked out the branch after a tag triggered it, the tag can point to a different commit. Verify that the version, commit and branch belong to the same release. Reject arguments that start with `--pony` before launch.
+
+The command [fetches the announced commit](#fetching-an-exact-commit) once and keeps the draft's blob ID. Before each push, it checks that the branch has the same draft ID and that both drafts have mode 100644. It stops if `.release-notes/1.2.3.md` already exists. It uses the same [archive rules](#archiving-release-notes) as `update rotate`. The library permits up to 4,096 bytes in the archive path. Check the filename limits on machines that check out the branch.
+
+Other files can change between attempts. The command does not check whether the announced commit is an ancestor of the branch tip. It does not compare other files. It requests only a branch update. Follow the [retry and exit rules](#concurrent-edits-to-one-file). Require exit 0 and one full commit ID followed by a newline before using the output. After an unresolved push, check the proposed ID before taking further action.
 
 ### Limits
 

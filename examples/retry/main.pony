@@ -1,3 +1,4 @@
+use ".."
 use "files"
 use "net"
 use "time"
@@ -11,10 +12,18 @@ actor Main
       let last = args.size() - 1
       let with_ca = args(last)?.at("ca=")
       let stop = if with_ca then last else args.size() end
-      let operation: (_Line | _Notes) =
+      let operation: (_Line | _Notes | (String, git.ObjectId)) =
         match args(1)?
         | "--push" if stop == 8 =>
           _Line(_value(args(6)?, "file=")?, _value(args(7)?, "entry=")?)
+        | "--push-rotate" if stop == 8 =>
+          let version = _value(args(6)?, "version=")?
+          if (version.size() > (4096 - ".release-notes/.md".size())) or
+            not ReleaseVersion(version)
+          then
+            error
+          end
+          (version, git.ObjectId.from_hex(_value(args(7)?, "announced=")?)?)
         | "--push-notes" =>
           match \exhaustive\ _ReadNotes(args, stop)?
           | let notes: _Notes => notes
@@ -41,13 +50,45 @@ actor Main
           where roots = roots)?
       let author =
         git.Signature("CI Bot", "ci@example.org", Time.now()._1.u64())?
-      _Retry(env, server, branch, operation, author)
+      match \exhaustive\ operation
+      | (let version: String, let commit: git.ObjectId) =>
+        server.fetch_commit(
+          commit.hex,
+          {(result: (git.Snapshot | https.Failure))(client: Main tag = this) =>
+            client._announced(env, server, branch, version, author, result)
+          } val)
+      | let edit: (_Line | _Notes) =>
+        _Retry(env, server, branch, edit, author)
+      end
     else
       env.err.print(
         "Check TLS and arguments. Use --push HOST PORT /path.git " +
         "refs/heads/BRANCH file=PATH entry=TEXT [ca=CA_FILE] " +
         "or --push-notes HOST PORT /path.git refs/heads/BRANCH " +
-        "note=NAME.md [note=...] [ca=CA_FILE]")
+        "note=NAME.md [note=...] [ca=CA_FILE] or --push-rotate " +
+        "HOST PORT /path.git refs/heads/BRANCH version=X.Y.Z " +
+        "announced=HEX [ca=CA_FILE]")
+      env.exitcode(1)
+    end
+
+  be _announced(
+    env: Env,
+    server: https.Server,
+    branch: String,
+    version: String,
+    author: git.Signature,
+    result: (git.Snapshot | https.Failure))
+  =>
+    let draft =
+      match \exhaustive\ result
+      | let snapshot: git.Snapshot => RotateReleaseNotes.draft(snapshot)
+      | let err: https.Failure => err
+      end
+    match \exhaustive\ draft
+    | let id: git.ObjectId =>
+      _Retry(env, server, branch, _Rotate(version, id), author)
+    | let err: https.Failure =>
+      env.err.print("Cannot read the announced draft. " + err.string())
       env.exitcode(1)
     end
 
@@ -59,14 +100,14 @@ actor _Retry
   let _env: Env
   let _server: https.Server
   let _branch: String
-  let _operation: (_Line | _Notes)
+  let _operation: (_Line | _Notes | _Rotate)
   let _author: git.Signature
 
   new create(
     env: Env,
     server: https.Server,
     branch: String,
-    operation: (_Line | _Notes),
+    operation: (_Line | _Notes | _Rotate),
     author: git.Signature)
   =>
     _env = env
@@ -92,6 +133,9 @@ actor _Retry
       end
     match \exhaustive\ proposal
     | let err: https.Failure => _fail(err)
+    | ArchiveExists =>
+      _env.err.print(ArchiveExists.string())
+      _env.exitcode(1)
     | let update: git.Update =>
       match \exhaustive\ update.new_id
       | None => _fail(git.InvalidRequest)
@@ -116,7 +160,7 @@ actor _Retry
     | let err: https.Failure =>
       if ((err is git.StaleRef) or (err is git.Rejected)) and (retries > 0)
       then
-        // Another run can change any input. Read them all again.
+        // Another writer can change any file on the branch.
         _fetch(retries - 1)
       else
         _fail(err)

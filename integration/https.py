@@ -9,7 +9,7 @@ import sys
 import tempfile
 import threading
 
-from retry import NoteRetry, Retry
+from retry import NoteRetry, Retry, RotationRetry, single_want
 
 
 if not __debug__:
@@ -311,16 +311,6 @@ def test(root, program, retry_program):
             applied = expected in (b"ok", unknown)
             assert git("show", "HEAD:VERSION") == before + (b"!" if applied else b"")
             print("Verified", scenario, action, flush=True)
-
-        def single_want(oid, level):
-            line = b"want " + oid + b" ofs-delta no-progress"
-            depth = b""
-            if level:
-                line += b" shallow"
-                deepen = b"deepen %d\n" % level
-                depth = b"%04x" % (4 + len(deepen)) + deepen
-            line += b"\n"
-            return b"%04x" % (4 + len(line)) + line + depth + b"00000009done\n"
 
         def pack_tests():
             selector = b"id=" + pin
@@ -925,6 +915,9 @@ def test(root, program, retry_program):
             retry.exercise()
             assert git("rev-parse", "HEAD") == original_head
             retry = NoteRetry(root, git, retry_program, port, cert, env, requests)
+            retry.exercise()
+            assert git("rev-parse", "HEAD") == original_head
+            retry = RotationRetry(root, git, retry_program, port, cert, env, requests)
             retry.exercise()
             assert git("rev-parse", "HEAD") == original_head
             git("fsck", "--strict", "--no-dangling")
