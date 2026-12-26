@@ -288,13 +288,27 @@ class val Remote
   fun _selected(name: String): Bool =>
     (name == "HEAD") or name.at("refs/heads/") or name.at("refs/tags/")
 
+  fun tag_ref(name: String): (TagRef | InvalidRequest | MissingRef) =>
+    """
+    Keep the full name and direct ID of an advertised tag. Use this
+    observation to check the trigger before deletion. See delete_tag
+    for the server requirements.
+    """
+    if not _Names.tag_name(name) then return InvalidRequest end
+    try TagRef._create(name, refs(name)?) else MissingRef end
+
   fun delete_tag(name: String): (Update | GitError) =>
     """
     Propose deletion of the advertised tag at its original object ID.
-    Supply a full refs/tags/ name.
+    Supply a full refs/tags/ name on a trusted server. Use only ordinary
+    tags. Git can follow a symbolic ref and delete its target.
+    The server must retain the original object until the push completes.
+    Otherwise Git can delete a replacement tag and report success.
     """
-    if not _Names.tag_name(name) then return InvalidRequest end
-    try Update._create(name, refs(name)?, None, "") else MissingRef end
+    match \exhaustive\ tag_ref(name)
+    | let seen: TagRef => Update._create(name, seen.id, None, "")
+    | let err: GitError => err
+    end
 
 class val Fetch
   """

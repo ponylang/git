@@ -286,6 +286,14 @@ class val Snapshot
 
   fun _branch(): Bool => name.at("refs/heads/") and (tip == commit)
 
+  fun tag_ref(): (TagRef | InvalidRequest) =>
+    """
+    Keep the tag name and direct ID from this snapshot. Return
+    InvalidRequest for a branch, HEAD or a snapshot without a name.
+    """
+    if not _Names.tag_name(name) then return InvalidRequest end
+    TagRef._create(name, tip)
+
   fun tag_commit(ref_name: String): (Update | GitError) =>
     """
     Propose a new lightweight tag on this commit. Supply a full refs/tags/
@@ -308,6 +316,15 @@ class val Snapshot
     The server must have the commit. On servers with report-status,
     Update.push returns StaleRef for an advertised tag.
     """
+    match \exhaustive\ _annotation(ref_name, tagger, message)
+    | (let id: ObjectId, let pack: String) =>
+      Update._create(ref_name, None, id, pack)
+    | let err: GitError => err
+    end
+
+  fun _annotation(ref_name: String, tagger: Signature, message: String)
+    : ((ObjectId, String) | GitError)
+  =>
     if not _Names.tag_name(ref_name) or not _Commit.valid(message) then
       return InvalidRequest
     end
@@ -321,9 +338,32 @@ class val Snapshot
       let body: String = header + message
       let obj = _Object(4, body)?
       let pack = _WritePack(recover val [obj] end)?
-      Update._create(ref_name, None, ObjectId._create(obj.id), pack)
+      (ObjectId._create(obj.id), pack)
     else
       InvalidData
+    end
+
+  fun annotate_and_delete_tag(
+    ref_name: String,
+    tagger: Signature,
+    message: String,
+    trigger: TagRef)
+    : (AtomicTags | GitError)
+  =>
+    """
+    Propose an annotated tag on this commit and deletion of the trigger
+    in one atomic push. Use the same inputs as annotate and the trigger
+    observed before preparing the release. The commits can differ.
+    Use a new name distinct from the trigger in the same trusted
+    repository. Neither name may be a symbolic ref. The server must
+    honor atomic pushes and retain the original trigger object until
+    the push completes. See AtomicTags for the server requirements.
+    """
+    if ref_name == trigger.name then return InvalidRequest end
+    match \exhaustive\ _annotation(ref_name, tagger, message)
+    | (let id: ObjectId, let pack: String) =>
+      AtomicTags._create(ref_name, id, pack, trigger)
+    | let err: GitError => err
     end
 
   fun export_to(destination: FilePath): (None | GitError) =>

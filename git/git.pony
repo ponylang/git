@@ -14,8 +14,9 @@ Use Snapshot.file to read one file or Snapshot.export_to to write a new
 directory on Linux. A snapshot from a branch also supports Snapshot.edit.
 For a new branch use CreateBranch with the complete set of files. For
 later deployments Snapshot.replace_all_files replaces the entire tree.
-Use Update.push with a fresh receive advertisement and verify the response
-with Push.finish.
+Use Snapshot.annotate_and_delete_tag to create a version tag and delete
+a trigger tag in one transaction. Pass a fresh receive advertisement to
+Update.push or AtomicTags.push and verify the response with Push.finish.
 
 Use git/https for a client with verified TLS and optional Basic credentials.
 You can also supply your own HTTP client. Send each request to the

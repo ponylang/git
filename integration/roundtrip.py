@@ -518,6 +518,105 @@ def exercise(directory, program):
     git("init", "-q", "--bare", "--object-format=sha1", "--initial-branch=main")
     additions(directory, git, run)
 
+    repo = directory / "atomic.git"
+    repo.mkdir()
+    git("init", "-q", "--bare", "--object-format=sha1", "--initial-branch=main")
+    atomic_tags(directory, git, run, advertise, fetch)
+
+
+def atomic_tags(directory, git, run, advertise, fetch):
+    branch = "refs/heads/main"
+    trigger = "refs/tags/release-1"
+    version = "refs/tags/v1"
+    args = (branch, version, trigger)
+    tree = git("mktree").strip()
+    base = git("commit-tree", tree, data=b"start").strip()
+    tip = git("commit-tree", tree, "-p", base, data=b"release").strip()
+    git("update-ref", branch, tip)
+    git("tag", "-a", "release-1", base, "-m", "original")
+    original = git("rev-parse", trigger).strip()
+    advertise("upload-pack", "old.refs")
+
+    def invalid(*params):
+        assert not run("atomic", *params, failure=b"is invalid")
+
+    advertise("receive-pack", "receive.refs")
+    fetch("HEAD")
+    invalid("HEAD", version, trigger)
+    fetch(branch, shallow=True)
+    shallow_request = run("shallow-atomic", *args)
+    shallow_response = (directory / "response").read_bytes()
+    shallow_refs = (directory / "upload.refs").read_bytes()
+    fetch(branch)
+    invalid(*args, "extra")
+    invalid(branch, trigger, trigger)
+    assert not run("atomic", branch, version, "refs/tags/absent", failure=b"missing")
+    (directory / "old.refs").write_bytes(b"0002")
+    assert not run("atomic", *args, failure=b"malformed")
+    advertise("upload-pack", "old.refs")
+    git("tag", "-f", "-a", "release-1", base, "-m", "changed")
+    changed = git("rev-parse", trigger).strip()
+    assert changed != original and git("rev-parse", trigger + "^{}").strip() == base
+    fetch(branch)
+    advertise("receive-pack", "receive.refs")
+    assert not run("atomic", *args, failure=b"differs from the expected value")
+    git("update-ref", trigger, original)
+    git("config", "receive.advertiseAtomic", "false")
+    advertise("receive-pack", "receive.refs")
+    assert not run("atomic", *args, failure=b"Unsupported")
+    git("config", "receive.advertiseAtomic", "true")
+    advertise("receive-pack", "receive.refs")
+    request = run("atomic", *args)
+    assert request == shallow_request and b"report-status atomic\n" in request
+    body = (b"object " + tip + b"\ntype commit\ntag v1\n"
+            b"tagger CI Bot <ci@example.org> 1700000000 +0000\n\nVersion 1\n")
+    expected = git("hash-object", "-t", "tag", "--stdin", data=body).strip()
+    assert request[45:85] == expected
+    assert git("cat-file", "--batch-check", data=expected + b"\n") == expected + b" missing\n"
+    status = directory / "status"
+    for race in (None, trigger, version):
+        if race == trigger:
+            git("update-ref", trigger, changed)
+        if race == version:
+            git("update-ref", version, base)
+        before = git("show-ref", "--head")
+        result = git("receive-pack", "--stateless-rpc", ".", data=request)
+        status.write_bytes(result)
+        if race is None:
+            run("check-atomic", *args)
+            uploaded = directory / "upload.refs"
+            response = directory / "response"
+            full_refs, full_response = uploaded.read_bytes(), response.read_bytes()
+            uploaded.write_bytes(shallow_refs)
+            response.write_bytes(shallow_response)
+            assert not run("check-shallow-atomic", *args)
+            status.write_bytes(result[:-1])
+            assert not run("check-shallow-atomic", *args, failure=b"incomplete")
+            uploaded.write_bytes(full_refs)
+            response.write_bytes(full_response)
+            assert git("cat-file", "tag", version) == body
+            assert git("rev-parse", version).strip() == expected
+            assert git("show-ref", "--head") == before.replace(
+                original + b" " + trigger.encode(), expected + b" " + version.encode()
+            )
+            status.unlink()
+            run("check-atomic", *args, failure=b"incomplete")
+            status.write_bytes(result[:-1])
+            run("check-atomic", *args, failure=b"incomplete")
+            with status.open("wb") as output:
+                output.truncate(8_388_609)
+            run("check-atomic", *args, failure=b"incomplete")
+        else:
+            assert b"ng " + trigger.encode() + b" " in result
+            assert b"ng " + version.encode() + b" " in result
+            run("check-atomic", *args, failure=b"rejected")
+            assert git("show-ref", "--head") == before
+        status.unlink()
+        git("update-ref", "-d", version)
+        git("update-ref", trigger, original)
+    git("fsck", "--strict", "--no-dangling")
+    print("Verified atomic tags, stale trigger, unsupported server and both races")
+
 
 def additions(directory, git, run):
     cache = directory / "events"
