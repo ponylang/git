@@ -140,11 +140,37 @@ class val Server
     """
     Discover and fetch a ref. Depth zero requests all history.
     """
+    _fetch(
+      {(remote: git.Remote): (git.Fetch | git.GitError) =>
+        remote.fetch(name, depth)
+      } val,
+      done)
+
+  fun val fetch_commit(
+    hex: String,
+    done: {((git.Snapshot | Failure))} val,
+    depth: U16 = 1)
+  =>
+    """
+    Fetch an exact commit by full lowercase ID. Default to depth one.
+    Zero requests the full history. Discovery runs before validation.
+    An invalid ID or missing capability prevents the upload request.
+    """
+    _fetch(
+      {(remote: git.Remote): (git.Fetch | git.GitError) =>
+        remote.fetch_commit(hex, depth)
+      } val,
+      done)
+
+  fun val _fetch(
+    select: {(git.Remote): (git.Fetch | git.GitError)} val,
+    done: {((git.Snapshot | Failure))} val)
+  =>
     discover(
       {(result: (git.Remote | Failure))(server = this) =>
         match \exhaustive\ result
         | let remote: git.Remote =>
-          match \exhaustive\ remote.fetch(name, depth)
+          match \exhaustive\ select(remote)
           | let fetch': git.Fetch => server._upload(fetch', done)
           | let err: git.GitError => done(err)
           end

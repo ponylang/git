@@ -32,6 +32,30 @@ actor Main
           credentials,
           args(3)?.u64()?,
           roots)?
+      if (mode == "pin") or (mode == "pin-full") then
+        let done =
+          {(result: (git.Snapshot | https.Failure)) =>
+            match \exhaustive\ result
+            | let view: git.Snapshot =>
+              try
+                let data = view.file("VERSION") as String
+                if (view.name != "") or (view.tip != view.commit) then
+                  error
+                end
+                env.out.print(view.commit.hex + " " + data)
+              else
+                env.exitcode(7)
+              end
+            | let err: https.Failure => env.out.print(err.string())
+            end
+          } val
+        if mode == "pin" then
+          server.fetch_commit(args(5)?, done)
+        else
+          server.fetch_commit(args(5)?, done, 0)
+        end
+        return
+      end
       if mode == "bundle" then
         server.fetch_bundle(
           {(result: (git.Bundle | https.Failure))(client: Main tag = this) =>

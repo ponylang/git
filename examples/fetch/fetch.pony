@@ -1,3 +1,3 @@
 """
-Read one file from an advertised ref over HTTPS.
+Read a file over HTTPS by ref or exact commit ID, or save a Git bundle.
 """

@@ -8,6 +8,7 @@ type GitError is
   | ExportFailed
   | NoChanges
   | StaleRef
+  | FetchRejected
   | Rejected
   | UnknownOutcome
   | Unsupported
@@ -28,13 +29,13 @@ primitive InvalidData
 
 primitive InvalidRequest
   """
-  The name, metadata or file edit is invalid.
+  The name, object ID, metadata or file edit is invalid.
   """
   fun string(): String =>
     """
     A diagnostic without server data.
     """
-    "The name, metadata or file edit is invalid."
+    "The name, object ID, metadata or file edit is invalid."
 
 primitive MissingObject
   """
@@ -95,6 +96,16 @@ primitive Rejected
     A diagnostic without server data.
     """
     "The server rejected the push."
+
+primitive FetchRejected
+  """
+  The upload service returned an explicit error instead of a pack.
+  """
+  fun string(): String =>
+    """
+    A diagnostic without server data.
+    """
+    "The server rejected the fetch."
 
 primitive UnknownOutcome
   """

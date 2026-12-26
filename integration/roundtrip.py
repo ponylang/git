@@ -254,6 +254,34 @@ def exercise(directory, program):
     assert git("show", pages + ":api/style.css") == css
     assert git("show", pages + ":" + target) == html
     assert git("rev-parse", main) == plain
+    pinned = competing.strip()
+    git("tag", "-a", "-m", "Temporary", "temporary", pinned)
+    advertise("upload-pack", "upload.refs")
+    ad = (directory / "upload.refs").read_bytes()
+    assert ad.count(pinned) == 1 and pinned + b" refs/tags/temporary^{}" in ad
+    want = run("pin-want", pinned)
+    assert b"want " + pinned + b" " in want and b"deepen 1\n" in want
+    pack = git("upload-pack", "--stateless-rpc", ".", data=want)
+    (directory / "response").write_bytes(pack)
+    assert run("pin-info", pinned) == pinned + b" " + competing
+    for excess, reason in ((0, b"malformed"), (1, b"Check the operation")):
+        with (directory / "response").open("r+b") as response:
+            response.truncate((72 * 1024 * 1024) + excess)
+        run("pin-info", pinned, failure=reason)
+    (directory / "response").write_bytes(pack)
+    assert run("pin-read", pinned, "docs/other") == b"concurrent"
+    run("pin-read", pinned, "docs/new", failure=b"The path does not exist")
+    git("tag", "-d", "temporary")
+    assert run("pin-read", pinned, "docs/other") == b"concurrent"
+    advertise("upload-pack", "upload.refs")
+    assert pinned not in (directory / "upload.refs").read_bytes()
+    assert not run("pin-want", pinned, failure=b"Unsupported capability")
+    upload = ("-c", "uploadpack.allowReachableSHA1InWant=true",
+              "upload-pack", "--stateless-rpc")
+    (directory / "upload.refs").write_bytes(git(*upload, "--advertise-refs", "."))
+    assert run("pin-want", pinned) == want
+    (directory / "response").write_bytes(git(*upload, ".", data=want))
+    assert run("pin-read", pinned, "docs/other") == b"concurrent"
     git("tag", "docs", pages)
     advertise("upload-pack", "upload.refs")
     request = run("want-all")

@@ -20,9 +20,9 @@ actor Main
           } val)
         return
       end
-      let path = args(4)?
-      server.fetch(
-        args(3)?,
+      let pin = args(3)? == "--commit"
+      let path = if pin then args(5)? else args(4)? end
+      let done =
         {(result: (git.Snapshot | https.Failure)) =>
           let data =
             match \exhaustive\ result
@@ -36,9 +36,13 @@ actor Main
             env.exitcode(1)
           end
         } val
-        where depth = 1)
+      if pin then
+        server.fetch_commit(args(4)?, done)
+      else
+        server.fetch(args(3)?, done where depth = 1)
+      end
     else
-      env.err.print("Check the host, repository path, ref, file and TLS setup.")
+      env.err.print("Check the host, repo, ref or ID, file and TLS setup.")
       env.exitcode(1)
     end
 
