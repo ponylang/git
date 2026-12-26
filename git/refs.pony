@@ -13,6 +13,11 @@ class val ObjectId is Equatable[ObjectId]
     hex = text.lower()
     for c in hex.values() do _Hex.nibble(c)? end
 
+  new val _pin(text: String) ? =>
+    if (text.size() != 40) or (text == _Names.zero()) then error end
+    for c in text.values() do _Hex.nibble(c)? end
+    hex = text.clone()
+
   fun eq(that: ObjectId): Bool =>
     """
     True when both IDs name the same object.
@@ -107,6 +112,21 @@ class val _Advertisement
     end
     for target in _peeled.values() do
       if target == id then return true end
+    end
+    false
+
+  fun permits_all(ids: Array[ObjectId] val): Bool =>
+    if caps.contains("allow-reachable-sha1-in-want") then return true end
+    // An advertisement can contain 100,000 refs. Avoid one scan per ID.
+    let needed = Set[String]
+    for id in ids.values() do needed.set(id.hex) end
+    for tip in refs.values() do
+      if needed.contains(tip.hex) then needed.unset(tip.hex) end
+      if needed.size() == 0 then return true end
+    end
+    for target in _peeled.values() do
+      if needed.contains(target.hex) then needed.unset(target.hex) end
+      if needed.size() == 0 then return true end
     end
     false
 
@@ -232,12 +252,34 @@ class val Remote
     A positive depth requires shallow support. Zero requests the full
     history. The snapshot has no branch.
     """
-    if (hex.size() != 40) or (hex == _Names.zero()) then
-      return InvalidRequest
-    end
-    let id =
-      try ObjectId._create(_Hex.decode(hex)?) else return InvalidRequest end
+    let id = try ObjectId._pin(hex)? else return InvalidRequest end
     _fetch(None, id, depth)
+
+  fun fetch_commits(ids: Array[String] box, depth: U16 = 1)
+    : (FetchCommits | InvalidRequest | Unsupported)
+  =>
+    """
+    Request 1 through 2,048 exact commits in one pack. Supply full
+    lowercase IDs as for fetch_commit. Repeated IDs count toward the
+    limit but appear only once in the request. Return InvalidRequest
+    for a bad count or ID before checking server capabilities.
+    Depth zero requests all history. Positive depths require shallow
+    support. Use depth two for first-parent comparisons.
+    """
+    if (ids.size() == 0) or (ids.size() > 2048) then return InvalidRequest end
+    let pins: Array[ObjectId] val =
+      try
+        let checked = recover iso Array[ObjectId](ids.size()) end
+        for hex in ids.values() do checked.push(ObjectId._pin(hex)?) end
+        consume checked
+      else
+        return InvalidRequest
+      end
+    if (depth > 0) and not _ad.caps.contains("shallow") then
+      return Unsupported
+    end
+    if not _ad.permits_all(pins) then return Unsupported end
+    FetchCommits._create(pins, _ad.caps, depth)
 
   fun _fetch(name: (String | None), id: ObjectId, depth: U16)
     : (Fetch | Unsupported)

@@ -162,6 +162,40 @@ class val Server
       } val,
       done)
 
+  fun val fetch_commits(
+    ids: Array[String] val,
+    done: {((Array[git.Snapshot] val | Failure))} val,
+    depth: U16 = 1)
+  =>
+    """
+    Fetch 1 through 2,048 exact commits. The callback receives detached
+    snapshots in input order, including repeats, or one failure.
+    Each snapshot retains the shared object store.
+    Use depth two for first-parent comparisons or zero for full history.
+    After discovery, a bad count, invalid ID or missing capability
+    prevents the upload request. Errors give no partial result.
+    """
+    discover(
+      {(result: (git.Remote | Failure))(server = this, callback = done) =>
+        match \exhaustive\ result
+        | let remote: git.Remote =>
+          match \exhaustive\ remote.fetch_commits(ids, depth)
+          | let batch: git.FetchCommits =>
+            server._request(
+              "git-upload-pack",
+              batch.body,
+              {(reply: (String | Failure)) =>
+                match \exhaustive\ reply
+                | let body: String => callback(batch.finish(body))
+                | let err: Failure => callback(err)
+                end
+              } val)
+          | let err: git.GitError => callback(err)
+          end
+        | let err: Failure => callback(err)
+        end
+      } val)
+
   fun val _fetch(
     select: {(git.Remote): (git.Fetch | git.GitError)} val,
     done: {((git.Snapshot | Failure))} val)

@@ -58,9 +58,12 @@ def test(root, program, retry_program):
 
     pin_modes = {"pin": 1, "pin-full": 0, "added": 2, "added-one": 1}
 
+    batch_modes = {"batch": 1, "batch-full": 0, "--added": 2}
+    batch_ids = []
+
     def rpc(service, *args, data=b""):
         opts = []
-        if mode in pin_modes and case != "no-support":
+        if (mode in pin_modes or mode in batch_modes) and case != "no-support":
             opts = ["-c", "uploadpack.allowReachableSHA1InWant=true"]
         if case == "no-atomic" and service == "git-receive-pack":
             opts = ["-c", "receive.advertiseAtomic=false"]
@@ -128,15 +131,28 @@ def test(root, program, retry_program):
                     self.send_error(503)
                     return
             else:
-                if mode in pin_modes:
+                if mode in pin_modes or mode in batch_modes:
+                    if mode in pin_modes:
+                        ids, level = [pin], pin_modes[mode]
+                    else:
+                        ids, level = list(dict.fromkeys(batch_ids)), batch_modes[mode]
                     options = b" ofs-delta no-progress"
                     depth = b""
-                    if pin_modes[mode]:
+                    if level:
                         options += b" shallow"
-                        depth = b"000ddeepen %d\n" % pin_modes[mode]
-                    line = b"want " + pin + options + b"\n"
-                    want = b"%04x" % (4 + len(line)) + line + depth + b"00000009done\n"
+                        depth = b"000ddeepen %d\n" % level
+                    wants = []
+                    for oid in ids:
+                        line = b"want " + oid + options + b"\n"
+                        wants.append(b"%04x" % (4 + len(line)) + line)
+                        options = b""
+                    end = depth + b"00000009done\n"
+                    want = b"".join(wants) + end
                     assert data == want, (data, want)
+                    if case == "too-shallow":
+                        data = data.replace(b"deepen 2", b"deepen 1")
+                    if case == "subset":
+                        data = wants[0] + end
                 if case == "refused":
                     result = b"0010ERR withheld"
                 else:
@@ -275,6 +291,113 @@ def test(root, program, retry_program):
             assert git("show", "HEAD:VERSION") == before + (b"!" if applied else b"")
             print("Verified", scenario, action, flush=True)
 
+        def batch_tests():
+
+            def run(scenario, action, commits, expected, count=2, failure=None, args=None):
+                nonlocal case, mode, batch_ids
+                case, mode, batch_ids = scenario, action, commits
+                requests.clear()
+                before = git("show-ref", "--head")
+                result = subprocess.run(
+                    [program, action, port, "5000", cert,
+                     *(args if args is not None else commits), "--ponymaxthreads=1"],
+                    env=env, cwd=root, timeout=60, capture_output=True,
+                )
+                assert result.returncode == int(failure is not None), (
+                    scenario, action, result.returncode, result.stderr
+                )
+                assert result.stdout == expected, (
+                    scenario, action, len(result.stdout), result.stdout[:128],
+                    len(expected), expected[:128], result.stderr
+                )
+                if failure is not None:
+                    assert result.stderr == failure + b"\n", result.stderr
+                assert b"withheld" not in result.stderr
+                exchange = [("GET", "/a/r.git/info/refs?service=git-upload-pack"),
+                            ("POST", "/a/r.git/git-upload-pack")]
+                assert requests == exchange[:count], (scenario, action, requests)
+                assert before == git("show-ref", "--head")
+                print("Verified", scenario, action, len(commits), len(expected), flush=True)
+
+            def commit(tree, *parents):
+                args = [part for parent in parents for part in ("-p", parent)]
+                return git("commit-tree", tree.strip(), *args, data=b"Test").strip()
+
+            blob = git("hash-object", "-w", "--stdin", data=b"Batch").strip()
+
+            def leaf(name):
+                return b"100644 blob " + blob + b"\t" + name + b"\0"
+
+            def folder(name):
+                return b"040000 tree " + sub + b"\t" + name + b"\0"
+
+            sub = git("mktree", "-z", data=leaf(b"new\n\xff")).strip()
+            name = b"--ponynoscale"
+            initial = commit(git("mktree", "-z", data=leaf(name)))
+            left = commit(git("mktree", "-z", data=leaf(b"left")), initial)
+            right_tree = git("mktree", "-z", data=folder(name) + folder(name + b"2"))
+            right = commit(right_tree, initial)
+            merged = commit(right_tree, left, right)
+            git("update-ref", "refs/heads/event", merged)
+            ids = [merged, initial, right, merged]
+            lines = b"".join(oid + b"\n" for oid in ids)
+            run("normal", "batch", ids, lines)
+            run("normal", "batch-full", ids, lines)
+            run("normal", "batch", [], bad_id + b"\n", 1)
+            run("raw", "batch", [b"bad"], invalid + b"\n", 1)
+            run("normal", "batch", [merged, b"bad"], bad_id + b"\n", 1)
+            run("no-support", "batch", ids, missing + b"\n", 1)
+            run("refused", "batch", ids, b"The server rejected the fetch.\n")
+            run("bad-pack", "batch", ids, invalid + b"\n")
+            run("307", "batch", ids, b"HTTP 307\n", 1)
+            run("post-status", "batch", ids, b"HTTP 503\n")
+            run("post-type", "batch", ids, error + b"\n")
+            absent = b"A required Git object is missing."
+            run("subset", "batch", [initial, merged], absent + b"\n")
+
+            def group(oid, directory):
+                parents = git("rev-list", "-1", "--parents", oid).split()[1:]
+                base = parents[:1] or ["--root"]
+                raw = git("diff-tree", "--name-only", "--no-commit-id", "-r",
+                          "--no-renames", "--diff-filter=A", "-z", *base, oid)
+                return b"".join(
+                    path + b"\0" for path in raw.split(b"\0") if path
+                    and (not directory or path.startswith(directory + b"/"))
+                ) + b"\0"
+
+            def added(commits, directory=b"", scenario="normal", failure=None):
+                args = [b"dir=" + directory, *(b"id=" + oid for oid in commits)]
+                expected = b""
+                if failure is None:
+                    groups = {oid: group(oid, directory) for oid in set(commits)}
+                    expected = b"".join(groups[oid] for oid in commits)
+                run(scenario, "--added", commits, expected, failure=failure, args=args)
+
+            usage = b"Expected dir=DIR and 1 through 2048 id=HEX arguments."
+            for args in ([], [b"dir="], [b"dir=", merged], [name, b"id=" + merged]):
+                run("usage", "--added", [], b"", 0, usage, args)
+            run("usage", "--added", [], b"", 0, usage, [b"other", b"id=" + merged])
+            too_many = [b"dir="] + [b"id=" + initial] * 2049
+            run("usage", "--added", [], b"", 0, usage, too_many)
+            added([initial] * 2048)
+            added([merged], scenario="refused", failure=b"The server rejected the fetch.")
+            added(ids)
+            added(ids, name)
+            added([initial, merged])
+            added([initial, merged], scenario="too-shallow", failure=absent)
+            paths = [b"%03d" % i + b"x" * 252 for i in range(512)]
+            paths[-1] = paths[-1][:-1]
+            wide_tree = git("mktree", "-z", data=b"".join(map(leaf, paths)))
+            wide = commit(wide_tree)
+            unchanged = commit(wide_tree, wide)
+            git("update-ref", "refs/heads/event", unchanged)
+            assert len(group(wide, b"")) * 128 == 16 * 1024 * 1024
+            added([wide] * 128)
+            for extra in (unchanged, wide):
+                added(([wide] * 128) + [extra],
+                      failure=b"Cannot collect added paths within 16 MiB.")
+            git("update-ref", "-d", "refs/heads/event")
+
         def atomic(scenario, expected, applied):
             nonlocal case, mode
             case, mode = scenario, "atomic"
@@ -399,7 +522,7 @@ def test(root, program, retry_program):
             check("post-status", "all", b"HTTP 503", 2)
             pin = git("rev-parse", "refs/tags/base").strip()
             git("tag", "-d", "base")
-            bad_id = b"The name, object ID, metadata or file edit is invalid."
+            bad_id = b"The name, object ID, ID count, metadata or file edit is invalid."
             missing = b"Unsupported capability, object type or format."
             check("normal", "pin", pin + b" 1", 2, pin)
             check("normal", "pin-full", pin + b" 1", 2, pin)
@@ -420,6 +543,7 @@ def test(root, program, retry_program):
             check("normal", "added", b".release-notes/new.md", 2, pin)
             check("normal", "added-one", b"A required Git object is missing.", 2, pin)
             git("update-ref", "-d", "refs/heads/event")
+            batch_tests()
             check("normal", "read", b"full 2", 3)
             check("chunked", "read", b"full 2", 3)
             check("normal", "shallow", b"A required Git object is missing.", 3)

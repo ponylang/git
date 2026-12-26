@@ -51,13 +51,23 @@ The default depth is one. Use `where depth = 0` for all available history. Posit
 
 The client discovers refs first. `Remote.fetch_commit` returns `InvalidRequest` for a malformed or all-zero ID. For an ID absent from the advertised refs and peeled tag targets, the client requires `allow-reachable-sha1-in-want`. If a required capability is missing, `Remote.fetch_commit` returns `Unsupported`. In both error cases the HTTPS callback receives the error without a POST. The client never substitutes a branch tip.
 
-Handle `FetchRejected` in exhaustive matches on `GitError` and `https.Failure`. `Fetch.finish`, `FetchAll.finish` and `FetchAll.finish_bundle` return this error if the upload response contains only one Git error packet with a message. If the server advertises shallow boundaries, `finish_bundle` returns `Unsupported` first. `FetchRejected` omits the server's text. HTTP errors remain separate.
+Handle `FetchRejected` in exhaustive matches on `GitError` and `https.Failure`. `Fetch.finish`, `FetchCommits.finish`, `FetchAll.finish` and `FetchAll.finish_bundle` return this error if the upload response contains only one Git error packet with a message. If the server advertises shallow boundaries, `finish_bundle` returns `Unsupported` first. `FetchRejected` omits the server's text. HTTP errors remain separate.
 
 With the [update example](examples/update/), save the advertisement as `upload.refs`. Run `pin-want HEX` to write the request to standard output on Unix. Send the bytes to the [upload service](#using-another-http-client) and save the response as `response` (up to 72 MiB). Run `pin-info HEX` to print both IDs or `pin-read HEX PATH` to read a file.
 
+### Fetching several commits
+
+For a push event, call `server.fetch_commits(ids, done where depth = 2)`. Pass an `Array[String] val` of 1 through 2,048 commit IDs. Skip empty events. Check that the event contains all the commits you need. The library only requests the IDs you supply and their history up to the requested depth.
+
+The same ID, capability and depth rules apply as for [one commit](#fetching-an-exact-commit). After discovery the client requests each distinct ID once in a single POST. Repeats count toward the limit. The callback receives an `Array[git.Snapshot] val` in input order, including repeats, or one `https.Failure`. A missing requested commit or root tree fails the batch. A missing parent can still fail a later comparison.
+
+Each snapshot retains the entire shared pack's decoded objects. The [pack limits](#limits) apply to the whole batch. Each call to `additions` has its own limits. Process one snapshot per actor behavior. Use smaller batches to limit work and memory.
+
+On Unix, run `fetch HOST /OWNER/REPO.git --added dir=.release-notes id=HEX id=HEX` with the [fetch example](examples/fetch/). Use `dir=` for all paths. This output includes links and submodules. Use `Snapshot.additions` directly if you need the modes. Check the arguments before launch because the Pony runtime consumes its own switches. Capture standard output as raw bytes and keep it out of CI logs. For each commit the example writes each added path followed by a NUL byte, then one extra NUL byte. An empty group has just one NUL byte. The example buffers up to 16 MiB including separators. Require exit status zero and one complete group per ID with no trailing data. A write failure can truncate the output even on success.
+
 ### Finding paths added by a commit
 
-For each commit in a push event, call `server.fetch_commit(hex, done where depth = 2)`. On success, send the snapshot to your actor and call `snapshot.additions(".release-notes")`. The result contains full paths under that directory, including nested files. Omit the directory to search the whole tree.
+For one commit, call `server.fetch_commit(hex, done where depth = 2)`. On success, send the snapshot to your actor and call `snapshot.additions(".release-notes")`. The result contains full paths under that directory, including nested files. Omit the directory to search the whole tree.
 
 ```pony
 use git = "git"
@@ -161,6 +171,8 @@ Use Git Smart HTTP protocol v0. Keep all requests on the same trusted repository
 3. Use `Snapshot.file` and `Snapshot.entries` to inspect the commit. To read several files from a listing, pass each file entry directly to `Snapshot.blob`. On Linux, `Snapshot.export_to` writes a fresh directory. Choose a case-sensitive filesystem under a private, trusted parent. Export rejects symlinks, submodules and names that contain backslashes.
 4. Prepare an `Update` or [`AtomicTags`](#publishing-a-version-tag).
 5. GET `info/refs?service=git-receive-pack` and pass the body to `Update.push` or `AtomicTags.push`. POST `Push.body` to `git-receive-pack`. Pass the response to `Push.finish`. Only `None` confirms success.
+
+For several commit IDs, call `Remote.fetch_commits(ids, depth)` in step 2. POST `FetchCommits.body` and pass the response to `FetchCommits.finish`.
 
 For the combined fetch, call `Remote.fetch_all()` in step 2. Send `FetchAll.body` and pass the response to either `FetchAll.finish` for a repository or `FetchAll.finish_bundle` to also keep a bundle. For a server with shallow boundaries, save the advertisement and upload response together and use `FetchAll.finish`. If you saved an advertisement and response from an earlier combined fetch, call `Discover.upload`, `Remote.fetch_all` and `FetchAll.finish_bundle` with the saved data. A tag that names a blob appears in `Repository.refs`. Opening that tag as a commit returns `Unsupported`.
 

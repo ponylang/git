@@ -33,6 +33,27 @@ actor Main
           credentials,
           args(3)?.u64()?,
           roots)?
+      if mode == "--added" then
+        fetch.AddedPaths(env, server, 5)
+        return
+      end
+      if (mode == "batch") or (mode == "batch-full") then
+        let ids: Array[String] val = recover val args.slice(5) end
+        let done =
+          {(result: (Array[git.Snapshot] val | https.Failure)) =>
+            match \exhaustive\ result
+            | let views: Array[git.Snapshot] val =>
+              for view in views.values() do env.out.print(view.commit.hex) end
+            | let err: https.Failure => env.out.print(err.string())
+            end
+          } val
+        if mode == "batch" then
+          server.fetch_commits(ids, done)
+        else
+          server.fetch_commits(ids, done, 0)
+        end
+        return
+      end
       if (mode == "added") or (mode == "added-one") then
         server.fetch_commit(
           args(5)?,

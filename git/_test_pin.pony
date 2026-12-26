@@ -173,6 +173,7 @@ class \nodoc\ iso _TestUploadRejection is UnitTest
     let ad = _Packet(id + " HEAD\x00shallow\n")
     let remote = Discover.upload(ad + "0000") as Remote
     let pin = remote.fetch_commit(id) as Fetch
+    let batch = remote.fetch_commits([id]) as FetchCommits
     let named = remote.fetch("HEAD") as Fetch
     let all = remote.fetch_all() as FetchAll
     let boundary = _Packet("shallow " + id + "\n")
@@ -181,6 +182,7 @@ class \nodoc\ iso _TestUploadRejection is UnitTest
     for detail in ["ERR withheld"; "ERR withheld\n"].values() do
       let packet: String = _Packet(detail)
       h.assert_true(pin.finish(packet) is FetchRejected)
+      h.assert_true(batch.finish(packet) is FetchRejected)
       h.assert_true(named.finish(packet) is FetchRejected)
       h.assert_true(all.finish(packet) is FetchRejected)
       h.assert_true(all.finish_bundle(packet) is FetchRejected)
@@ -193,6 +195,7 @@ class \nodoc\ iso _TestUploadRejection is UnitTest
         ].values()
       do
         h.assert_true(pin.finish(bad) is InvalidData)
+        h.assert_true(batch.finish(bad) is InvalidData)
         h.assert_true(named.finish(bad) is InvalidData)
         h.assert_true(all.finish(bad) is InvalidData)
         h.assert_true(all.finish_bundle(bad) is InvalidData)

@@ -24,6 +24,10 @@ actor Main
           } val)
         return
       end
+      if args(3)? == "--added" then
+        AddedPaths(env, server, 4)
+        return
+      end
       let pin = args(3)? == "--commit"
       let path = if pin then args(5)? else args(4)? end
       let done =
