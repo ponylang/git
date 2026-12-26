@@ -276,6 +276,8 @@ class val Snapshot
     clears the branch contents. Use distinct paths without file and
     directory conflicts. Supply a nonempty message without NUL bytes and
     include any final newline. Return NoChanges for an identical tree.
+    The pack can omit blobs for files in the parent tree. All input files
+    still count toward the edit limit.
     """
     if not _branch() then return InvalidRequest end
     _Commit(

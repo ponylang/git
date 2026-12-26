@@ -106,7 +106,9 @@ Use a dedicated branch. On the first deployment, call `CreateBranch`. On later d
 
 **Replacement removes every omitted path.** An empty array clears the site. All output files have mode 100644. This operation can replace directories with files and files with directories. Use `Snapshot.edit` to keep other files and existing executable bits.
 
-When the site changes, the push request includes every distinct blob, including unchanged assets. For a later depth-one fetch, allow room in the [reader limits](#limits) for the commit, all trees and all distinct blobs. Even a single tree with 100,000 distinct blobs exceeds the 100,000-object limit.
+When the site changes, the writer can omit blobs that the parent commit already uses for regular or executable files. A file can move to a different path and still use the same blob. The writer checks up to 8 MiB of parent trees, 100,000 entries and 64 levels. If the scan reaches a limit or cannot read a tree, the writer includes all blobs it could not confirm. The input limits still apply to all files.
+
+For a later depth-one fetch, allow room in the [reader limits](#limits) for the commit, all trees and all distinct blobs. Even a single tree with 100,000 distinct blobs exceeds the 100,000-object limit.
 
 If another publisher wins the race, check the latest deployment before publishing again. A newer build may already be live.
 
