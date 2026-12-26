@@ -353,6 +353,8 @@ Check these server conditions before use. Discovery alone cannot confirm them.
 
 Only `done(None)` confirms success. A mixed reply gives `UnknownOutcome`. Either ref may have changed. After `UnknownOutcome`, check both names in one new discovery. Look for `proposal.created_id` at `proposal.created_name` and the absence of `proposal.deleted.name`. The server can still be processing the push. Do not retry automatically.
 
+The update example uses the part after `refs/tags/` in the annotation. Both `annotate` and `atomic` write `Version v1` followed by a newline for `refs/tags/v1`. Use `refs/tags/0.8.1` for `Version 0.8.1`. Use the same binary to prepare and check a push. The annotation affects the tag ID.
+
 The [update example](examples/update/) reads saved messages. Save the initial upload advertisement as `old.refs`. Fetch the target branch with `shallow-want` and keep its `upload.refs` and `response`. Save the receive advertisement as `receive.refs`. Run `update shallow-atomic refs/heads/main refs/tags/v1 refs/tags/release-1` and capture standard output in memory on Unix. On exit 0, keep a copy of the request and send the complete, nonempty output to receive-pack. The first command contains the proposed tag ID in the 40 bytes at offset 45.
 
 Save only that POST's reply as `status`. Keep the inputs and run `update check-shallow-atomic` with the same three arguments. Exit 0 from the check confirms success. If the reply is missing, unreadable or larger than 8 MiB, the check reports an unknown outcome. Inspect both refs. For a full fetch use `want`, `atomic` and `check-atomic` instead.
