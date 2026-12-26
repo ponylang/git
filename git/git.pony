@@ -1,5 +1,8 @@
 """
-Use OpenRepository for a stable local Git directory. Use ReadPack for a
+Use OpenRepository for a stable local Git directory. Use OpenRepository.refs
+for names and IDs alone. Use OpenRepository.snapshot or OpenRepository.at_id
+for a complete local tree without parent history. These methods use pack
+indexes and skip the checksum over the entire pack. Use ReadPack for a
 single self-contained pack and a pinned object ID. For a remote repository,
 start with Discover.upload. Select a ref with Remote.fetch or an exact
 commit ID with Remote.fetch_commit. Pass the server response to Fetch.finish

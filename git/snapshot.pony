@@ -73,10 +73,13 @@ primitive _Tree
 
 primitive _Read
   fun pinned(hex: String, objects: _Objects): (Snapshot | GitError) =>
-    if hex.size() != 40 then return InvalidRequest end
-    try snapshot("", ObjectId._create(_Hex.decode(hex)?), objects)
+    try snapshot("", pin(hex)?, objects)
     else InvalidRequest
     end
+
+  fun pin(hex: String): ObjectId ? =>
+    if hex.size() != 40 then error end
+    ObjectId._create(_Hex.decode(hex)?)
 
   fun header(data: String, key: String, pos: USize = 0): String ? =>
     let start = pos + key.size()
@@ -87,21 +90,44 @@ primitive _Read
   fun snapshot(name: String, id: ObjectId, objects: _Objects, peel: Bool = true)
     : (Snapshot | GitError)
   =>
+    match \exhaustive\ target(id, objects, peel)
+    | (let commit: ObjectId, let tree: String) =>
+      Snapshot._create(name, id, commit, tree, objects)
+    | let err: GitError => err
+    end
+
+  fun _get(objects: (_Objects | _IndexedStore), key: String)
+    : (_Object | GitError)
+  =>
+    match \exhaustive\ objects
+    | let map: _Objects => try map(key)? else MissingObject end
+    | let store: _IndexedStore => store.get(key)
+    end
+
+  fun target(id: ObjectId, objects: (_Objects | _IndexedStore), peel: Bool)
+    : ((ObjectId, String) | GitError)
+  =>
     try
       var raw = id._raw()?
       for i in Range[USize].through(0, 32) do
-        if not objects.contains(raw) then return MissingObject end
-        let obj = objects(raw)?
+        let obj =
+          match \exhaustive\ _get(objects, raw)
+          | let result: _Object => result
+          | let err: GitError => return err
+          end
         match obj.kind
         | 4 =>
           if not peel then return Unsupported end
           raw = header(obj.body, "object ")?
         | 1 =>
           let tree = header(obj.body, "tree ")?
-          if not objects.contains(tree) then return MissingObject end
-          if objects(tree)?.kind != 2 then return InvalidData end
-          let commit = ObjectId._create(raw)
-          return Snapshot._create(name, id, commit, tree, objects)
+          let root =
+            match \exhaustive\ _get(objects, tree)
+            | let found: _Object => found
+            | let err: GitError => return err
+            end
+          if root.kind != 2 then return InvalidData end
+          return (ObjectId._create(raw), root.id)
         else return Unsupported
         end
       end

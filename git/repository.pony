@@ -34,6 +34,46 @@ primitive OpenRepository
     """
     _Local(dir).refs()
 
+  fun snapshot(dir: FilePath, name: String): (Snapshot | GitError) =>
+    """
+    Open one complete tree from HEAD or a full ref name. Supply a
+    stable, trusted Git directory as for apply. Also grant FileSeek.
+    Only explicit branch names permit edits.
+
+    Read loose objects and selected records from v2 packs with v2
+    indexes and ordinary offsets. Check the indexes, selected records
+    and delta bases. Skip the checksum over the entire pack. A missing
+    blob anywhere in the tree fails the open. Skip gitlink targets.
+    The snapshot omits parent history.
+    """
+    _select(dir, name)
+
+  fun at_id(dir: FilePath, hex: String): (Snapshot | GitError) =>
+    """
+    Open one complete tree by a full lowercase commit or annotated tag
+    ID. Use the same directory, rights and limits as snapshot. Skip ref
+    discovery. The result has no branch name or parent history.
+    """
+    try _select(dir, _Read.pin(hex)?) else InvalidRequest end
+
+  fun _select(dir: FilePath, target: (String | ObjectId))
+    : (Snapshot | GitError)
+  =>
+    let result: ((ObjectId, ObjectId, String, _Objects) | GitError) =
+      recover val _Local(dir).select(target) end
+    match \exhaustive\ result
+    | (let id: ObjectId, let commit: ObjectId, let tree: String,
+      let objects: _Objects)
+    =>
+      let name =
+        match target
+        | let n: String => n
+        else ""
+        end
+      Snapshot._create(name, id, commit, tree, objects)
+    | let err: GitError => err
+    end
+
 class val Repository
   """
   Refs and objects from a local directory, a fetch or a bundle.
@@ -87,11 +127,14 @@ class _Local
   fun ref refs()
     : (Map[String, ObjectId] val | InvalidRequest | ReadFailed | InvalidData)
   =>
-    if _dir.path.contains("\x00") then return InvalidRequest end
-    let caps = _dir.caps
-    if not (caps(FileRead) and caps(FileStat) and caps(FileLookup)) then
-      return ReadFailed
+    match _access()
+    | let err: (InvalidRequest | ReadFailed) => return err
     end
+    _read_refs()
+
+  fun ref _read_refs()
+    : (Map[String, ObjectId] val | InvalidRequest | ReadFailed | InvalidData)
+  =>
     try
       let top = _list(_dir)?
       if not top.contains("HEAD") then return InvalidData end
@@ -107,6 +150,55 @@ class _Local
       _failure
     end
 
+  fun _access(): (None | InvalidRequest | ReadFailed) =>
+    if _dir.path.contains("\x00") then return InvalidRequest end
+    let caps = _dir.caps
+    if not (caps(FileRead) and caps(FileStat) and caps(FileLookup)) then
+      return ReadFailed
+    end
+    None
+
+  fun ref select(target: (String | ObjectId))
+    : ((ObjectId, ObjectId, String, Map[String, _Object]) | GitError)
+  =>
+    match _access()
+    | let err: (InvalidRequest | ReadFailed) => return err
+    end
+    if not _dir.caps(FileSeek) then return ReadFailed end
+    let tip =
+      match \exhaustive\ target
+      | let id: ObjectId =>
+        // Pins skip the root listing that rejects symlinks.
+        try
+          if FileInfo(_dir)?.symlink then return ReadFailed end
+        else
+          return ReadFailed
+        end
+        id
+      | let name: String =>
+        match \exhaustive\ _read_refs()
+        | let names: Map[String, ObjectId] val =>
+          try names(name)? else return MissingRef end
+        | let err: GitError => return err
+        end
+      end
+    try
+      let dir = _dir.join("objects")?
+      let items = _list(dir)?
+      let store = _IndexedStore(this, dir, items)
+      match \exhaustive\ store.load(tip)
+      | (let commit: ObjectId, let root: String,
+        let objects: Map[String, _Object])
+      =>
+        (tip, commit, root, objects)
+      | let err: GitError => err
+      end
+    else
+      _failure
+    end
+
+  fun failure(): (ReadFailed | InvalidData) => _failure
+
   fun ref _list(dir: FilePath): Set[String] ? =>
     _failure = ReadFailed
     if FileInfo(dir)?.symlink then error end
@@ -117,7 +209,7 @@ class _Local
     _entries = _entries -? items.size()
     Set[String] .> union(items.values())
 
-  fun ref _read(path: FilePath, limit: USize): String ? =>
+  fun ref _open(path: FilePath, limit: USize = -1): (File, USize) ? =>
     _failure = ReadFailed
     let info = FileInfo(path)?
     if not info.file or info.symlink then error end
@@ -126,11 +218,16 @@ class _Local
       error
     end
     let file = OpenFile(path) as File
+    _failure = InvalidData
+    (file, info.size)
+
+  fun ref _read(path: FilePath, limit: USize): String ? =>
+    (let file, let size) = _open(path, limit)?
+    _failure = ReadFailed
     // read_string(0) can set FileEOF for an empty file.
-    let data: String =
-      if info.size == 0 then "" else file.read_string(info.size) end
+    let data: String = if size == 0 then "" else file.read_string(size) end
     file.dispose()
-    if (file.errno() isnt FileOK) or (data.size() != info.size) then error end
+    if (file.errno() isnt FileOK) or (data.size() != size) then error end
     _failure = InvalidData
     data
 

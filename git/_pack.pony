@@ -74,12 +74,14 @@ class _Cursor
     n
 
 primitive _Delta
+  fun max_depth(): USize => 64
+
   fun apply(base: _Object, code: String, limit: USize): _Object ? =>
     let input = _Cursor(code)
     if input.size(input.byte()?)? != base.body.size() then error end
     let size = input.size(input.byte()?)?
-    if (size > limit) or (base.depth >= 64) then error end
-    let out = recover iso String end
+    if (size > limit) or (base.depth >= max_depth()) then error end
+    let out = recover iso String(size) end
     var left = size
     while input.pos < code.size() do
       let op = input.byte()?
@@ -141,6 +143,33 @@ class _Budget
     encoded = encoded -? n
     objects = objects -? count
 
+primitive _PackEntry
+  // For an indexed read the cursor starts at zero, but an OFS delta
+  // measures the distance from the record's absolute pack offset.
+  fun apply(input: _Cursor, pos: USize, budget: _Budget)
+    : (_Object | _Pending) ?
+  =>
+    let first = input.byte()?
+    let size = input.size(first, 4)?
+    let kind = (first >> 4) and 7
+    if (size > budget.decoded) or (kind == 0) or (kind == 5) then error end
+    let key: (USize | String) =
+      match kind
+      | 6 => pos -? input.distance()?
+      | 7 => input.take(20)?
+      else USize(0)
+      end
+    (let body, let stop) =
+      budget.streams.inflate(input.data, input.pos, size where exact = true)?
+    input.pos = stop
+    budget.decoded = budget.decoded - size
+    if kind < 5 then _Object(kind.u8(), body)? else _Pending(pos, key, body) end
+
+  fun expand(base: _Object, delta: _Pending, budget: _Budget): _Object ? =>
+    let obj = _Delta(base, delta.code, budget.decoded)?
+    budget.decoded = budget.decoded - obj.body.size()
+    obj
+
 class _Pack
   """
   A pack must supply all its own bases. REF_DELTA can name an object that
@@ -167,25 +196,9 @@ class _Pack
     let pending: Array[_Pending] = Array[_Pending]
     for i in Range[USize].till(0, count) do
       let pos = input.pos
-      let first = input.byte()?
-      let size = input.size(first, 4)?
-      let kind = (first >> 4) and 7
-      if (size > _budget.decoded) or (kind == 0) or (kind == 5) then error end
-      let key: (USize | String) =
-        match kind
-        | 6 => pos -? input.distance()?
-        | 7 => input.take(20)?
-        else USize(0)
-        end
-      (let body, let stop) =
-        _budget.streams.inflate(input.data, input.pos, size)?
-      input.pos = stop
-      if body.size() != size then error end
-      _budget.decoded = _budget.decoded - size
-      if kind < 5 then
-        _add(pos, _Object(kind.u8(), body)?)?
-      else
-        pending.push(_Pending(pos, key, body))
+      match \exhaustive\ _PackEntry(input, pos, _budget)?
+      | let obj: _Object => _add(pos, obj)?
+      | let delta: _Pending => pending.push(delta)
       end
     end
     if input.pos != end_pos then error end
@@ -203,9 +216,7 @@ class _Pack
             kept = kept + 1
             continue
           end
-        let obj = _Delta(base, entry.code, _budget.decoded)?
-        _budget.decoded = _budget.decoded - obj.body.size()
-        _add(entry.offset, obj)?
+        _add(entry.offset, _PackEntry.expand(base, entry, _budget)?)?
       end
       if kept == pending.size() then error end
       pending.truncate(kept)

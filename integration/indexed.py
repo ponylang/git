@@ -1,0 +1,356 @@
+"""Compare indexed reads with Git and exercise exact pack record boundaries."""
+
+from hashlib import sha1
+import struct
+import subprocess
+import zlib
+
+BAD = b"malformed"
+MISSING = b"object is missing"
+UNSUPPORTED = b"Unsupported"
+IO = b"Cannot read"
+
+
+def word(value):
+    return struct.pack(">I", value)
+
+
+def digest(data):
+    return sha1(data).digest()
+
+
+def raw(kind, body):
+    return kind + b" %d\0" % len(body) + body
+
+
+def blob(body):
+    return digest(raw(b"blob", body))
+
+
+def record(kind, data, base=b""):
+    n = len(data)
+    byte = (kind << 4) | (n & 15)
+    n >>= 4
+    result = bytearray()
+    while n:
+        result.append(byte | 128)
+        byte = n & 127
+        n >>= 7
+    return bytes(result) + bytes([byte]) + base + zlib.compress(data)
+
+
+def pack(records):
+    """Each pair gives the expected raw ID and the encoded record."""
+    body = bytearray(b"PACK" + word(2) + word(len(records)))
+    rows = []
+    for oid, data in records:
+        rows.append((oid, zlib.crc32(data), len(body)))
+        body.extend(data)
+    trailer = digest(body)
+    rows.sort()
+    fanout = [0] * 256
+    for oid, _, _ in rows:
+        fanout[oid[0]] += 1
+    for i in range(1, 256):
+        fanout[i] += fanout[i - 1]
+    header = b"\xfftOc" + word(2) + struct.pack(">256I", *fanout)
+    ids = b"".join(row[0] for row in rows)
+    checks = b"".join(word(row[1]) for row in rows)
+    offsets = b"".join(word(row[2]) for row in rows)
+    index = header + ids + checks + offsets + trailer
+    return bytes(body) + trailer, index + digest(index)
+
+
+def change(data, pos, replacement):
+    return data[:pos] + replacement + data[pos + len(replacement):]
+
+
+def signed(index):
+    return index[:-20] + digest(index[:-20])
+
+
+class Repository:
+    def __init__(self, path, run):
+        self.path = path
+        self.run = run
+        self.packs = path / "objects/pack"
+        self.packs.mkdir(parents=True)
+        (path / "refs/heads").mkdir(parents=True)
+        (path / "HEAD").write_bytes(b"ref: refs/heads/main\n")
+
+    def loose_path(self, oid):
+        key = oid.hex()
+        return self.path / "objects" / key[:2] / key[2:]
+
+    def loose(self, kind, data):
+        obj = raw(kind, data)
+        oid = digest(obj)
+        path = self.loose_path(oid)
+        path.parent.mkdir(exist_ok=True)
+        path.write_bytes(zlib.compress(obj))
+        return oid
+
+    def select(self, body):
+        tree = self.loose(b"tree", body)
+        commit = self.loose(b"commit", b"tree %b\n\n" % tree.hex().encode())
+        (self.path / "refs/heads/main").write_text(commit.hex() + "\n")
+        return commit
+
+    def install(self, encoded):
+        data, index = encoded
+        path = self.packs / ("pack-" + data[-20:].hex() + ".pack")
+        path.write_bytes(data)
+        path.with_suffix(".idx").write_bytes(index)
+        return path
+
+    def check(self, expected=None, failure=None, pin=None, path=None):
+        command = "indexed" if pin is None else "indexed-pin"
+        result = self.run(command, "HEAD" if pin is None else pin,
+                          path or self.path, "a", failure=failure)
+        assert result == (b"" if failure else expected), (result, expected)
+
+
+def check_index(repo, env):
+    body = b"\0binary\xff"
+    oid = blob(body)
+    repo.select(b"100644 a\0" + oid)
+    encoded = record(3, body)
+    extra = record(3, b"extra")
+    data, index = pack([(oid, encoded), (blob(b"extra"), extra)])
+    path = repo.install((data, index))
+    idx = path.with_suffix(".idx")
+    repo.check(body)
+    subprocess.run(["git", "verify-pack", idx], check=True, env=env, timeout=15)
+    subprocess.run(["git", "index-pack", "--index-version=1", "-o", idx, path],
+                   check=True, env=env, timeout=15, capture_output=True)
+    assert idx.read_bytes()[:4] != b"\xfftOc"
+    repo.check(failure=BAD)
+    idx.unlink()
+    repo.check(failure=BAD)
+
+    ids = index[1032:1072]
+    offsets = 1080
+    assert len(index) == offsets + 8 + 40
+    for malformed in (
+        change(index, 0, b"bad!"),
+        change(index, 8, word(1)),
+        # Assign the first ID to the preceding bucket. Counts stay monotone.
+        change(index, 8 + 4 * (ids[0] - 1), word(1)),
+        change(index, 1028, word(3)),
+        change(index, 1032, ids[20:] + ids[:20]),
+        change(index, 1032, ids[20:]),
+        change(index, offsets, word(12) * 2),
+        change(index, offsets, word(11)),
+        change(index, offsets, word(len(data) - 20)),
+        change(index, len(index) - 40, bytes(20)),
+        index[:offsets] + index[offsets + 1:],
+        index[:offsets] + b"x" + index[offsets:],
+    ):
+        idx.write_bytes(signed(malformed))
+        repo.check(failure=BAD)
+
+    idx.write_bytes(change(index, len(index) - 1, bytes([index[-1] ^ 1])))
+    repo.check(failure=BAD)
+    idx.write_bytes(signed(change(index, 4, word(3))))
+    repo.check(failure=UNSUPPORTED)
+    large = change(index, offsets, word(1 << 31))
+    idx.write_bytes(signed(large[:-40] + struct.pack(">Q", 1 << 31) + large[-40:]))
+    repo.check(failure=UNSUPPORTED)
+    idx.write_bytes(index)
+    for pos, value, error in (
+        (0, b"FAIL", BAD), (4, word(3), UNSUPPORTED), (8, word(1), BAD),
+        (len(data) - 20, bytes(20), BAD),
+    ):
+        path.write_bytes(change(data, pos, value))
+        repo.check(failure=error)
+    # A damaged unrelated record fails the full reader's pack checksum.
+    path.write_bytes(change(data, 12 + len(encoded), b"\0"))
+    repo.check(body)
+    repo.run("local", "HEAD", repo.path, "a", failure=BAD)
+    path.write_bytes(data)
+    # The decoded stream is one byte shorter than the size in the header.
+    wrong = bytes([encoded[0] + 1]) + encoded[1:]
+    bad = repo.install(pack([(oid, wrong)]))
+    path.unlink()
+    idx.unlink()
+    repo.check(failure=BAD)
+    repo.run("local", "HEAD", repo.path, "a", failure=BAD)
+    bad.unlink()
+    bad.with_suffix(".idx").unlink()
+    repo.install((data, index))
+    other = repo.packs / ("pack-" + ("0" * 40) + ".pack")
+    path.rename(other)
+    idx.rename(other.with_suffix(".idx"))
+    repo.check(failure=BAD)
+    other.unlink()
+    repo.loose(b"blob", body)
+    repo.check(body)  # Ignore orphan indexes.
+
+
+def check_deltas(repo, env):
+    # A forward REF delta points to an OFS delta with a two-byte distance.
+    base = bytes(range(160))
+    mid, final = b"123", b"456"
+    full = record(3, base)
+    distance = len(full)
+    assert 128 <= distance < 256
+
+    def ofs(n):
+        return record(6, b"\xa0\x01\x03\x03123", bytes([128, n - 128]))
+
+    def ref(oid):
+        return record(7, b"\x03\x03\x03456", oid)
+
+    rows = [(blob(final), ref(blob(mid))), (blob(base), full),
+            (blob(mid), ofs(distance))]
+    data, index = pack(rows)
+    repo.select(b"100644 a\0" + blob(final))
+    path = repo.install((data, index))
+    idx = path.with_suffix(".idx")
+    subprocess.run(["git", "verify-pack", idx], check=True, env=env, timeout=15)
+    repo.check(final)
+    for row in range(3):
+        pos = 1032 + 60 + (4 * row)
+        idx.write_bytes(signed(change(index, pos, bytes([index[pos] ^ 1]))))
+        repo.check(failure=BAD)
+    idx.unlink()
+    path.unlink()
+    repo.loose(b"blob", mid)
+    repo.install(pack([(blob(mid), record(3, mid))]))
+    repo.loose(b"blob", final)
+    # The literal-only delta would produce the right bytes even if the
+    # reader used an incorrect base or skipped its ID check.
+    for invalid in (
+        rows[:1],  # REF base exists loose and in a different pack only.
+        [rows[0], (blob(mid), ref(blob(final)))],
+        [*rows[:2], (blob(mid), ofs(distance - 1))],
+        [rows[0], (blob(base), record(3, base[::-1])), rows[2]],
+        [(blob(final), rows[0][1] + b"x"), *rows[1:]],
+        [(blob(final), record(3, b"457"))],
+    ):
+        broken = repo.install(pack(invalid))
+        repo.check(failure=BAD)
+        broken.unlink()
+        broken.with_suffix(".idx").unlink()
+
+    # Two packs can offer the same object. Regardless of directory order,
+    # use the first pack by name. A cached base in one cannot stand in
+    # for the same ID in the other.
+    first = next(repo.packs.glob("*.pack"))
+    repo.select(b"100644 a\0" + blob(mid) + b"100644 b\0" + blob(final))
+    for i in range(256):
+        extra = bytes([i])
+        duplicate = pack([*rows, (blob(extra), record(3, extra))])
+        if duplicate[0][-20:].hex() > first.stem[5:]:
+            break
+    else:
+        raise AssertionError("no later pack")
+    later = repo.install(duplicate)
+    repo.check(mid)
+    for name in (later, first):
+        idx = name.with_suffix(".idx")
+        original = idx.read_bytes()
+        n = int.from_bytes(original[1028:1032], "big")
+        row = original[1032:1032 + n * 20].index(blob(mid)) // 20
+        pos = 1032 + n * 20 + row * 4
+        idx.write_bytes(signed(change(original, pos, bytes([original[pos] ^ 1]))))
+        repo.check(failure=BAD)
+        idx.write_bytes(original)
+
+
+def check_depth(repo, env):
+    chain = [bytes([i]) for i in range(66)]
+    rows = [(blob(chain[0]), record(3, chain[0]))]
+    for prev, data in zip(chain, chain[1:]):
+        delta = record(7, b"\1\1\1" + data, blob(prev))
+        rows.append((blob(data), delta))
+    repo.install(pack(rows))
+    for prefix in (b"", b"100644 A\0" + blob(chain[32])):
+        repo.select(prefix + b"100644 a\0" + blob(chain[64]))
+        repo.check(chain[64])
+        repo.select(prefix + b"100644 a\0" + blob(chain[65]))
+        repo.check(failure=BAD)
+
+
+def check_tree(repo, env):
+    body = b"contents"
+    oid = repo.loose(b"blob", body)
+    regular = b"100644 a\0" + oid
+    cid = repo.select(regular)
+    tag = cid
+    for n in range(33):
+        tag = repo.loose(b"tag", b"object %b\n" % tag.hex().encode())
+        if n == 31:
+            repo.check(body, pin=tag.hex())
+    repo.check(failure=BAD, pin=tag.hex())
+    repo.check(failure=UNSUPPORTED, pin=oid.hex())
+    repo.check(failure=MISSING, pin="0" * 40)
+    repo.check(failure=b"edit is invalid", pin="A" * 40)
+    head = repo.path / "HEAD"
+    head.write_bytes(b"ref: refs/heads/unborn\n")
+    repo.check(failure=b"ref is missing")
+    head.write_bytes(b"bad\n")
+    repo.check(failure=BAD)
+    repo.check(body, pin=cid.hex())
+    head.write_text(cid.hex() + "\n")
+    repo.check(body)
+    head.write_bytes(b"ref: refs/heads/main\n")
+    corrupt = repo.loose(b"blob", b"other")
+    repo.loose_path(corrupt).write_bytes(repo.loose_path(oid).read_bytes())
+    repo.check(body)
+    empty = repo.loose(b"tree", b"")
+    bad = repo.loose(b"tree", b"bad")
+    for suffix, failure in (
+        (b"100644 b\0" + corrupt, BAD),
+        (b"100644 b\0" + bytes(20), MISSING),
+        (b"120000 b\0" + bytes(20), MISSING),
+        (b"40000 b\0" + bad, BAD),
+        (b"40000 b\0" + oid, BAD),
+        (b"40000 b\0" + empty + b"100644 c\0" + empty, BAD),
+    ):
+        repo.select(regular + suffix)
+        repo.check(failure=failure)
+    repo.select(b"40000 A\0" + oid + regular)
+    repo.check(failure=BAD)
+    repo.select(regular + b"160000 b\0" + bytes(20))
+    repo.check(body)
+
+
+def check_paths(repo, env):
+    data = b"abc"
+    oid = repo.loose(b"blob", data)
+    cid = repo.select(b"100644 a\0" + oid)
+    loose = repo.loose_path(oid)
+    pack_dir = repo.packs
+    paths = [repo.path, repo.path / "objects", pack_dir, loose.parent, loose]
+    for path in paths:
+        link_check(repo, cid, path, data)
+
+    repo.install(pack([]))
+    for n in range(31):
+        extra = bytes([n])
+        path = repo.install(pack([(blob(extra), record(3, extra))]))
+    repo.check(data)
+    link_check(repo, cid, path, data)
+    link_check(repo, cid, path.with_suffix(".idx"), data)
+    repo.install(pack([(oid, record(3, data))]))
+    repo.check(failure=BAD)
+
+
+def link_check(repo, cid, path, expected):
+    real = path.with_name(path.name + ".saved")
+    path.rename(real)
+    path.symlink_to(real)
+    try:
+        repo.check(failure=IO)
+        repo.check(failure=IO, pin=cid.hex())
+    finally:
+        path.unlink()
+        real.rename(path)
+    repo.check(expected)
+
+
+def exercise_indexed(directory, run, env):
+    for case in (check_index, check_deltas, check_depth, check_tree, check_paths):
+        case(Repository(directory / case.__name__, run), env)
+        print("Verified indexed reads", case.__name__)

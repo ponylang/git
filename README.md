@@ -37,6 +37,23 @@ A direct ID can name a missing object. For an annotated tag, it names the tag ob
 
 Use a trusted, stable Git directory with loose or packed refs. `OpenRepository(dir)` scans loose objects and self-contained packs with matching index filenames. It does not use the index contents or run hooks. All object files share the pack limits below. You can still use `OpenRepository.refs(dir)` when the objects exceed these limits. Both methods reject misplaced headers in `packed-refs`. Each peeled ID must immediately follow a ref record. The reader limits metadata to 8 MiB and checks the total of 250,000 directory entries after each directory listing. Linked worktrees, alternates, reftable and concurrent changes are outside this contract. Reopen the directory after changes.
 
+#### Reading one local snapshot
+
+Use `OpenRepository.snapshot(dir, "HEAD")` when the history exceeds the [reader limits](#limits). Use a full branch name such as `refs/heads/main` to prepare edits. For a pinned commit or annotated tag, call `OpenRepository.at_id(dir, hex)` with the full lowercase ID. It skips ref discovery. Grant `FileRead`, `FileStat`, `FileLookup` and `FileSeek` for both calls.
+
+Both calls read the complete selected tree into memory before returning. They read symlink blobs without following links and skip submodule targets. If any blob in the selected tree is missing, both calls return `MissingObject`. The snapshot omits parent history, including any parents that the reader used as delta bases. Operations such as `additions` can return `MissingObject`. Use `OpenRepository(dir)` when you need the whole history. Reading runs synchronously on the calling actor.
+
+The reader checks each pack’s header, trailer and matching index. It ignores indexes without a pack. It checks the CRC and object ID of each record it reads. It skips the checksum over the entire pack. Damage to an unused record can go undetected. The reader searches packs in filename order before loose objects. A failed check stops the read even when another copy exists.
+
+Use up to 32 self-contained v2 packs smaller than 2 GiB each. Each pack needs a matching v2 index with ordinary offsets. The indexes can total 8 MiB. The selected records and delta bases share the usual object, byte and block limits. The reader counts up to 100,000 entries across distinct trees. It returns `Unsupported` for large offsets or unsupported version numbers and `InvalidData` for an unrecognized index signature, including a v1 index.
+
+The update example writes one file to standard output. Reject arguments that start with `--pony` before launch. Check the exit status and verify the output before using it.
+
+```sh
+build/release/update indexed HEAD .git README.md
+build/release/update indexed-pin "$COMMIT_ID" .git README.md
+```
+
 ### HTTPS
 
 Create an `https.Server` with a trusted host and repository path. Use `discover` to list refs, `fetch` to read a snapshot and `push` to send an update. The [fetch example](examples/fetch/) reads one file. For private repositories, supply `https.Basic(username, token)?` as the optional `credentials` argument. Only share the server with code that can use those credentials. The client checks the certificate and host name. For a private server you can specify a trusted PEM file of certificate authorities with the `roots` argument. It rejects redirects.

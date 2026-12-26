@@ -64,7 +64,11 @@ class _Inflate
 
   fun remaining(): USize => _blocks
 
-  fun ref inflate(data: String, start: USize, limit: USize)
+  fun ref inflate(
+    data: String,
+    start: USize,
+    limit: USize,
+    exact: Bool = false)
     : (String, USize) ?
   =>
     let cmf = data(start)?.usize()
@@ -76,7 +80,7 @@ class _Inflate
     end
     let bits = _Bits(data, start + 2)
     let window: USize = 256 << (cmf >> 4)
-    var out: String iso = recover iso String end
+    var out: String iso = recover iso String(if exact then limit else 0 end) end
     var last: USize = 0
     repeat
       _blocks = _blocks -? 1
@@ -114,6 +118,7 @@ class _Inflate
       check = (check << 8) or bits.read(8)?.u32()
     end
     let body: String = consume out
+    if exact and (body.size() != limit) then error end
     if check != _Zlib._adler(body) then error end
     (body, bits.pos)
 
