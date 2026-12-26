@@ -5,21 +5,31 @@ class _Deflate
   // candidate per hash bounds the search even on highly repetitive input.
   embed _positions: Array[USize] = Array[USize]
 
-  fun ref append(out: String ref, data: String) ? =>
+  fun ref append(out: String ref, data: String, max_end: USize = -1): USize ? =>
+    // Return the number of DEFLATE blocks in this stream.
     let size = data.size()
+    let room = max_end -? out.size()
     if size < 64 then
+      if (size + 11) > room then error end
       _Zlib.append(out, data)
-      return
+      return 1
     end
+    if room < 6 then error end
     _Zlib._header(out)
     let start = out.size()
-    let blocks = 1 + ((size - 1) / 65535)
+    var blocks = 1 + ((size - 1) / 65535)
     let limit = (start +? size) +? (5 * blocks)
-    if not _fixed(out, data, limit)? then
+    // Leave four bytes for Adler-32. The fixed encoder uses an
+    // exclusive upper bound because a tie goes to stored blocks.
+    if _fixed(out, data, limit.min(max_end - 3))? then
+      blocks = 1
+    else
+      if limit > (max_end - 4) then error end
       out.truncate(start)
       _Zlib._stored(out, data)
     end
     _Zlib._trailer(out, data)
+    blocks
 
   fun ref _fixed(out: String ref, data: String, limit: USize): Bool ? =>
     let size = data.size()

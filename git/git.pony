@@ -8,8 +8,11 @@ to fetch several commit IDs in one pack. To read HEAD, branches and
 tags together, use Remote.fetch_all and FetchAll.finish to get a Repository.
 Use FetchAll.finish_bundle to save the refs and pack together.
 Use ReadBundle to open a saved bundle. Remote.refresh_bundle compares
-its refs with a new advertisement. Use Snapshot.additions to list
-paths added by a commit relative to its first parent.
+its refs with a new advertisement. For a complete private cache from
+the same trusted repository and access scope, ReadBundle.retain and
+Remote.refresh_private_bundle can reuse old objects. This can send old
+commit IDs to the server and keep deleted history.
+Use Snapshot.additions to list paths added relative to the first parent.
 
 Use Snapshot.file to read one file or Snapshot.export_to to write a new
 directory on Linux. Use Snapshot.export_directory to write just one

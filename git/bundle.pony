@@ -5,20 +5,25 @@ class val Bundle
   The fetched refs and objects with their Git version 2 bundle bytes.
   A later file or history lookup can still return MissingObject.
   Save chunks in order. The first chunk holds the refs and the second
-  holds the original pack. Keep repository for lookups after saving.
+  holds a self-contained pack. A private refresh can retain deleted
+  history. Keep repository for lookups after saving.
   """
   let repository: Repository
   let chunks: Array[ByteSeq] val
+  let _pack: _StoredPack
 
-  new val _create(repo: Repository, pack: String) =>
-    repository = repo
+  new val _create(names: Map[String, ObjectId] val, pack: _StoredPack) =>
+    repository = Repository._create(names, pack.objects)
+    _pack = pack
     let header = recover iso String end
     header.append(_Bundle.signature())
-    for (name, id) in repo.refs.pairs() do
+    for (name, id) in names.pairs() do
       header .> append(id.hex) .> push(' ') .> append(name) .> push('\n')
     end
     header.push('\n')
-    chunks = recover val [as ByteSeq: consume header; pack] end
+    chunks = recover val [as ByteSeq: consume header; pack.data] end
+
+  fun _stored(): _StoredPack => _pack
 
 primitive ReadBundle
   """
@@ -31,6 +36,18 @@ primitive ReadBundle
     least one named tip and all tips in the pack. Later lookups can still
     report missing objects. Version 3 and prerequisites return Unsupported.
     """
+    _Bundle.repository(_read(data))
+
+  fun retain(data: String): (Bundle | GitError) =>
+    """
+    Open the same format as apply and retain the pack for a private
+    refresh. The header can list the refs in a different order.
+    Use only trusted complete bundles from the same repository and
+    access scope as the server you will contact.
+    """
+    _Bundle.retain(_read(data))
+
+  fun _read(data: String): (_CheckedPack | GitError) =>
     if data.at("# v3 git bundle\n") then return Unsupported end
     let header = data.trim(0, 8_388_608)
     if not header.at(_Bundle.signature()) then return InvalidData end
@@ -74,18 +91,32 @@ primitive ReadBundle
       InvalidData
     end
 
+type _CheckedPack is (Map[String, ObjectId] val, _StoredPack)
+
 primitive _Bundle
   fun signature(): String => "# v2 git bundle\n"
 
   fun open(names: Map[String, ObjectId] val, pack: String)
-    : (Repository | GitError)
+    : (_CheckedPack | GitError)
   =>
     try
-      let store: _Objects = recover val _Pack.read(pack)? end
-      for id in names.values() do
-        if not store.contains(id._raw()?) then return MissingObject end
-      end
-      Repository._create(names, store)
+      let stored = _StoredPack.read(pack)?
+      if not stored.has_tips(names)? then return MissingObject end
+      (names, stored)
     else
       InvalidData
+    end
+
+  fun repository(result: (_CheckedPack | GitError)): (Repository | GitError) =>
+    match \exhaustive\ result
+    | (let names: Map[String, ObjectId] val, let pack: _StoredPack) =>
+      Repository._create(names, pack.objects)
+    | let err: GitError => err
+    end
+
+  fun retain(result: (_CheckedPack | GitError)): (Bundle | GitError) =>
+    match \exhaustive\ result
+    | (let names: Map[String, ObjectId] val, let pack: _StoredPack) =>
+      Bundle._create(names, pack)
+    | let err: GitError => err
     end

@@ -6,6 +6,8 @@ class val _Object
   let kind: U8
   let body: String
   let id: String
+  // Depth applies only to delta resolution in the original pack.
+  // A private refresh can write the same object as a full record.
   let depth: USize
 
   new val create(k: U8, data: String, level: USize = 0) ? =>
@@ -21,6 +23,9 @@ class val _Object
       else error
       end
     id = _Sha1(data, name + " " + data.size().string() + "\x00")?
+
+  fun matches(that: _Object): Bool =>
+    (kind == that.kind) and (body == that.body)
 
 class _Cursor
   let data: String
@@ -116,7 +121,7 @@ class val _Pending
     code = data
 
 class _Budget
-  embed streams: _Inflate = _Inflate
+  embed streams: _Inflate
   var encoded: USize
   var decoded: USize
   var objects: USize
@@ -124,8 +129,10 @@ class _Budget
   new create(
     bytes: USize = 134_217_728,
     compressed: USize = 67_108_864,
-    count: USize = 100_000)
+    count: USize = 100_000,
+    blocks: USize = 200_000)
   =>
+    streams = _Inflate(blocks)
     encoded = compressed
     decoded = bytes
     objects = count
@@ -215,24 +222,34 @@ primitive _WritePack
     recover val _write(objects)? end
 
   fun _write(objects: Array[_Object] val): String ref ? =>
-    let out: String ref = String .> append("PACK\x00\x00\x00\x02")
-    let count = objects.size()
+    let out = header(objects.size())
+    let encoder: _Deflate = _Deflate
+    for obj in objects.values() do append(out, encoder, obj)? end
+    out.append(_Sha1(out)?)
+    out
+
+  fun header(count: USize, capacity: USize = 12): String ref^ =>
+    let out: String ref = String(capacity) .> append("PACK\x00\x00\x00\x02")
     out.push((count >> 24).u8())
     out.push((count >> 16).u8())
     out.push((count >> 8).u8())
     out.push(count.u8())
-    let encoder: _Deflate = _Deflate
-    for obj in objects.values() do
-      var n = obj.body.size()
-      var b = (obj.kind << 4) or (n.u8() and 15)
-      n = n >> 4
-      while n > 0 do
-        out.push(b or 128)
-        b = n.u8() and 127
-        n = n >> 7
-      end
-      out.push(b)
-      encoder.append(out, obj.body)?
+    consume out
+
+  fun append(
+    out: String ref,
+    encoder: _Deflate,
+    obj: _Object,
+    max_end: USize = -1)
+    : USize ?
+  =>
+    var n = obj.body.size()
+    var b = (obj.kind << 4) or (n.u8() and 15)
+    n = n >> 4
+    while n > 0 do
+      out.push(b or 128)
+      b = n.u8() and 127
+      n = n >> 7
     end
-    out.append(_Sha1(out)?)
-    out
+    out.push(b)
+    encoder.append(out, obj.body, max_end)?

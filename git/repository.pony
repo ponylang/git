@@ -212,7 +212,7 @@ class _Local
   fun _add(store: Map[String, _Object] ref, obj: _Object) ? =>
     if store.contains(obj.id) then
       let old = store(obj.id)?
-      if (old.kind != obj.kind) or (old.body != obj.body) then error end
+      if not old.matches(obj) then error end
     end
     store(obj.id) = obj
 

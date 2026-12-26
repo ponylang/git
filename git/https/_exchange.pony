@@ -4,7 +4,7 @@ use git = ".."
 
 actor _Exchange is http.HTTPClientConnectionActor
   var _http: http.HTTPClientConnection = http.HTTPClientConnection.none()
-  let _request: http.HTTPRequest val
+  var _request: (http.HTTPRequest val | None)
   let _expected: String
   let _limit: USize
   let _write: Bool
@@ -34,9 +34,12 @@ actor _Exchange is http.HTTPClientConnectionActor
   fun ref _http_client_connection(): http.HTTPClientConnection => _http
 
   fun ref on_connected() =>
-    _dispatched = true
-    if _http.send_request(_request) isnt http.SendRequestOK then
-      _finish(TransportError)
+    match _request = None
+    | let request: http.HTTPRequest val =>
+      _dispatched = true
+      if _http.send_request(request) isnt http.SendRequestOK then
+        _finish(TransportError)
+      end
     end
 
   fun ref on_response(response: http.Response val) =>
@@ -90,7 +93,8 @@ actor _Exchange is http.HTTPClientConnectionActor
     // A close-delimited response can complete inside the close callback.
     if _finished then return end
     _finished = true
-    // A completed exchange can retain caller data through the callback.
+    // A completed exchange can retain credentials and cached objects.
+    _request = None
     let done = _done = {(ignored: (String | Failure)) => None } val
     dispose()
     if _write and _dispatched then

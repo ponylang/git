@@ -33,8 +33,12 @@ class \nodoc\ iso _TestBundle is UnitTest
       h.assert_true(_Suffix(header, "\n\n"))
       h.assert_eq[String](pack, bundle.chunks(1)? as String)
       let reopened = ReadBundle(header + pack) as Repository
+      let kept = ReadBundle.retain(header + pack) as Bundle
+      h.assert_eq[String](pack, kept.chunks(1)? as String)
       let normal = request.finish(response) as Repository
-      for repo in [normal; bundle.repository; reopened].values() do
+      for repo in
+        [normal; bundle.repository; reopened; kept.repository].values()
+      do
         h.assert_eq[USize](4, repo.refs.size())
         h.assert_eq[String](hex, repo.refs("HEAD")?.hex)
         h.assert_eq[String](hex, repo.refs("refs/heads/Main")?.hex)
@@ -60,9 +64,11 @@ class \nodoc\ iso _TestBundle is UnitTest
     h.assert_true(request.finish_bundle(absent) is MissingObject)
     let data = (request.finish_bundle(full) as Bundle).chunks(0)? as String
     h.assert_true(ReadBundle(data + partial_pack) is MissingObject)
+    h.assert_true(ReadBundle.retain(data + partial_pack) is MissingObject)
     for i in Range[USize].till(0, pack.size()) do
       let short = pack.trim(0, i)
       h.assert_true(ReadBundle(data + short) is InvalidData)
+      h.assert_true(ReadBundle.retain(data + short) is InvalidData)
       h.assert_true(request.finish_bundle("0007NAK" + short) is InvalidData)
     end
     let corrupt: String =
@@ -70,6 +76,7 @@ class \nodoc\ iso _TestBundle is UnitTest
       String.from_array([pack(pack.size() - 1)? xor 1])
     for bad in [corrupt; pack + "x"].values() do
       h.assert_true(ReadBundle(data + bad) is InvalidData)
+      h.assert_true(ReadBundle.retain(data + bad) is InvalidData)
       h.assert_true(request.finish_bundle("0007NAK" + bad) is InvalidData)
     end
 
@@ -109,11 +116,13 @@ class \nodoc\ iso _TestBundleHeader is UnitTest
         id + " invalid\n" ].values()
     do
       h.assert_true(ReadBundle(magic + invalid + tail) is InvalidData)
+      h.assert_true(ReadBundle.retain(magic + invalid + tail) is InvalidData)
     end
     h.assert_true(ReadBundle(magic + record + pack) is InvalidData)
     h.assert_true(ReadBundle(record + tail) is InvalidData)
     let v3: String = "# v3 git bundle\n" + record + tail
     h.assert_true(ReadBundle(v3) is Unsupported)
+    h.assert_true(ReadBundle.retain(v3) is Unsupported)
     h.assert_true(ReadBundle(magic + "-") is InvalidData)
     h.assert_true(ReadBundle(magic + "-" + id) is InvalidData)
     for prior in
@@ -127,6 +136,7 @@ class \nodoc\ iso _TestBundleHeader is UnitTest
     end
     let delta: String = magic + "-" + id + " prior\n" + record + tail
     h.assert_true(ReadBundle(delta) is Unsupported)
+    h.assert_true(ReadBundle.retain(delta) is Unsupported)
 
 class \nodoc\ iso _TestRefresh is UnitTest
   fun name(): String => "git/refresh-bundle"
@@ -144,7 +154,8 @@ class \nodoc\ iso _TestRefresh is UnitTest
       "# v2 git bundle\n" + x + " HEAD\n" + x + " refs/heads/a\n" +
       x + " refs/heads/alias\n" + y + " refs/heads/b\n" +
       tag_id + " refs/tags/v1\n"
-    let saved = ReadBundle(header + "\n" + pack) as Repository
+    let cache = ReadBundle.retain(header + "\n" + pack) as Bundle
+    let saved = cache.repository
     let head = _Packet(x + " HEAD\x00shallow symref=HEAD:refs/heads/alias\n")
     let branches: String =
       _Packet(y + " refs/heads/b\n") + _Packet(x + " refs/heads/a\n")
@@ -154,7 +165,9 @@ class \nodoc\ iso _TestRefresh is UnitTest
     let pull = _Packet(y + " refs/pull/1/head\n")
     let refs: String = head + branches + alias' + version
     for records in [refs; refs + peeled + pull].values() do
-      h.assert_true(_remote(records)?.refresh_bundle(saved) is RefsUnchanged)
+      let ad = _remote(records)?
+      h.assert_true(ad.refresh_bundle(saved) is RefsUnchanged)
+      h.assert_true(ad.refresh_private_bundle(cache) is RefsUnchanged)
     end
     let extra =
       ReadBundle(header + x + " refs/remotes/r/a\n\n" + pack) as Repository
@@ -162,13 +175,16 @@ class \nodoc\ iso _TestRefresh is UnitTest
     h.assert_true(replacement.body.size() > 0)
     let boundary = _Packet("shallow " + x + "\n")
     for records in [""; pull; pull + boundary].values() do
-      h.assert_true(_remote(records)?.refresh_bundle(saved) is MissingRef)
+      let ad = _remote(records)?
+      h.assert_true(ad.refresh_bundle(saved) is MissingRef)
+      h.assert_true(ad.refresh_private_bundle(cache) is MissingRef)
     end
     let moved = _Packet(y + " HEAD\n")
     let added = _Packet(x + " refs/heads/new\n")
     for records in [refs; head; moved; added].values() do
       let shallow = _remote(records + boundary)?
       h.assert_true(shallow.refresh_bundle(saved) is Unsupported)
+      h.assert_true(shallow.refresh_private_bundle(cache) is Unsupported)
     end
     // Moving an alias can leave the set of wanted IDs unchanged.
     for changed in
@@ -182,6 +198,9 @@ class \nodoc\ iso _TestRefresh is UnitTest
       ].values()
     do
       let remote = _remote(changed)?
+      let local = remote.refresh_private_bundle(cache) as Bundle
+      h.assert_true(local._stored() is cache._stored())
+      h.assert_true(remote.refresh_private_bundle(local) is RefsUnchanged)
       let fetch = remote.refresh_bundle(saved) as FetchAll
       h.assert_true(fetch.body == (remote.fetch_all() as FetchAll).body)
       let result = fetch.finish_bundle("0008NAK\n" + pack) as Bundle

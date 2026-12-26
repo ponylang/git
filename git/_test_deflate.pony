@@ -44,6 +44,18 @@ primitive \nodoc\ _Encoded
     end
     h.assert_eq[USize](bytes.size(), pos)
 
+  fun records(high: USize, fourth: USize = 0): String =>
+    // No four-byte sequence repeats. High literals cost one extra bit.
+    let out = recover iso String end
+    for i in Range[USize].till(0, 16384) do
+      out
+        .> push((i % 128).u8())
+        .> push((i / 128).u8())
+        .> push(if i < high then 144 else 143 end)
+        .> push(if i < fourth then 144 else 142 end)
+    end
+    consume out
+
 class \nodoc\ iso _TestDeflateChoice is UnitTest
   fun name(): String => "deflate/selection"
 
@@ -76,20 +88,20 @@ class \nodoc\ iso _TestDeflateChoice is UnitTest
           high.string() + " high literals")
       end
     end
-    let unique = _records(30)
+    let unique = _Encoded.records(30)
     let cut = unique.trim(0, 65535)
     h.assert_true(
       _Zlib.store(cut) == _Encoded.check(h, cut)?,
       "tie at 65535 bytes")
     h.assert_eq[USize](65536 + 11, _Encoded.check(h, unique)?.size())
-    let fallback = _records(16384)
+    let fallback = _Encoded.records(16384)
     h.assert_true(
       _Zlib.store(fallback) == _Encoded.check(h, fallback)?,
       "stored blocks at 65536 bytes")
     // At one window, the 3 header bits and four extra high literals
     // leave seven bits pending. The fifth adds one whole output byte.
     for extra in [as USize: 4; 5].values() do
-      let prefix = _records(8192, extra).trim(0, 32768)
+      let prefix = _Encoded.records(8192, extra).trim(0, 32768)
       let mixed: String = prefix + ("\x00" * 32768)
       let shorter = mixed.trim(0, 65535)
       h.assert_true(_Encoded.check(h, shorter)?.size() < shorter.size())
@@ -109,21 +121,28 @@ class \nodoc\ iso _TestDeflateChoice is UnitTest
         s.append("\x00" * 17)
         s
       end
+    for (src, expected) in
+      [(large, USize(1)); (fallback, USize(2)); ("", USize(1))].values()
+    do
+      let buffer = String
+      h.assert_eq[USize](expected, _Deflate.append(buffer, src)?)
+      let size = buffer.size()
+      let exact = String .> push(0)
+      _Deflate.append(exact, src, size + 1)?
+      h.assert_eq[USize](size + 1, exact.size())
+      for limit in [as USize: 0; 2; USize(16).min(size); size].values() do
+        let cut_off = String .> push(0)
+        try
+          _Deflate.append(cut_off, src, limit)?
+          h.fail("Exceeded output budget")
+        else
+          h.assert_true(cut_off.size() <= (limit + 6))
+        end
+      end
+    end
     let inputs: Array[String] val =
       [large; fallback; small; large; ramp + ramp; ""]
     _Encoded.joined(h, inputs)?
-
-  fun _records(high: USize, fourth: USize = 0): String =>
-    // No four-byte sequence repeats. High literals cost one extra bit.
-    let out = recover iso String end
-    for i in Range[USize].till(0, 16384) do
-      out
-        .> push((i % 128).u8())
-        .> push((i / 128).u8())
-        .> push(if i < high then 144 else 143 end)
-        .> push(if i < fourth then 144 else 142 end)
-    end
-    consume out
 
 class \nodoc\ iso _TestDeflateMatches is UnitTest
   fun name(): String => "deflate/matches"

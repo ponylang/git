@@ -60,6 +60,7 @@ def test(root, program, retry_program):
 
     batch_modes = {"batch": 1, "batch-full": 0, "--added": 2}
     batch_ids = []
+    private_uploads = []
 
     def rpc(service, *args, data=b""):
         opts = []
@@ -157,6 +158,8 @@ def test(root, program, retry_program):
                     result = b"0010ERR withheld"
                 else:
                     result = rpc(service, data=data)
+            if mode == "private":
+                private_uploads.append((data, result))
             self.reply(service, "result", result)
 
         def reply(self, service, kind, data):
@@ -432,9 +435,9 @@ def test(root, program, retry_program):
             assert git("rev-parse", "HEAD") == head
             print("Verified", scenario, mode, flush=True)
 
-        def refresh(scenario, work, count, *, output=None, failure=None):
+        def refresh(scenario, work, count, *, output=None, failure=None, private=False):
             nonlocal case, mode
-            case, mode = scenario, "refresh"
+            case, mode = scenario, "private" if private else "refresh"
             requests.clear()
             before = git("show-ref")
             result = subprocess.run(
@@ -445,12 +448,96 @@ def test(root, program, retry_program):
                 assert result.returncode == 0 and result.stdout == output + b"\n", result
             else:
                 assert result.returncode == 1 and not result.stdout, result
-                assert result.stderr.count(failure) == 1, result
+                if private:
+                    assert result.stderr == failure + b"\n", result
+                    assert not (work / "saved").exists()
+                else:
+                    assert result.stderr.count(failure) == 1, result
             exchange = [("GET", "/a/r.git/info/refs?service=git-upload-pack"),
                         ("POST", "/a/r.git/git-upload-pack")]
             assert requests == exchange[:count], (scenario, requests)
             assert git("show-ref") == before
             print("Verified refresh", scenario, requests, flush=True)
+
+        def private_refresh(work):
+            def offline(where, oid, path, expected):
+                before = requests.copy()
+                result = subprocess.run(
+                    [program, "offline", oid, path, "--ponymaxthreads=1"],
+                    env=env, cwd=where, timeout=7, capture_output=True,
+                )
+                assert result.returncode == 0 and result.stdout == expected, result
+                assert requests == before
+
+            def verify(bundle):
+                names = git("bundle", "list-heads", bundle)
+                assert set(names.splitlines()) == set(git("show-ref", "--head").splitlines())
+                imported = bundle.parent / "import.git"
+                git("init", "--bare", "-q", "--object-format=sha1",
+                    "--initial-branch=main", imported)
+                git("-C", imported, "fetch", "-q", bundle, "refs/heads/*:refs/heads/*",
+                    "refs/tags/*:refs/tags/*")
+                git("-C", imported, "fsck", "--strict", "--no-dangling")
+                assert git("-C", imported, "show", "HEAD:VERSION") == b"2"
+
+            def packet(line):
+                return b"%04x" % (4 + len(line)) + line
+
+            before = git("rev-parse", "HEAD").strip()
+            old = git("commit-tree", "HEAD^{tree}", data=b"Retired").strip()
+            git("update-ref", "refs/heads/retired", old)
+            start = work / "repo.bundle"
+            start.write_bytes(b"bad")
+            refresh("normal", work, 0, failure=invalid, private=True)
+            start.unlink()
+            git("bundle", "create", start, "--all")
+            original = start.read_bytes()
+            refresh("normal", work, 1, output=b"unchanged", private=True)
+            refresh("307", work, 1, failure=b"HTTP 307", private=True)
+            refresh("empty", work, 1, private=True,
+                    failure=b"The ref is missing from the available refs.")
+            refresh("boundary", work, 1, private=True,
+                    failure=b"Unsupported capability, object type or format.")
+            git("update-ref", "-d", "refs/heads/retired")
+            saved = "saved/repo.bundle"
+            refresh("normal", work, 1, output=saved.encode(), private=True)
+            renamed = work / saved
+            assert start.read_bytes() == original
+            header_only = renamed.read_bytes()
+            assert original.split(b"\n\n", 1)[1] == header_only.split(b"\n\n", 1)[1]
+            offline(renamed.parent, old, "VERSION", b"2")
+            verify(renamed)
+            shared = git("rev-parse", "HEAD:VERSION").strip()
+            new = git("hash-object", "-w", "--stdin", data=b"fresh").strip()
+            tree = git("mktree", data=b"100644 blob " + shared + b"\tVERSION\n"
+                       + b"100644 blob " + new + b"\tnew\n").strip()
+            tip = git("commit-tree", tree, "-p", before, data=b"Next").strip()
+            git("update-ref", "refs/heads/main", tip)
+            want = packet(b"want " + tip + b" ofs-delta no-progress\n") + b"0000"
+            done = packet(b"done\n")
+            request = want + packet(b"have " + before + b"\n") + done
+            for scenario, failure in [
+                ("refused", b"The server rejected the fetch."),
+                ("bad-pack", invalid), ("post-type", error), ("post-status", b"HTTP 503"),
+            ]:
+                refresh(scenario, renamed.parent, 2, failure=failure, private=True)
+            refresh("normal", renamed.parent, 2, output=saved.encode(), private=True)
+            assert [data for data, _ in private_uploads] == [request] * 5
+            ack = packet(b"ACK " + before + b"\n")
+            reply = private_uploads[-1][1]
+            assert reply.startswith(ack + b"PACK")
+            full = rpc("git-upload-pack", data=want + done)
+            assert full.startswith(b"0008NAK\nPACK")
+            assert int.from_bytes(reply[len(ack)+8:len(ack)+12], "big") < int.from_bytes(
+                full[16:20], "big")
+            assert renamed.read_bytes() == header_only
+            updated = renamed.parent / saved
+            verify(updated)
+            offline(updated.parent, old, "VERSION", b"2")
+            offline(updated.parent, tip, "VERSION", b"2")
+            offline(updated.parent, tip, "new", b"fresh")
+            git("update-ref", "refs/heads/main", before)
+            print("Verified private bundle updates and retained history", flush=True)
 
         case = mode = ""
         try:
@@ -474,6 +561,8 @@ def test(root, program, retry_program):
             check("post-status", "bundle", b"HTTP 503", 2)
             check("post-type", "bundle", error, 2)
             check("normal", "bundle", b"2", 2)
+            with tempfile.TemporaryDirectory() as standalone:
+                private_refresh(Path(standalone))
             original = (root / "bundle-normal/saved.bundle").read_bytes()
             work = root / "refresh"
             work.mkdir()
