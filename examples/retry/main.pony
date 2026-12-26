@@ -5,6 +5,9 @@ use "time"
 use git = "../../git"
 use https = "../../git/https"
 
+type _Pinned is (_CheckDraft | _CheckNotes)
+type _Operation is (_Line | _Notes | _Rotate | _RemoveNotes)
+
 actor Main
   new create(env: Env) =>
     try
@@ -12,7 +15,7 @@ actor Main
       let last = args.size() - 1
       let with_ca = args(last)?.at("ca=")
       let stop = if with_ca then last else args.size() end
-      let operation: (_Line | _Notes | (String, git.ObjectId)) =
+      let operation: (_Line | _Notes | _Pinned) =
         match args(1)?
         | "--push" if stop == 8 =>
           _Line(_value(args(6)?, "file=")?, _value(args(7)?, "entry=")?)
@@ -23,10 +26,26 @@ actor Main
           then
             error
           end
-          (version, git.ObjectId.from_hex(_value(args(7)?, "announced=")?)?)
-        | "--push-notes" =>
-          match \exhaustive\ _ReadNotes(args, stop)?
-          | let notes: _Notes => notes
+          _CheckDraft(
+            git.ObjectId.from_hex(_value(args(7)?, "announced=")?)?, version)
+        | "--push-notes" | "--push-remove-notes" =>
+          let event =
+            if args(1)? == "--push-remove-notes" then
+              try
+                git.ObjectId.from_hex(_value(args(6)?, "event=")?)?
+              else
+                env.err.print("Supply event=HEX with the push head commit ID.")
+                env.exitcode(1)
+                return
+              end
+            end
+          let start: USize = if event is None then 6 else 7 end
+          match \exhaustive\ _ReadNotes(args, start, stop)?
+          | let names: Array[String] val =>
+            match \exhaustive\ event
+            | let id: git.ObjectId => _CheckNotes(id, names)
+            | None => _Notes(names)
+            end
           | let diagnostic: String =>
             env.err.print(diagnostic)
             env.exitcode(1)
@@ -51,11 +70,11 @@ actor Main
       let author =
         git.Signature("CI Bot", "ci@example.org", Time.now()._1.u64())?
       match \exhaustive\ operation
-      | (let version: String, let commit: git.ObjectId) =>
+      | let request: _Pinned =>
         server.fetch_commit(
-          commit.hex,
+          request.source().hex,
           {(result: (git.Snapshot | https.Failure))(client: Main tag = this) =>
-            client._announced(env, server, branch, version, author, result)
+            client._source(env, server, branch, request, author, result)
           } val)
       | let edit: (_Line | _Notes) =>
         _Retry(env, server, branch, edit, author)
@@ -65,30 +84,36 @@ actor Main
         "Check TLS and arguments. Use --push HOST PORT /path.git " +
         "refs/heads/BRANCH file=PATH entry=TEXT [ca=CA_FILE] " +
         "or --push-notes HOST PORT /path.git refs/heads/BRANCH " +
+        "note=NAME.md [note=...] [ca=CA_FILE] or --push-remove-notes " +
+        "HOST PORT /path.git refs/heads/BRANCH event=HEX " +
         "note=NAME.md [note=...] [ca=CA_FILE] or --push-rotate " +
         "HOST PORT /path.git refs/heads/BRANCH version=X.Y.Z " +
         "announced=HEX [ca=CA_FILE]")
       env.exitcode(1)
     end
 
-  be _announced(
+  be _source(
     env: Env,
     server: https.Server,
     branch: String,
-    version: String,
+    request: _Pinned,
     author: git.Signature,
     result: (git.Snapshot | https.Failure))
   =>
-    let draft =
+    let prepared =
       match \exhaustive\ result
-      | let snapshot: git.Snapshot => RotateReleaseNotes.draft(snapshot)
+      | let snapshot: git.Snapshot =>
+        match \exhaustive\ request
+        | let draft: _CheckDraft => draft.prepare(snapshot)
+        | let notes: _CheckNotes => notes.prepare(snapshot)
+        end
       | let err: https.Failure => err
       end
-    match \exhaustive\ draft
-    | let id: git.ObjectId =>
-      _Retry(env, server, branch, _Rotate(version, id), author)
+    match \exhaustive\ prepared
+    | let edit: (_Rotate | _RemoveNotes) =>
+      _Retry(env, server, branch, edit, author)
     | let err: https.Failure =>
-      env.err.print("Cannot read the announced draft. " + err.string())
+      env.err.print(request.diagnostic() + err.string())
       env.exitcode(1)
     end
 
@@ -100,14 +125,14 @@ actor _Retry
   let _env: Env
   let _server: https.Server
   let _branch: String
-  let _operation: (_Line | _Notes | _Rotate)
+  let _operation: _Operation
   let _author: git.Signature
 
   new create(
     env: Env,
     server: https.Server,
     branch: String,
-    operation: (_Line | _Notes | _Rotate),
+    operation: _Operation,
     author: git.Signature)
   =>
     _env = env

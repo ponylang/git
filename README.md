@@ -378,6 +378,20 @@ The example appends to `.release-notes/next-release.md` or creates it if absent.
 
 The example calls `Snapshot.edit` once per attempt with a `Put` and one `Remove` per source. It follows the same [retry and exit rules](#concurrent-edits-to-one-file) as the single entry command. **A retry can consume another writer’s changes to the named files.** Use this command only when you want the latest contents at those paths. If a source disappears, the example stops before pushing a new proposal.
 
+#### Removing unneeded release notes
+
+**This command pushes a commit that deletes the selected files.** Use a trusted test repository that permits anonymous HTTPS pushes and only fast-forward branch updates. Require a direct branch ref throughout the operation.
+
+```text
+build/release/libressl/retry --push-remove-notes HOST PORT /path.git refs/heads/BRANCH event=HEX note=first.md note=second.md [ca=CA_FILE]
+```
+
+For a merged PR without a changelog label, confirm which files the PR added and which branch received them. Use the [same filename and argument rules](#collecting-release-notes) as for collection. Pass the full lowercase ID from the push event’s `head_commit.id` as `event=HEX`. The example does not check PR labels or additions. It does not verify that the event commit is an ancestor of the branch tip.
+
+The command [fetches that commit](#fetching-an-exact-commit) once. Before each removal attempt, it checks that every selected file is readable and still has the same blob ID and mode. A missing or changed file stops the whole edit. The check cannot distinguish a replacement with identical bytes and mode. The command leaves the draft and other files alone. If the removal leaves `.release-notes` empty, the commit omits that directory.
+
+Follow the [retry and exit rules](#concurrent-edits-to-one-file). Require exit 0 and one full commit ID followed by a newline before using the output. If the result is unresolved, check the proposed ID before taking further action.
+
 #### Checking the announced draft
 
 **This command pushes a commit that archives and empties the draft.** Use a trusted test repository that permits anonymous HTTPS pushes and only fast-forward branch updates. Require a direct branch ref throughout the operation.
