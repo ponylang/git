@@ -439,6 +439,58 @@ def exercise(directory, program):
     local("HEAD", repo, "docs/VERSION", failure=b"malformed")
     print("Verified local loose and packed repositories")
 
+    repo = directory / "additions.git"
+    repo.mkdir()
+    git("init", "-q", "--bare", "--object-format=sha1", "--initial-branch=main")
+    additions(directory, git, run)
+
+
+def additions(directory, git, run):
+    cache = directory / "events"
+    cache.mkdir()
+
+    def commit(paths, *parents):
+        git("read-tree", "--empty")
+        index = bytearray()
+        for path in paths:
+            body = b"note" if path.startswith(b".release-notes/") else path
+            blob = git("hash-object", "-w", "--stdin", data=body).strip()
+            index.extend(b"100644 " + blob + b"\t" + path + b"\0")
+        git("update-index", "-z", "--index-info", data=bytes(index))
+        args = [arg for parent in parents for arg in ("-p", parent)]
+        return git("commit-tree", git("write-tree").strip(), *args, data=b"Event").strip()
+
+    initial = [b".release-notes/first", b"file", b"dir/x"]
+    moved = [b".release-notes/moved", b"file/x", b"dir", b"a.", b"a/n", b"a0",
+             b"--ponynoscale/x", b"raw/\xff", b"raw/line\nbreak", b"raw/back\\slash"]
+    root = commit(initial)
+    side = commit(moved, root)
+    main = commit(initial + [b"other"], root)
+    merge = commit(moved + [b"other"], main, side)
+    git("update-ref", "refs/heads/main", merge)
+    git("tag", "-a", "-m", "Tag", "event", side)
+    annotation = git("rev-parse", "event").strip()
+    git("bundle", "create", "--version=2", cache / "repo.bundle", "--all")
+    git("tag", "-f", "event", main)
+    for tip, parent in ((root, None), (main, root), (side, root), (merge, main)):
+        base = parent or "--root"
+        diff = git("diff-tree", "-r", "--no-renames", "--diff-filter=A", "--name-only",
+                   "-z", "--no-commit-id", base, tip)
+        for selector in (b"", b"a", b".release-notes", b"--ponynoscale", b"absent", b"raw"):
+            expected = b"".join(
+                path + b"\0" for path in diff.split(b"\0")
+                if path and (not selector or path.startswith(selector + b"/"))
+            )
+            actual = run("bundle-added", tip, b"dir=" + selector, cwd=cache)
+            assert actual == expected, (tip, selector, actual, expected)
+    for op in ("check-bundle-added", "shallow-bundle-added"):
+        assert not run(op, side, "dir=", failure=b"invalid", cwd=cache)
+    for args in ((annotation, "dir="), ("bad", "dir="), (side,), (side, "a"), (side, "--ponynoscale"),
+                 (side, "dir=.."), (side, "dir=", "extra")):
+        assert not run("bundle-added", *args, failure=b"invalid", cwd=cache)
+    git("fsck", "--strict", "--no-dangling")
+    print("Verified added paths against Git for root, move, merge and raw names")
+
 
 
 if __name__ == "__main__":

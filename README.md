@@ -55,6 +55,39 @@ Handle `FetchRejected` in exhaustive matches on `GitError` and `https.Failure`. 
 
 With the [update example](examples/update/), save the advertisement as `upload.refs`. Run `pin-want HEX` to write the request to standard output on Unix. Send the bytes to the [upload service](#using-another-http-client) and save the response as `response` (up to 72 MiB). Run `pin-info HEX` to print both IDs or `pin-read HEX PATH` to read a file.
 
+### Finding paths added by a commit
+
+For each commit in a push event, call `server.fetch_commit(hex, done where depth = 2)`. On success, send the snapshot to your actor and call `snapshot.additions(".release-notes")`. The result contains full paths under that directory, including nested files. Omit the directory to search the whole tree.
+
+```pony
+use git = "git"
+
+primitive AddedNotes
+  fun apply(snapshot: git.Snapshot): (Array[String] val | git.GitError) =>
+    match \exhaustive\ snapshot.additions(".release-notes")
+    | let err: git.GitError => err
+    | let added: Array[git.Addition] val =>
+      let paths = recover iso Array[String] end
+      for item in added.values() do
+        let mode = item.entry.mode
+        if (mode == "100644") or (mode == "100755") then
+          paths.push(item.path)
+        end
+      end
+      consume paths
+    end
+```
+
+This example returns the paths of new regular files under `.release-notes`. A release notes bot must also exclude `next-release.md` and version archives such as `0.8.0.md` before processing PR notes.
+
+The comparison uses the first parent. A root commit adds every leaf. If the first parent is unavailable, `additions` returns `MissingObject`. A move to a new path counts as an addition. A content or mode change at an existing file path does not. This matches a recursive Git tree comparison with rename detection off. GitHub can classify a move as a rename.
+
+A merge can repeat additions from another commit in the event. Keep one copy of each path. To edit a branch, read each path again with `branch.file(path)` on the latest branch snapshot, including on each retry. Handle a removed or replaced file before editing. `branch.blob(item.entry)` can return the old contents.
+
+If the history fits the [limits](#limits), you can use one `fetch_all` and call `Repository.at_id` for each event commit. Check that `snapshot.commit.hex` equals the commit ID you passed to `Repository.at_id`. Stop if a commit is missing. Process one commit per actor behavior to limit temporary storage.
+
+With a saved bundle, run `update bundle-added HEX dir=.release-notes` in the directory with `repo.bundle`. Use `dir=` for the whole tree. The example requires a commit ID and writes NUL-separated paths on Unix. It includes links and submodules.
+
 ### Saving a dependency for offline use
 
 Use `Server.fetch_bundle` to get the same refs as `fetch_all` and the bytes of a Git version 2 bundle. The callback receives a `git.Bundle` or an `https.Failure`. Send the bundle to your actor before you write to disk. The [fetch example](examples/fetch/) saves `saved/repo.bundle` when you supply `--bundle` after the host and repository path. Run it in a private working directory. It fails if `saved` exists. Discard partial output after an error.
@@ -63,7 +96,7 @@ Use `Server.fetch_bundle` to get the same refs as `fetch_all` and the bytes of a
 2. Open a new file in a private directory and call `file.writev(bundle.chunks)`. Dispose of the file and check both the write result and `file.errno()`. Keep older bundles while you use their pins. A branch rewrite or tag deletion can remove a commit from later fetches.
 3. To reopen the file, check its size before reading it. Allow at most 72 MiB. Pass the bytes to `ReadBundle` once. Use `repository.at_id(pin)` to read files or export the pinned commit without a network connection. Verify that you can read the required files or export the snapshot before you publish the pin.
 
-To use the update example with a saved bundle, run `bundle-info`, `bundle-read`, `bundle-id` or `bundle-export` in the directory with `repo.bundle`. For a saved single ref, `export` grants the required file permissions and `limited-export` shows what happens without `FileChmod`.
+To use the update example with a saved bundle, run `bundle-info`, `bundle-read`, `bundle-id`, [`bundle-added`](#finding-paths-added-by-a-commit) or `bundle-export` in the directory with `repo.bundle`. For a saved single ref, `export` grants the required file permissions and `limited-export` shows what happens without `FileChmod`.
 
 The pack checksum excludes the refs. Keep pins in a trusted location. The reader accepts a header of up to 8 MiB with up to 100,000 names of at most 1,024 bytes each. It accepts HEAD and full names under `refs/`. It checks the pack and each named tip. A later file or history lookup can still return `MissingObject`. Version 3 bundles and bundles with prerequisites return `Unsupported`. The writer rejects servers that advertise shallow boundaries.
 
@@ -126,6 +159,8 @@ On `UnknownOutcome`, the example checks `Snapshot.includes` at depth two. If `Sn
 The reader permits 100,000 advertised refs including HEAD. It permits 100,000 local refs excluding HEAD. Ref names can contain up to 1,024 bytes. The local reader descends up to 64 directories under `refs` and follows up to 16 symbolic ref links. Each tree can contain up to 100,000 entries.
 
 Decoding runs synchronously on the calling actor. The HTTPS client does this work on a network actor. Limit response sizes in the transport. The reader accepts at most 8 MiB of advertisement data, 64 MiB of pack data, 100,000 objects and 128 MiB of decoded data including delta instructions and results. It allows 200,000 DEFLATE blocks, 64 delta levels and 32 tag levels. Paths can have up to 64 components and 4,096 bytes. Export counts each occurrence of a tree or file against 128 MiB and permits 100,000 entries with a total of 16 MiB of relative paths. Edits allow 128 MiB for the original trees on edited paths and 64 MiB for the contents of all puts, rebuilt trees and the commit. This limit counts duplicate input before deduplication. SHA-1 identifies Git objects. Authenticate the server separately.
+
+For `Snapshot.additions`, each side can read 100,000 entries and 128 MiB of tree data across all directory listings. The limits include ancestor listings and repeated visits to shared trees. The comparison can build up to 16 MiB of paths, counting the full path to each directory it descends into and each new leaf. It skips matching subtrees and does not read blobs.
 
 The library does not update a working tree or Git index. It does not implement general rebase or merge. See the [update example](examples/update/) for the steps that use saved messages. Run `make integration` for a complete exchange with a local Git server, including a push race and replay.
 

@@ -32,6 +32,25 @@ actor Main
           credentials,
           args(3)?.u64()?,
           roots)?
+      if (mode == "added") or (mode == "added-one") then
+        server.fetch_commit(
+          args(5)?,
+          {(result: (git.Snapshot | https.Failure)) =>
+            match \exhaustive\ result
+            | let view: git.Snapshot =>
+              match \exhaustive\ view.additions(".release-notes")
+              | let added: Array[git.Addition] val =>
+                for item in added.values() do env.out.print(item.path) end
+              | let err: git.GitError => env.out.print(err.string())
+              end
+            | let err: https.Failure =>
+              env.err.print(err.string())
+              env.exitcode(8)
+            end
+          } val,
+          if mode == "added" then 2 else 1 end)
+        return
+      end
       if (mode == "pin") or (mode == "pin-full") then
         let done =
           {(result: (git.Snapshot | https.Failure)) =>

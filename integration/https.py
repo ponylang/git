@@ -56,9 +56,11 @@ def test(root, program, retry_program):
     git("clone", "--quiet", "--bare", ".", "server.git")
     repo = root / "server.git"
 
+    pin_modes = {"pin": 1, "pin-full": 0, "added": 2, "added-one": 1}
+
     def rpc(service, *args, data=b""):
         opts = []
-        if mode in ("pin", "pin-full") and case != "no-support":
+        if mode in pin_modes and case != "no-support":
             opts = ["-c", "uploadpack.allowReachableSHA1InWant=true"]
         return git(*opts, service[4:], "--stateless-rpc", *args, ".", data=data)
 
@@ -96,7 +98,7 @@ def test(root, program, retry_program):
                 data += b"0000"
             else:
                 data += rpc(service, "--advertise-refs")
-                if mode in ("pin", "pin-full"):
+                if mode in pin_modes:
                     assert pin not in data
             self.reply(service, "advertisement", data)
 
@@ -118,12 +120,12 @@ def test(root, program, retry_program):
                     self.send_error(503)
                     return
             else:
-                if mode in ("pin", "pin-full"):
+                if mode in pin_modes:
                     options = b" ofs-delta no-progress"
                     depth = b""
-                    if mode == "pin":
+                    if pin_modes[mode]:
                         options += b" shallow"
-                        depth = b"000ddeepen 1\n"
+                        depth = b"000ddeepen %d\n" % pin_modes[mode]
                     line = b"want " + pin + options + b"\n"
                     want = b"%04x" % (4 + len(line)) + line + depth + b"00000009done\n"
                     assert data == want, (data, want)
@@ -305,6 +307,16 @@ def test(root, program, retry_program):
             check("bad-pack", "pin", invalid, 2, pin)
             check("post-status", "pin", b"HTTP 503", 2, pin)
             git("tag", "base", pin)
+
+            blob = git("hash-object", "-w", "--stdin", data=b"Note").strip()
+            notes = git("mktree", data=b"100644 blob " + blob + b"\tnew.md\n").strip()
+            tree = git("mktree", data=b"040000 tree " + notes + b"\t.release-notes\n")
+            pin = git("commit-tree", tree.strip(), "-p", "HEAD", data=b"Add note").strip()
+            tip = git("commit-tree", "HEAD^{tree}", "-p", pin, data=b"Remove note")
+            git("update-ref", "refs/heads/event", tip.strip())
+            check("normal", "added", b".release-notes/new.md", 2, pin)
+            check("normal", "added-one", b"A required Git object is missing.", 2, pin)
+            git("update-ref", "-d", "refs/heads/event")
             check("normal", "read", b"full 2", 3)
             check("chunked", "read", b"full 2", 3)
             check("normal", "shallow", b"A required Git object is missing.", 3)

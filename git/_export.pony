@@ -27,8 +27,8 @@ class _Export
       let listing = _Tree(tree, _remaining)?
       _remaining = _remaining - listing.size()
       for entry in listing.values() do
-        if (depth >= 64) or
-          ((prefix.size() + entry.name.size()) > 4096) or
+        if (depth >= _Path.max_depth()) or
+          ((prefix.size() + entry.name.size()) > _Path.max_bytes()) or
           entry.name.contains("\\")
         then
           return Unsupported
