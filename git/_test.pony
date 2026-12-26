@@ -10,6 +10,7 @@ actor \nodoc\ Main is TestList
     test(_TestDiscovery)
     test(_TestFetchAll)
     test(_TestCreateBranch)
+    test(_TestReplaceFiles)
     test(_TestPush)
     test(_TestHistory)
     test(_TestEdit)

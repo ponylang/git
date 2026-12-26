@@ -92,3 +92,50 @@ class \nodoc\ iso _TestCreateBranch is UnitTest
     let ad = _Fixture.ad(_Names.zero(), "capabilities^{}")
     let push = creation.push(ad) as Push
     h.assert_eq[String](_Names.zero(), push.body.trim(4, 44))
+
+class \nodoc\ iso _TestReplaceFiles is UnitTest
+  fun name(): String => "git/replace-files"
+
+  fun apply(h: TestHelper) ? =>
+    let bot = Signature("A", "a@b", 1)?
+    let file = Put("index", "new")
+    let blob = _Object(3, file.data)?
+    let empty = _Object(2, "")?
+    let submodule = _Fixture.commit(empty, [], "external")?
+    let previous: String =
+      "100755 index\x00" + blob.id + "120000 link\x00" + blob.id +
+      "160000 sub\x00" + submodule.id
+    let executable = _Object(2, previous)?
+    let regular = _Object(2, "100644 index\x00" + blob.id)?
+    let head = _Fixture.commit(executable, [], "original")?
+    let objects: Array[_Object] val = recover val [head; executable; blob] end
+    let source = _Fixture.snapshot(head, objects)?
+    let update = source.replace_all_files([file], bot, "site") as Update
+    let expected = _Fixture.commit(regular, [head], "site")?
+    h.assert_eq[String](_Hex(expected.id), (update.new_id as ObjectId).hex)
+    h.assert_eq[String](_Hex(head.id), (update.old_id as ObjectId).hex)
+    h.assert_eq[String](source.name, update.name)
+    h.assert_true(update.push(_Fixture.ad(_Hex(expected.id))) is StaleRef)
+    let same = _Fixture.snapshot(expected, recover val [expected; regular] end)?
+    h.assert_true(same.replace_all_files([file], bot, "again") is NoChanges)
+    let clear = source.replace_all_files([], bot, "clear") as Update
+    let gone = _Fixture.commit(empty, [head], "clear")?
+    h.assert_eq[String](_Hex(gone.id), (clear.new_id as ObjectId).hex)
+    let blank = _Fixture.snapshot(gone, recover val [gone; empty] end)?
+    h.assert_true(blank.replace_all_files([], bot, "again") is NoChanges)
+
+    h.assert_true(source.replace_all_files([file], bot, "") is InvalidRequest)
+    h.assert_true(source.replace_all_files([], bot, "x\x00y") is InvalidRequest)
+    let duplicate = source.replace_all_files([file; file], bot, "x")
+    h.assert_true(duplicate is InvalidRequest)
+    let conflict =
+      source.replace_all_files([Put("index/x", ""); file], bot, "x")
+    h.assert_true(conflict is InvalidRequest)
+    let pack = _WritePack(objects)?
+    for ref_name in ["HEAD"; "refs/tags/site"].values() do
+      let ad = _Fixture.ad(source.commit.hex, ref_name)
+      let remote = Discover.upload(ad) as Remote
+      let fetch = remote.fetch(ref_name) as Fetch
+      let snap = fetch.finish("0008NAK\n" + pack) as Snapshot
+      h.assert_true(snap.replace_all_files([file], bot, "x") is InvalidRequest)
+    end

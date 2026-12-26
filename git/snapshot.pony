@@ -239,10 +239,31 @@ class val Snapshot
     Refuse edits through symlinks, submodules and files. Return NoChanges
     if the tree stays the same.
     """
-    if not name.at("refs/heads/") or (tip != commit) then
-      return InvalidRequest
-    end
-    _Commit(name, commit, _objects, _root, changes.values(), author, message)
+    if not _branch() then return InvalidRequest end
+    _Commit(
+      name, commit, _objects, _root, changes.values(), author, message
+      where complete = false)
+
+  fun replace_all_files(
+    files: Array[Put] box,
+    author: Signature,
+    message: String)
+    : (Update | GitError)
+  =>
+    """
+    Propose a commit with the complete file set for an explicit branch.
+    Use this for generated output. Each file has mode 100644. The commit
+    drops all other paths, including links and submodules. An empty array
+    clears the branch contents. Use distinct paths without file and
+    directory conflicts. Supply a nonempty message without NUL bytes and
+    include any final newline. Return NoChanges for an identical tree.
+    """
+    if not _branch() then return InvalidRequest end
+    _Commit(
+      name, commit, _objects, _root, files.values(), author, message
+      where complete = true)
+
+  fun _branch(): Bool => name.at("refs/heads/") and (tip == commit)
 
   fun tag_commit(ref_name: String): (Update | GitError) =>
     """
@@ -317,9 +338,7 @@ class val Snapshot
     uncertain push, first check includes with the previous proposal's
     commit ID.
     """
-    if (name != original.name) or not name.at("refs/heads/") or
-      (original.tip != original.commit) or (tip != commit)
-    then
+    if (name != original.name) or not _branch() or not original._branch() then
       return InvalidRequest
     end
     match \exhaustive\ includes(original.commit)
