@@ -159,7 +159,8 @@ actor Main
   fun _read(env: Env, name: String): String ? =>
     let file = OpenFile(FilePath(FileAuth(env.root), name)) as File
     let size = file.size()
-    let data: String = file.read_string(size)
+    // read_string(0) can set FileEOF for an empty file.
+    let data: String = if size == 0 then "" else file.read_string(size) end
     file.dispose()
     if (file.errno() isnt FileOK) or (data.size() != size) then error end
     data

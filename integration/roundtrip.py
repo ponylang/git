@@ -124,6 +124,8 @@ def exercise(directory, program):
     assert local("HEAD", dot, "docs/VERSION") == b"0\n"
     commit = git("rev-parse", "HEAD")
     packed = dot / "packed-refs"
+    packed.write_bytes(b"")
+    assert local("HEAD", dot, "docs/VERSION") == b"0\n"
     records = b"".join(
         commit.strip() + b" refs/tags/t%05d\n" % i for i in range(99_998)
     )
