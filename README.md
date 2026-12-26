@@ -25,7 +25,7 @@ primitive Version
     end
 ```
 
-Build the HTTPS example with `make https-example ssl=openssl_3.0.x` for OpenSSL 3. Run `build/release/openssl_3.0.x/fetch github.com /ponylang/msgpack.git refs/heads/main VERSION`. For LibreSSL, replace `openssl_3.0.x` with `libressl` in both commands.
+Build both HTTPS examples with `make https-example ssl=openssl_3.0.x` for OpenSSL 3. Run `build/release/openssl_3.0.x/fetch github.com /ponylang/msgpack.git refs/heads/main VERSION`. For LibreSSL, replace `openssl_3.0.x` with `libressl` in both commands.
 
 ### Local repositories
 
@@ -84,6 +84,28 @@ A lost reply can follow a successful push. Fetch the branch again and check `Sna
 If another publisher creates a branch first, fetch that branch and prepare edits against its contents.
 
 After a rejected edit to an existing branch, `Snapshot.replay` checks ancestry and compares the original modes and object IDs of the edited paths. A change to another file can still affect the edit. Check all inputs before replay. For example, if a changelog entry depends on a version number, read the version again. Recompute the edit if necessary.
+
+### Concurrent edits to one file
+
+The [retry example](examples/retry/) appends text to an existing file. **It pushes to the specified branch.** Use a trusted test repository that accepts anonymous HTTPS pushes. Require a branch that permits only fast-forward updates. Run `make https-test ssl=libressl config=debug` with the nightly compiler to exercise the example on a local TLS server.
+
+Build with `make https-example ssl=libressl`. Run `retry` as follows.
+
+```text
+build/release/libressl/retry --push HOST PORT /path.git refs/heads/BRANCH file=PATH entry=TEXT [ca=CA_FILE]
+```
+
+Use a trusted endpoint and a trusted CA file if you supply one. Pass each argument as a single string. Keep the `file=`, `entry=` and `ca=` prefixes. The Pony runtime processes options such as `--ponyhelp` before the example runs.
+
+The example appends the literal entry and one newline to the existing bytes. It uses a sample CI identity. Include a unique event ID in each entry to distinguish concurrent runs.
+
+On `StaleRef` or `Rejected`, the example fetches at depth one and recomputes the append with `Snapshot.edit`. It allows five retries after the first attempt. A production bot can add a delay between attempts and stop early on permanent rejections.
+
+On `UnknownOutcome`, the example checks `Snapshot.includes` at depth two. If `Snapshot.includes` returns `MissingObject`, the example fetches again at depth four. It never sends another push after a lost reply. Even if the old tip is still visible, the server might still apply the proposal.
+
+- Exit 0 means Git confirmed the push or the example found the proposed commit in the branch history. Standard output contains the commit ID.
+- Exit 1 indicates a definite failure, including retry exhaustion.
+- Exit 2 means the outcome is unresolved. Check the commit ID on the `Unresolved` line in standard error. If the server applies that push, running the command again can append a duplicate entry.
 
 ### Limits
 

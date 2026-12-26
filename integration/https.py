@@ -9,6 +9,8 @@ import sys
 import tempfile
 import threading
 
+from retry import Retry
+
 
 if not __debug__:
     raise RuntimeError("Run with assertions enabled")
@@ -32,7 +34,7 @@ def certificate(root, name):
     return ctx, cert
 
 
-def test(root, program):
+def test(root, program, retry_program):
     env = {"PATH": os.environ["PATH"], "HOME": str(root), "GIT_CONFIG_NOSYSTEM": "1"}
 
     repo = root
@@ -72,6 +74,10 @@ def test(root, program):
             requests.append((self.command, self.path))
             assert service in ("git-upload-pack", "git-receive-pack")
             assert self.path == "/a/r.git/info/refs?service=" + service
+            if mode == "retry" and service == "git-receive-pack":
+                if not retry.advertise():
+                    self.send_error(503)
+                    return
             if case == "stale" and service == "git-receive-pack":
                 advance()
             line = ("# service=" + service + "\n").encode()
@@ -95,7 +101,16 @@ def test(root, program):
             data = self.rfile.read(int(self.headers["Content-Length"]))
             if case == "race" and service == "git-receive-pack":
                 advance()
-            result = git(service[4:], "--stateless-rpc", ".", data=data)
+            if mode == "retry":
+                result = retry.post(service, data)
+                if result is None:
+                    self.close_connection = True
+                    return
+                if result == 503:
+                    self.send_error(503)
+                    return
+            else:
+                result = git(service[4:], "--stateless-rpc", ".", data=data)
             self.reply(service, "result", result)
 
         def reply(self, service, kind, data):
@@ -266,11 +281,15 @@ def test(root, program):
             check("close", "push", b"ok", 4)
             check("redirect", "push", unknown, 4)
             check("drop", "push", unknown, 4)
+            case, mode = "normal", "retry"
+            retry = Retry(root, git, retry_program, port, cert, env, requests)
+            retry.exercise()
             git("fsck", "--strict", "--no-dangling")
         finally:
             server.shutdown()
             thread.join()
-    assert not failures, failures
+    if failures:
+        raise failures[0]
     repo = root / "import.git"
     repo.mkdir()
     git("init", "--bare", "-q", "--initial-branch=main", "--object-format=sha1")
@@ -284,4 +303,4 @@ def test(root, program):
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp:
-        test(Path(tmp), Path(sys.argv[1]).resolve())
+        test(Path(tmp), Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve())
