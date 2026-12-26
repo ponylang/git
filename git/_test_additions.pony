@@ -234,16 +234,21 @@ class \nodoc\ iso _TestAdditionBudgets is UnitTest
     let entries: USize = 1 + 2 + (2 * 2)
     for view in [more; less].values() do
       let paths: USize = 1 + (2 * 3) + (if view is more then 10 else 0 end)
-      let exact = recover val _Additions(view, bytes, entries, paths)("d") end
+      let db = view._store()
+      let id = view.commit
+      let tree = view._tree_id()
+      let exact =
+        recover val _Additions(db, id, tree, bytes, entries, paths)("d") end
       if view is more then
         _Added.paths(h, exact, ["d/a/y"; "d/b/x"])?
         _Added.paths(h, view.additions("d/a"), ["d/a/y"])?
       else
         _Added.paths(h, exact, [])?
       end
-      h.assert_true(_Additions(view, bytes - 1)("d") is InvalidData)
-      h.assert_true(_Additions(view, bytes, entries - 1)("d") is InvalidData)
-      let too_long = _Additions(view, bytes, entries, paths - 1)
+      h.assert_true(_Additions(db, id, tree, bytes - 1)("d") is InvalidData)
+      let too_many = _Additions(db, id, tree, bytes, entries - 1)
+      h.assert_true(too_many("d") is InvalidData)
+      let too_long = _Additions(db, id, tree, bytes, entries, paths - 1)
       h.assert_true(too_long("d") is InvalidData)
     end
 

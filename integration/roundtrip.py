@@ -794,7 +794,7 @@ def exercise(directory, program):
     repo = directory / "additions.git"
     repo.mkdir()
     git("init", "-q", "--bare", "--object-format=sha1", "--initial-branch=main")
-    additions(directory, git, run)
+    additions(directory, git, run, repo, env)
     if sys.platform == "linux":
         selection_limit(directory, git, run)
 
@@ -955,7 +955,7 @@ def atomic_tags(directory, git, run, advertise, fetch):
     print("Verified atomic tags, stale trigger, unsupported server and both races")
 
 
-def additions(directory, git, run):
+def additions(directory, git, run, repo, env):
     cache = directory / "events"
     cache.mkdir()
 
@@ -982,6 +982,17 @@ def additions(directory, git, run):
     annotation = git("rev-parse", "event").strip()
     git("bundle", "create", "--version=2", cache / "repo.bundle", "--all")
     git("tag", "-f", "event", main)
+    for ancestor, tip in ((main, merge), (side, merge), (root, merge),
+                          (side, main), (merge, root), (side, side)):
+        result = subprocess.run(["git", "-C", repo, "merge-base", "--is-ancestor",
+                                 ancestor, tip], env=env, timeout=15)
+        assert result.returncode in (0, 1)
+        expected = b"absent\n" if result.returncode else b"included\n"
+        assert run("includes-pin", tip, repo, ancestor) == expected
+        if tip == merge:
+            assert run("includes", "HEAD", repo, ancestor) == expected
+    assert run("includes-pin", annotation, repo, side) == b"included\n"
+    assert run("includes", "refs/tags/event", repo, side) == b"absent\n"
     for tip, parent in ((root, None), (main, root), (side, root), (merge, main)):
         base = parent or "--root"
         diff = git("diff-tree", "-r", "--no-renames", "--diff-filter=A", "--name-only",
@@ -993,6 +1004,11 @@ def additions(directory, git, run):
             )
             actual = run("bundle-added", tip, b"dir=" + selector, cwd=cache)
             assert actual == expected, (tip, selector, actual, expected)
+            assert run("added-pin", tip, repo, b"dir=" + selector) == expected
+            if tip == merge:
+                assert run("added", "HEAD", repo, b"dir=" + selector) == expected
+            if tip == side:
+                assert run("added-pin", annotation, repo, b"dir=" + selector) == expected
     for op in ("check-bundle-added", "shallow-bundle-added"):
         assert not run(op, side, "dir=", failure=b"invalid", cwd=cache)
     for args in ((annotation, "dir="), ("bad", "dir="), (side,), (side, "a"), (side, "--ponynoscale"),

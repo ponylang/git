@@ -107,6 +107,60 @@ primitive _Read
   fun target(id: ObjectId, objects: (_Objects | _IndexedStore), peel: Bool)
     : ((ObjectId, String) | GitError)
   =>
+    match \exhaustive\ commit_target(id, objects, peel)
+    | (let commit: ObjectId, let tree: String) =>
+      match \exhaustive\ _get(objects, tree)
+      | let root: _Object =>
+        if root.kind != 2 then return InvalidData end
+        (commit, root.id)
+      | let err: GitError => err
+      end
+    | let err: GitError => err
+    end
+
+  fun includes(
+    objects: (_Objects | _IndexedStore),
+    commit: ObjectId,
+    ancestor: ObjectId)
+    : (Bool | GitError)
+  =>
+    try
+      let wanted = ancestor._raw()?
+      let seen = Set[String]
+      let todo = Array[String] .> push(commit._raw()?)
+      var missing = false
+      while todo.size() > 0 do
+        let id = todo.pop()?
+        if seen.contains(id) then continue end
+        seen.set(id)
+        let obj =
+          match \exhaustive\ _get(objects, id)
+          | let found: _Object => found
+          | MissingObject =>
+            missing = true
+            continue
+          | let err: GitError => return err
+          end
+        if obj.kind != 1 then return InvalidData end
+        _Read.header(obj.body, "tree ")?
+        if id == wanted then return true end
+        var pos: USize = 46
+        while obj.body.at("parent ", pos.isize()) do
+          todo.push(_Read.header(obj.body, "parent ", pos)?)
+          pos = pos + 48
+        end
+      end
+      if missing then MissingObject else false end
+    else
+      InvalidData
+    end
+
+  fun commit_target(
+    id: ObjectId,
+    objects: (_Objects | _IndexedStore),
+    peel: Bool)
+    : ((ObjectId, String) | GitError)
+  =>
     try
       var raw = id._raw()?
       for i in Range[USize].through(0, 32) do
@@ -121,13 +175,7 @@ primitive _Read
           raw = header(obj.body, "object ")?
         | 1 =>
           let tree = header(obj.body, "tree ")?
-          let root =
-            match \exhaustive\ _get(objects, tree)
-            | let found: _Object => found
-            | let err: GitError => return err
-            end
-          if root.kind != 2 then return InvalidData end
-          return (ObjectId._create(raw), root.id)
+          return (ObjectId._create(raw), tree)
         else return Unsupported
         end
       end
@@ -274,7 +322,7 @@ class val Snapshot
     does not. Include links and submodules without following them.
     A missing directory or a leaf at the selected path has no children.
     """
-    recover val _Additions(this)(directory) end
+    recover val _Additions(_objects, commit, _root)(directory) end
 
   fun includes(ancestor: ObjectId): (Bool | GitError) =>
     """
@@ -285,33 +333,7 @@ class val Snapshot
     False means a complete search found no match. An incomplete search
     without a match returns MissingObject.
     """
-    try
-      let target = ancestor._raw()?
-      let seen = Set[String]
-      let todo = Array[String] .> push(commit._raw()?)
-      var missing = false
-      while todo.size() > 0 do
-        let id = todo.pop()?
-        if seen.contains(id) then continue end
-        seen.set(id)
-        if not _objects.contains(id) then
-          missing = true
-          continue
-        end
-        let obj = _objects(id)?
-        if obj.kind != 1 then return InvalidData end
-        _Read.header(obj.body, "tree ")?
-        if id == target then return true end
-        var pos: USize = 46
-        while obj.body.at("parent ", pos.isize()) do
-          todo.push(_Read.header(obj.body, "parent ", pos)?)
-          pos = pos + 48
-        end
-      end
-      if missing then MissingObject else false end
-    else
-      InvalidData
-    end
+    _Read.includes(_objects, commit, ancestor)
 
   fun edit(changes: Array[Edit] box, author: Signature, message: String)
     : (Update | GitError)

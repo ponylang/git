@@ -77,6 +77,40 @@ primitive OpenRepository
     """
     _Local(dir).read_file(target, path)
 
+  fun includes(
+    dir: FilePath,
+    target: (String | ObjectId),
+    ancestor: ObjectId)
+    : (Bool | GitError)
+  =>
+    """
+    Check whether the selected commit equals or descends from ancestor.
+    Use the same directory, rights and target as for file. Pass a commit
+    ID for ancestor, such as Snapshot.commit. The reader peels tags only
+    for the target.
+    Follow stored parents without reading their trees.
+    Ignore replacement refs, grafts and the shallow boundary file.
+
+    Return false only after a complete search. A missing parent without
+    a match gives MissingObject. Other read errors stop the search.
+    """
+    _Local(dir).includes(target, ancestor)
+
+  fun additions(
+    dir: FilePath,
+    target: (String | ObjectId),
+    directory: String = "")
+    : (Array[Addition] val | GitError)
+  =>
+    """
+    List new leaf paths relative to the first parent as in Snapshot.additions.
+    Use the same directory, rights and target as for file. Omit directory
+    for the whole tree. Follow the stored first parent even in a shallow
+    repository. A missing first parent or required tree gives MissingObject.
+    The comparison needs no file contents.
+    """
+    recover val _Local(dir).additions(target, directory) end
+
   fun _select(dir: FilePath, target: (String | ObjectId))
     : (Snapshot | GitError)
   =>
@@ -200,6 +234,24 @@ class _Local
     match \exhaustive\ _indexed(target)
     | (let tip: ObjectId, let store: _IndexedStore) =>
       store.read_file(tip, path)
+    | let err: GitError => err
+    end
+
+  fun ref includes(target: (String | ObjectId), ancestor: ObjectId)
+    : (Bool | GitError)
+  =>
+    match \exhaustive\ _indexed(target)
+    | (let tip: ObjectId, let store: _IndexedStore) =>
+      store.includes(tip, ancestor)
+    | let err: GitError => err
+    end
+
+  fun ref additions(target: (String | ObjectId), directory: String)
+    : (Array[Addition] | GitError)
+  =>
+    match \exhaustive\ _indexed(target)
+    | (let tip: ObjectId, let store: _IndexedStore) =>
+      store.additions(tip, directory)
     | let err: GitError => err
     end
 
