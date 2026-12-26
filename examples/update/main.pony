@@ -143,6 +143,27 @@ actor Main
       | "annotate" =>
         let annotation = snapshot.annotate(args(3)?, who, "Version 1\n")
         _send(env, check, annotation as git.Update)?
+      | "atomic" =>
+        if (args.size() != 5) or not name.at("refs/heads/") then
+          _fail(env, git.InvalidRequest)
+          return
+        end
+        let prior = ReadInput(env, "old.refs", 8_388_608)?
+        let old =
+          match \exhaustive\ git.Discover.upload(prior)
+          | let r: git.Remote => r
+          | let err: git.GitError => _fail(env, err); return
+          end
+        let trigger =
+          match \exhaustive\ old.tag_ref(args(4)?)
+          | let seen: git.TagRef => seen
+          | let err: git.GitError => _fail(env, err); return
+          end
+        match \exhaustive\ snapshot.annotate_and_delete_tag(
+          args(3)?, who, "Version 1\n", trigger)
+        | let pair: git.AtomicTags => _send(env, check, pair)?
+        | let err: git.GitError => _fail(env, err)
+        end
       | "replace" =>
         let files = _files(env)?
         let result' = snapshot.replace_all_files(files, who, "Publish docs\n")
@@ -255,13 +276,22 @@ actor Main
     end
     files
 
-  fun _send(env: Env, check: Bool, update: git.Update) ? =>
-    let push = update.push(ReadInput(env, "receive.refs")?) as git.Push
+  fun _send(env: Env, check: Bool, update: (git.Update | git.AtomicTags)) ? =>
+    let push =
+      match \exhaustive\ update.push(ReadInput(env, "receive.refs", 8_388_608)?)
+      | let p: git.Push => p
+      | let err: git.GitError => _fail(env, err); return
+      end
     if check then
-      match push.finish(ReadInput(env, "status")?)
-      | let err: git.GitError =>
-        env.err.print(err.string())
-        env.exitcode(1)
+      let reply =
+        try ReadInput(env, "status", 8_388_608)?
+        else
+          _fail(env, git.UnknownOutcome)
+          return
+        end
+      match \exhaustive\ push.finish(reply)
+      | None => None
+      | let err: git.GitError => _fail(env, err)
       end
     else
       env.out.write(push.body)

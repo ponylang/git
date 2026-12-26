@@ -62,6 +62,8 @@ def test(root, program, retry_program):
         opts = []
         if mode in pin_modes and case != "no-support":
             opts = ["-c", "uploadpack.allowReachableSHA1InWant=true"]
+        if case == "no-atomic" and service == "git-receive-pack":
+            opts = ["-c", "receive.advertiseAtomic=false"]
         return git(*opts, service[4:], "--stateless-rpc", *args, ".", data=data)
 
     def advance():
@@ -86,6 +88,8 @@ def test(root, program, retry_program):
                 if not retry.advertise():
                     self.send_error(503)
                     return
+            if case == "moved-tag" and service == "git-receive-pack":
+                git("update-ref", "refs/tags/trigger", "HEAD")
             if case == "stale" and service == "git-receive-pack":
                 advance()
             line = ("# service=" + service + "\n").encode()
@@ -271,6 +275,40 @@ def test(root, program, retry_program):
             assert git("show", "HEAD:VERSION") == before + (b"!" if applied else b"")
             print("Verified", scenario, action, flush=True)
 
+        def atomic(scenario, expected, applied):
+            nonlocal case, mode
+            case, mode = scenario, "atomic"
+            trigger, version = "refs/tags/trigger", "refs/tags/v1"
+            head = git("rev-parse", "HEAD")
+            git("tag", "-a", "trigger", "base", "-m", "Original")
+            assert git("rev-parse", trigger + "^{}") != head
+            before = git("show-ref", "--head")
+            requests.clear()
+            result = subprocess.run(
+                [program, mode, port, "5000", cert, "--ponymaxthreads=1"],
+                env=env, cwd=root, timeout=10, capture_output=True,
+            )
+            assert result.returncode == 0 and result.stdout == expected + b"\n", result
+            exchange = [("GET", "/a/r.git/info/refs?service=git-upload-pack"),
+                        ("POST", "/a/r.git/git-upload-pack"),
+                        ("GET", "/a/r.git/info/refs?service=git-receive-pack")]
+            if applied:
+                exchange.append(("POST", "/a/r.git/git-receive-pack"))
+                assert git("cat-file", "-t", version) == b"tag\n"
+                assert git("rev-parse", version + "^{}") == head
+                assert b" " + trigger.encode() + b"\n" not in git("show-ref")
+                git("update-ref", "-d", version)
+            else:
+                if case == "moved-tag":
+                    assert git("rev-parse", trigger) == head
+                    assert b" " + version.encode() + b"\n" not in git("show-ref")
+                else:
+                    assert git("show-ref", "--head") == before
+                git("update-ref", "-d", trigger)
+            assert requests == exchange, (case, requests)
+            assert git("rev-parse", "HEAD") == head
+            print("Verified", scenario, mode, flush=True)
+
         def refresh(scenario, work, count, *, output=None, failure=None):
             nonlocal case, mode
             case, mode = scenario, "refresh"
@@ -398,6 +436,10 @@ def test(root, program, retry_program):
             check("close", "push", b"ok", 4)
             check("redirect", "push", unknown, 4)
             check("drop", "push", unknown, 4)
+            atomic("normal", b"ok", True)
+            atomic("no-atomic", b"Unsupported capability, object type or format.", False)
+            atomic("moved-tag", b"The advertised ref differs from the expected value.", False)
+            atomic("drop", unknown, True)
             case, mode = "normal", "retry"
             retry = Retry(root, git, retry_program, port, cert, env, requests)
             retry.exercise()

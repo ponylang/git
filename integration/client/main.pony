@@ -87,6 +87,30 @@ actor Main
           } val)
         return
       end
+      if mode == "atomic" then
+        server.fetch_all(
+          {(result: (git.Repository | https.Failure)) =>
+            match \exhaustive\ result
+            | let repo: git.Repository =>
+              try
+                let old = repo.snapshot("refs/tags/trigger") as git.Snapshot
+                let target = repo.snapshot("refs/heads/main") as git.Snapshot
+                let who = git.Signature("CI", "ci@example.org", 1700000000)?
+                let pair =
+                  target.annotate_and_delete_tag(
+                    "refs/tags/v1",
+                    who,
+                    "Version 1\n",
+                    old.tag_ref() as git.TagRef) as git.AtomicTags
+                server.push(pair, _Report(env))
+              else
+                env.exitcode(9)
+              end
+            | let err: https.Failure => env.out.print(err.string())
+            end
+          } val)
+        return
+      end
       if mode == "all" then
         server.fetch_all(
           {(result: (git.Repository | https.Failure)) =>
@@ -149,14 +173,7 @@ actor Main
           let who = git.Signature("CI", "ci@example.org", 1700000000)?
           let edits: Array[git.Edit] = [git.Put("VERSION", data + "!")]
           let update = snapshot.edit(edits, who, "Update\n") as git.Update
-          server.push(
-            update,
-            {(status: (None | https.Failure)) =>
-              match \exhaustive\ status
-              | None => env.out.print("ok")
-              | let err: https.Failure => env.out.print(err.string())
-              end
-            } val)
+          server.push(update, _Report(env))
         else
           server.discover(
             {(remote: (git.Remote | https.Failure)) =>
@@ -176,3 +193,12 @@ actor Main
         env.exitcode(3)
       end
     end
+
+primitive _Report
+  fun apply(env: Env): {((None | https.Failure))} val =>
+    {(status: (None | https.Failure)) =>
+      match \exhaustive\ status
+      | None => env.out.print("ok")
+      | let err: https.Failure => env.out.print(err.string())
+      end
+    } val

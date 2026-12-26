@@ -126,7 +126,7 @@ Use a dedicated branch. On the first deployment, call `CreateBranch`. On later d
 
 Before you start the [update example](examples/update/), reject any argument that starts with `--pony`. This includes repository paths and local filenames for `create`, `replace`, `shallow-replace` and their checks. The Pony runtime can remove such arguments or exit successfully before the example runs. Use the library directly if you need these names.
 
-For `replace` and `shallow-replace`, capture standard output in memory on Unix. Check the exit status before you send a request.
+Give `create`, `replace` or `shallow-replace` a full branch name and the complete set of repository paths paired with local filenames. For `replace` and `shallow-replace`, capture standard output in memory on Unix. Check the exit status before you send a request.
 
 - Exit 2 means the site is unchanged. Skip the POST. Earlier versions used exit 0 for this case.
 - Exit 0 means the example prepared a request. Require nonempty output. Standard output cannot report write failures.
@@ -149,12 +149,32 @@ Use Git Smart HTTP protocol v0. Keep all requests on the same trusted repository
 1. GET `info/refs?service=git-upload-pack`. Pass the body to `Discover.upload`. Inspect `Remote.refs` for full ref names and object IDs.
 2. Call `Remote.fetch("refs/heads/main")` or `Remote.fetch_commit(hex)`. POST `Fetch.body` to `git-upload-pack` and pass the response to `Fetch.finish`. To cache the snapshot, save the advertisement, selected name or commit ID, depth and response together.
 3. Use `Snapshot.file` and `Snapshot.entries` to inspect the commit. To read several files from a listing, pass each file entry directly to `Snapshot.blob`. On Linux, `Snapshot.export_to` writes a fresh directory. Choose a case-sensitive filesystem under a private, trusted parent. Export rejects symlinks, submodules and names that contain backslashes.
-4. Prepare an `Update` as above.
-5. GET `info/refs?service=git-receive-pack` and pass the body to `Update.push`. POST `Push.body` to `git-receive-pack`. Pass the response to `Push.finish`. Only `None` confirms success.
+4. Prepare an `Update` or [`AtomicTags`](#publishing-a-version-tag).
+5. GET `info/refs?service=git-receive-pack` and pass the body to `Update.push` or `AtomicTags.push`. POST `Push.body` to `git-receive-pack`. Pass the response to `Push.finish`. Only `None` confirms success.
 
 For the combined fetch, call `Remote.fetch_all()` in step 2. Send `FetchAll.body` and pass the response to either `FetchAll.finish` for a repository or `FetchAll.finish_bundle` to also keep a bundle. For a server with shallow boundaries, save the advertisement and upload response together and use `FetchAll.finish`. If you saved an advertisement and response from an earlier combined fetch, call `Discover.upload`, `Remote.fetch_all` and `FetchAll.finish_bundle` with the saved data. A tag that names a blob appears in `Repository.refs`. Opening that tag as a commit returns `Unsupported`.
 
 For each service, use `application/x-<service>-advertisement` for discovery, `application/x-<service>-request` for POST and `application/x-<service>-result` for the result.
+
+### Publishing a version tag
+
+Use `Snapshot.annotate_and_delete_tag` to create an annotated version tag and delete a release trigger in one push. Use one trusted repository. The version tag must be absent. The trigger must be an ordinary tag with its original ID. A move away and back to the same ID passes this check.
+
+Check these server conditions before use. Discovery alone cannot confirm them.
+
+- Neither name may be a symbolic ref. Git can follow a symbolic ref and delete its target. This also applies to `Remote.delete_tag`.
+- The server must retain the original trigger object until the push completes. This also applies to `Remote.delete_tag`. If another writer moves the trigger and the server prunes the old object, Git can delete the replacement and report success. The client cannot detect this case.
+- Every server that handles the request must honor atomic pushes from discovery through completion. Otherwise one change can succeed alone.
+
+1. Before release preparation, keep the `TagRef` from `Remote.tag_ref("refs/tags/release-1")` or from `Snapshot.tag_ref()` on that tag. Its ID identifies the tag object for an annotated tag. If the trigger comes from a CI event, compare the direct ID with the event's expected tag ID. Stop on a mismatch.
+2. Fetch the commit to publish. It can differ from the trigger commit. Call `target.annotate_and_delete_tag("refs/tags/v1", who, message, trigger)`. Keep the resulting `AtomicTags` proposal.
+3. Call `server.push(proposal, done)`. The server must advertise `atomic`, `report-status` and `delete-refs`. The callback receives `Unsupported` if a capability is missing. It receives `StaleRef` if the server advertises the destination, omits the trigger or advertises a different trigger ID. The client never splits the transaction.
+
+Only `done(None)` confirms success. A mixed reply gives `UnknownOutcome`. Either ref may have changed. After `UnknownOutcome`, check both names in one new discovery. Look for `proposal.created_id` at `proposal.created_name` and the absence of `proposal.deleted.name`. The server can still be processing the push. Do not retry automatically.
+
+The [update example](examples/update/) reads saved messages. Save the initial upload advertisement as `old.refs`. Fetch the target branch with `shallow-want` and keep its `upload.refs` and `response`. Save the receive advertisement as `receive.refs`. Run `update shallow-atomic refs/heads/main refs/tags/v1 refs/tags/release-1` and capture standard output in memory on Unix. On exit 0, keep a copy of the request and send the complete, nonempty output to receive-pack. The first command contains the proposed tag ID in the 40 bytes at offset 45.
+
+Save only that POST's reply as `status`. Keep the inputs and run `update check-shallow-atomic` with the same three arguments. Exit 0 from the check confirms success. If the reply is missing, unreadable or larger than 8 MiB, the check reports an unknown outcome. Inspect both refs. For a full fetch use `want`, `atomic` and `check-atomic` instead.
 
 ### Retrying a push
 

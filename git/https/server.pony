@@ -276,11 +276,14 @@ class val Server
         end
       } val)
 
-  fun val push(update: git.Update, done: {((None | Failure))} val) =>
+  fun val push(
+    update: (git.Update | git.AtomicTags),
+    done: {((None | Failure))} val)
+  =>
     """
     Check an update from this same repository against fresh receive refs.
-    Only done(None) confirms success. On UnknownOutcome read the ref before
-    retrying.
+    Only done(None) confirms success. On UnknownOutcome read all affected
+    refs in one discovery. Do not retry an ambiguous push automatically.
     """
     _request(
       "git-receive-pack",
