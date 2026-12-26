@@ -1,0 +1,7 @@
+CHANGELOG.md
+CODE_OF_CONDUCT.md
+CLAUDE.md
+.claude/
+.release-notes/*
+AGENTS.md
+build/

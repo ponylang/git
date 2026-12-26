@@ -1,0 +1,292 @@
+"""Exercise the example against Git's stateless servers without a network."""
+
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+
+if not __debug__:
+    raise RuntimeError("Run with assertions enabled")
+
+
+def exercise(directory, program):
+    env = {
+        "PATH": os.environ["PATH"],
+        "HOME": str(directory),
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_AUTHOR_NAME": "CI Bot",
+        "GIT_AUTHOR_EMAIL": "ci@example.org",
+        "GIT_AUTHOR_DATE": "1700000000 +0000",
+        "GIT_COMMITTER_NAME": "CI Bot",
+        "GIT_COMMITTER_EMAIL": "ci@example.org",
+        "GIT_COMMITTER_DATE": "1700000000 +0000",
+    }
+    repo = directory / "repo"
+
+    def git(*args, data=b""):
+        return subprocess.check_output(
+            ["git", *args], cwd=repo, input=data, env=env, timeout=15
+        )
+
+    def run(*args, failure=None):
+        result = subprocess.run(
+            [program, *args, "--ponymaxthreads=1"], cwd=directory, env=env,
+            capture_output=True, timeout=15
+        )
+        if failure is None:
+            assert result.returncode == 0, (args, result.stderr)
+        else:
+            assert result.returncode == 1 and failure in result.stderr, result
+        return result.stdout
+
+    def advertise(service, filename):
+        (directory / filename).write_bytes(
+            git(service, "--stateless-rpc", "--advertise-refs", ".")
+        )
+
+    def fetch(ref):
+        advertise("upload-pack", "upload.refs")
+        want = run("want", ref)
+        pack = git("upload-pack", "--stateless-rpc", ".", data=want)
+        (directory / "response").write_bytes(pack)
+        assert run("commit", ref) == git("rev-parse", ref + "^{commit}")
+
+    def push(*args, race=False):
+        advertise("receive-pack", "receive.refs")
+        request = run(*args)
+        if args[0] == "delete":
+            assert request.endswith(b"0000")
+            assert request[4:44] == git("rev-parse", args[1]).strip()
+        elif args[0] == "tag":
+            assert request[-32:-20] == b"PACK\0\0\0\2\0\0\0\0"
+        if race and args[0] == "create":
+            winner = git("rev-parse", "HEAD")
+            git("update-ref", args[1], winner.strip())
+        elif race:
+            git("read-tree", "HEAD")
+            extra = git("hash-object", "-w", "--stdin", data=b"concurrent")
+            git("update-index", "--add", "--cacheinfo", "100644", extra.strip(), "docs/other")
+            tree = git("write-tree")
+            tip = git("commit-tree", tree.strip(), "-p", "HEAD",
+                      data=b"Competing writer\n")
+            git("update-ref", main, tip.strip())
+            winner = git("rev-parse", "HEAD")
+        status = git("receive-pack", "--stateless-rpc", ".", data=request)
+        (directory / "status").write_bytes(status)
+        run("check-" + args[0], *args[1:], failure=b"rejected" if race else None)
+        (directory / "status").unlink()
+        if race:
+            assert git("rev-parse", args[1]) == winner
+            assert b"ng " + args[1].encode() + b" " in status
+        else:
+            assert b"unpack ok" in status
+        print("Verified", *args, "(race)" if race else "")
+
+    repo.mkdir()
+    git("init", "-q", "--initial-branch=main", "--object-format=sha1")
+
+    def local(name, root, path, **kwargs):
+        return run("local", name, root, path, **kwargs)
+
+    dot = repo / ".git"
+    local("HEAD", dot, "VERSION", failure=b"Check")
+    head = dot / "HEAD"
+    symbolic = head.read_bytes()
+    head.unlink()
+    local("HEAD", dot, "VERSION", failure=b"malformed")
+    head.write_bytes(symbolic)
+
+    for name in ("docs", "copy"):
+        folder = repo / name
+        folder.mkdir()
+        (folder / "VERSION").write_bytes(b"0\n")
+        (folder / "VERSION").chmod(0o755)
+        (folder / "old").write_bytes(b"remove")
+    (repo / "docs.md").write_bytes(b"keep")
+    (repo / "link").symlink_to("docs")
+    git("add", ".")
+    git("commit", "-qm", "Base")
+
+    git("remote", "add", "-m", "main", "mirror", ".")
+    alias_ref = "refs/remotes/mirror/HEAD"
+    assert git("symbolic-ref", alias_ref) == b"refs/remotes/mirror/main\n"
+    assert local("HEAD", dot, "docs/VERSION") == b"0\n"
+    local(alias_ref, dot, "docs/VERSION", failure=b"Check")
+    git("symbolic-ref", "--delete", alias_ref)
+    git("remote", "remove", "mirror")
+    topic = "refs/heads/topic./child"
+    git("update-ref", topic, "HEAD")
+    run("limited", "HEAD", dot, "docs/VERSION", failure=b"Cannot read")
+    assert local(topic, dot, "docs/VERSION") == b"0\n"
+    assert local("HEAD", dot, "docs/VERSION") == b"0\n"
+    commit = git("rev-parse", "HEAD")
+    packed = dot / "packed-refs"
+    records = b"".join(
+        commit.strip() + b" refs/tags/t%05d\n" % i for i in range(99_998)
+    )
+    # Two loose branches and one loose override of a packed tag.
+    packed.write_bytes(records)
+    override = dot / "refs/tags/t00000"
+    override.write_bytes(commit)
+    assert local("refs/tags/t99997", dot, "docs/VERSION") == b"0\n"
+    packed.write_bytes(records + commit.strip() + b" refs/tags/t99998\n")
+    local("HEAD", dot, "docs/VERSION", failure=b"malformed")
+    override.unlink()
+    packed.unlink()
+    head.write_bytes(commit)
+    assert local("HEAD", dot, "copy/old") == b"remove"
+    head.write_bytes(symbolic)
+    ref_file = dot / "refs/heads/bad"
+    ref_file.write_bytes(b"ref: refs/heads/bad\n")
+    local("HEAD", dot, "copy/old", failure=b"malformed")
+    ref_file.unlink()
+    ref_file.symlink_to(head)
+    local("HEAD", dot, "copy/old", failure=b"Cannot read")
+    ref_file.unlink()
+    oid = git("rev-parse", "HEAD:docs/VERSION").strip().decode()
+    blob = dot / "objects" / oid[:2] / oid[2:]
+    alias = blob.with_name("0" * 38)
+    alias.write_bytes(blob.read_bytes())
+    local("HEAD", dot, "copy/old", failure=b"malformed")
+    alias.unlink()
+
+    git("clone", "--bare", "-q", ".", str(directory / "server"))
+    repo = directory / "server"
+    main = "refs/heads/main"
+    base = git("rev-parse", "HEAD")
+    fetch(main)
+    assert run("read", main, "docs/VERSION") == b"0\n"
+    run("read", main, "link/VERSION", failure=b"Check")
+    value = bytes(range(256)) * 260
+    (directory / "value").write_bytes(value)
+    push("edit", main, "docs/VERSION", "docs/old")
+    assert git("rev-parse", "HEAD^") == base
+    assert git("show", "HEAD:docs/VERSION") == value
+    assert git("show", "HEAD:copy/VERSION") == b"0\n"
+    assert git("show", "HEAD:copy/old") == b"remove"
+    assert git("show", "HEAD:docs.md") == b"keep"
+    assert not git("ls-tree", "HEAD", "docs/old")
+    assert git("ls-tree", "HEAD", "docs/VERSION").startswith(b"100755 ")
+    assert git("ls-tree", "HEAD", "link").startswith(b"120000 ")
+    assert git("commit-tree", "HEAD^{tree}", "-p", base.strip(),
+               data=b"Update release files\n") == git("rev-parse", "HEAD")
+    fetch(main)
+    shallow = run("shallow-want", main)
+    result = git("upload-pack", "--stateless-rpc", ".", data=shallow)
+    assert b"shallow " in result
+    (directory / "response").write_bytes(result)
+    assert run("shallow-read", main, "docs/VERSION") == value
+    fetch(main)
+    assert run("read", main, "docs/VERSION") == value
+    for kind in ("tag", "annotate"):
+        ref = "refs/tags/" + kind
+        push(kind, main, ref)
+        fetch(ref)
+        assert git("rev-parse", ref + "^{}") == git("rev-parse", main)
+        assert (git("cat-file", "-t", ref) == b"tag\n") == (kind == "annotate")
+        if kind == "annotate":
+            expected = (
+                b"object " + git("rev-parse", main)
+                + b"type commit\ntag annotate\ntagger CI Bot <ci@example.org> "
+                + b"1700000000 +0000\n\nVersion 1\n"
+            )
+            assert git("cat-file", "tag", ref) == expected
+        push("delete", ref)
+        assert not git("tag", "-l", kind)
+        fetch(main)
+    (directory / "value").write_bytes(b"new")
+    (directory / "old.refs").write_bytes((directory / "upload.refs").read_bytes())
+    (directory / "old.response").write_bytes((directory / "response").read_bytes())
+    push("edit", main, "docs/new", race=True)
+    competing = git("rev-parse", main)
+    fetch(main)
+    push("replay", main, "docs/new")
+    assert git("rev-parse", "HEAD^") == competing
+    assert git("show", "HEAD:docs/other") == b"concurrent"
+    assert git("show", "HEAD:docs/new") == b"new"
+    fetch(main)
+    push("edit", main, "nested/new")
+    assert git("show", "HEAD:nested/new") == b"new"
+    fetch(main)
+    run("export", main, "blocked", failure=b"format")
+    assert not (directory / "blocked").exists()
+    git("read-tree", "HEAD")
+    git("update-index", "--index-info", data=b"0 " + b"0" * 40 + b"\tlink\n")
+    tree = git("write-tree")
+    plain = git("commit-tree", tree.strip(), "-p", "HEAD", data=b"No links")
+    git("update-ref", main, plain.strip())
+    fetch(main)
+    if sys.platform == "linux":
+        run("limited-export", main, "limited", failure=b"partial directory")
+        assert not (directory / "limited").exists()
+        run("export", main, "files")
+        executable = directory / "files/docs/VERSION"
+        assert executable.read_bytes() == value and executable.stat().st_mode & 0o111
+        assert (directory / "files/nested/new").read_bytes() == b"new"
+        run("export", main, "files", failure=b"partial directory")
+    pack = git("pack-objects", "--stdout", "--revs", data=b"HEAD\n")
+    (directory / "objects.pack").write_bytes(pack)
+    assert run("offline", plain.strip(), "docs/VERSION") == value
+    git("fsck", "--strict", "--no-dangling")
+    print("Git verified the object graph")
+
+    git("tag", "-a", "pinned", "-m", "Pinned")
+    pages = "refs/heads/generated-documentation"
+    target = "api/index.html"
+    html = b"<h1>API</h1>\n"
+    (directory / "value").write_bytes(html)
+    push("create", "refs/heads/competing", target, "value", race=True)
+    css = b"body {color: black;}\n"
+    (directory / "second").write_bytes(css)
+    (directory / "marker").write_bytes(b"")
+    push("create", pages, target, "value", "api/style.css", "second", ".nojekyll", "marker")
+    assert git("rev-list", "--count", pages) == b"1\n"
+    assert git("ls-tree", "--name-only", "-r", pages) == b".nojekyll\napi/index.html\napi/style.css\n"
+    assert git("show", pages + ":.nojekyll") == b""
+    for filename in (target, "api/style.css", ".nojekyll"):
+        assert git("ls-tree", pages, filename).startswith(b"100644 ")
+    assert git("show", pages + ":api/style.css") == css
+    assert git("show", pages + ":" + target) == html
+    assert git("rev-parse", main) == plain
+    git("tag", "docs", pages)
+    advertise("upload-pack", "upload.refs")
+    request = run("want-all")
+    result = git("upload-pack", "--stateless-rpc", ".", data=request)
+    (directory / "response").write_bytes(result)
+    assert run("all", "refs/tags/pinned", "docs/VERSION") == value
+    assert run("all", main, "docs/VERSION") == value
+    assert run("all", pages, target) == html
+    assert run("all", "refs/tags/docs", target) == html
+    assert run("all-id", base.strip(), "docs/VERSION") == b"0\n"
+    assert run("all", main, "docs/new") == b"new"
+    run("all-id", competing.strip(), "docs/new", failure=b"Check")
+    assert competing.strip() not in git("show-ref").split()
+    assert run("all-id", competing.strip(), "docs/other") == b"concurrent"
+    git("fsck", "--strict", "--no-dangling")
+    print("Verified new branch and combined fetch with independent histories")
+    git("gc", "--quiet")
+    assert local(topic, repo, "docs/VERSION") == b"0\n"
+    assert local("refs/tags/pinned", repo, "docs/VERSION") == value
+    assert run("pinned", commit.strip(), repo, "docs/VERSION") == b"0\n"
+    git("update-ref", "refs/tags/pinned", commit.strip())
+    assert local("refs/tags/pinned", repo, "docs/VERSION") == b"0\n"
+    source = repo
+    repo = directory / "shallow.git"
+    subprocess.run(["git", "clone", "--quiet", "--bare", "--depth=1",
+                    source.as_uri(), repo], env=env, check=True, timeout=15)
+    fetch(main)
+    assert run("read", main, "docs/VERSION") == value
+    repo = source
+    packfile = next((repo / "objects/pack").glob("*.pack"))
+    packfile.chmod(0o600)
+    packfile.write_bytes(packfile.read_bytes()[:-1])
+    local("HEAD", repo, "docs/VERSION", failure=b"malformed")
+    print("Verified local loose and packed repositories")
+
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory() as tmp:
+        exercise(Path(tmp), Path(sys.argv[1]).resolve())

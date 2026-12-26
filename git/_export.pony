@@ -1,0 +1,91 @@
+use "files"
+
+class _Export
+  let _store: _Objects
+  var _left: USize
+  embed _files: Array[(String, String, Bool)] = Array[(String, String, Bool)]
+  embed _dirs: Array[String] = Array[String]
+  var _paths: USize = 16_777_216
+  var _remaining: USize
+
+  new create(
+    objects: _Objects,
+    budget: USize = 134_217_728,
+    entries: USize = _Tree.limit())
+  =>
+    _remaining = entries
+    _store = objects
+    _left = budget
+
+  fun ref collect(id: String, prefix: String = "", depth: USize = 0)
+    : (None | GitError)
+  =>
+    if not _store.contains(id) then return MissingObject end
+    try
+      let tree = _store(id)?
+      _left = _left -? tree.body.size()
+      let listing = _Tree(tree, _remaining)?
+      _remaining = _remaining - listing.size()
+      for entry in listing.values() do
+        if (depth >= 64) or
+          ((prefix.size() + entry.name.size()) > 4096) or
+          entry.name.contains("\\")
+        then
+          return Unsupported
+        end
+        _paths = _paths -? (prefix.size() + entry.name.size())
+        let path: String = prefix + entry.name
+        let raw = entry.id._raw()?
+        match entry.mode
+        | "40000" =>
+          _dirs.push(path)
+          let result = collect(raw, path + "/", depth + 1)
+          if result isnt None then return result end
+        | "100644" | "100755" =>
+          if not _store.contains(raw) then return MissingObject end
+          let obj = _store(raw)?
+          if obj.kind != 3 then return InvalidData end
+          _left = _left -? obj.body.size()
+          _files.push((path, obj.body, entry.mode == "100755"))
+        else return Unsupported
+        end
+      end
+      None
+    else
+      InvalidData
+    end
+
+  fun write(destination: FilePath): (None | ExportFailed) =>
+    if destination.path.contains("\x00") then return ExportFailed end
+    let caps = destination.caps
+    if not (caps(FileMkdir) and caps(FileStat)) then return ExportFailed end
+    if ((_dirs.size() + _files.size()) > 0) and not caps(FileLookup) then
+      return ExportFailed
+    end
+    if (_files.size() > 0) and not (caps(FileCreate) and caps(FileRead) and
+      caps(FileWrite) and caps(FileChmod))
+    then
+      return ExportFailed
+    end
+    if not destination.mkdir(true) then return ExportFailed end
+    try
+      for dir in _dirs.values() do
+        if not destination.join(dir)?.mkdir(true) then return ExportFailed end
+      end
+      for (path, data, executable) in _files.values() do
+        let file = CreateFile(destination.join(path)?) as File
+        let ok = file.write(data)
+        let mode = FileMode
+        mode.owner_exec = executable
+        mode.group_exec = executable
+        mode.any_exec = executable
+        let changed = file.chmod(consume mode)
+        file.dispose()
+        if not ok or not changed or (file.errno() isnt FileOK) then
+          return ExportFailed
+        end
+      end
+      None
+    else
+      ExportFailed
+    end

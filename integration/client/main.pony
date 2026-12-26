@@ -1,0 +1,106 @@
+use "files"
+use "net"
+use git = "../../git"
+use https = "../../git/https"
+
+actor Main
+  new create(env: Env) =>
+    try
+      let args = env.args
+      let mode = args(1)?
+      let credentials =
+        if mode == "auth" then https.Basic("test", "a:b")? end
+      let roots =
+        if args.size() > 4 then
+          let caps =
+            recover val
+              let rights: FileCaps = FileCaps
+              if mode != "no-read" then rights.set(FileRead) end
+              if mode != "no-stat" then rights.set(FileStat) end
+              rights
+            end
+          let path: String =
+            if mode == "nul" then args(4)? + "\x00extra" else args(4)? end
+          FilePath(FileAuth(env.root), path, caps)
+        end
+      let server =
+        https.Server(
+          TCPConnectAuth(env.root),
+          "localhost",
+          "/a/r.git",
+          args(2)?.u16()?,
+          credentials,
+          args(3)?.u64()?,
+          roots)?
+      if mode == "all" then
+        server.fetch_all(
+          {(result: (git.Repository | https.Failure)) =>
+            match \exhaustive\ result
+            | let repo: git.Repository =>
+              try
+                let first = repo.snapshot("refs/tags/base") as git.Snapshot
+                let last = repo.snapshot("refs/heads/main") as git.Snapshot
+                let a = first.file("VERSION") as String
+                let b = last.file("VERSION") as String
+                env.out.print(a + " to " + b)
+              else
+                env.exitcode(5)
+              end
+            | let err: https.Failure => env.out.print(err.string())
+            end
+          } val)
+        return
+      end
+      let name = if mode == "missing" then "HEADLESS" else "refs/heads/main" end
+      server.fetch(
+        name,
+        {(result: (git.Snapshot | https.Failure))(client: Main tag = this) =>
+          client._received(env, server, result, mode)
+        } val,
+        if mode == "shallow" then 1 else 0 end)
+    else
+      env.exitcode(2)
+    end
+
+  be _received(
+    env: Env,
+    server: https.Server,
+    result: (git.Snapshot | https.Failure),
+    mode: String)
+  =>
+    match \exhaustive\ result
+    | let err: https.Failure => env.out.print(err.string())
+    | let snapshot: git.Snapshot =>
+      try
+        let data = snapshot.file("VERSION") as String
+        if (mode == "push") or (mode == "auth") then
+          let who = git.Signature("CI", "ci@example.org", 1700000000)?
+          let edits: Array[git.Edit] = [git.Put("VERSION", data + "!")]
+          let update = snapshot.edit(edits, who, "Update\n") as git.Update
+          server.push(
+            update,
+            {(status: (None | https.Failure)) =>
+              match \exhaustive\ status
+              | None => env.out.print("ok")
+              | let err: https.Failure => env.out.print(err.string())
+              end
+            } val)
+        else
+          server.discover(
+            {(remote: (git.Remote | https.Failure)) =>
+              try
+                let parent = (remote as git.Remote).refs("refs/tags/base")?
+                match \exhaustive\ snapshot.includes(parent)
+                | true => env.out.print("full " + data)
+                | false => env.out.print("unrelated")
+                | let err: git.GitError => env.out.print(err.string())
+                end
+              else
+                env.exitcode(4)
+              end
+            } val)
+        end
+      else
+        env.exitcode(3)
+      end
+    end

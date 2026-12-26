@@ -1,0 +1,262 @@
+"""Exercise the HTTPS adapter against Git on a disposable TLS server."""
+
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import os
+from pathlib import Path
+import ssl
+import subprocess
+import sys
+import tempfile
+import threading
+
+
+if not __debug__:
+    raise RuntimeError("Run with assertions enabled")
+
+
+def certificate(root, name):
+    config = root / "cert.conf"
+    config.write_text(
+        "[req]\ndistinguished_name=dn\nx509_extensions=ext\nprompt=no\n"
+        f"[dn]\nCN={name}\n[ext]\nsubjectAltName=DNS:{name}\n"
+    )
+    cert = root / (name + ".crt")
+    key = root / (name + ".key")
+    subprocess.run(
+        ["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+         "-keyout", key, "-out", cert, "-config", config],
+        capture_output=True, check=True, timeout=15,
+    )
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.load_cert_chain(cert, key)
+    return ctx, cert
+
+
+def test(root, program):
+    env = {"PATH": os.environ["PATH"], "HOME": str(root), "GIT_CONFIG_NOSYSTEM": "1"}
+
+    repo = root
+
+    def git(*args, data=b""):
+        return subprocess.check_output(
+            ["git", "-c", "user.name=CI", "-c", "user.email=ci@example.org", *args],
+            cwd=repo, env=env, input=data, timeout=15,
+        )
+
+    git("init", "-q", "--initial-branch=main", "--object-format=sha1")
+    version = root / "VERSION"
+    version.write_bytes(b"1")
+    git("add", "VERSION")
+    git("commit", "-qm", "Start")
+    git("tag", "base")
+    version.write_bytes(b"2")
+    git("commit", "-qam", "Next")
+    git("clone", "--quiet", "--bare", ".", "server.git")
+    repo = root / "server.git"
+
+    def advance():
+        tip = git("commit-tree", "HEAD^{tree}", "-p", "HEAD", data=b"Concurrent")
+        git("update-ref", "refs/heads/main", tip.strip())
+
+    ctx, cert = certificate(root, "localhost")
+    other, wrong = certificate(root, "other.invalid")
+
+    class Handler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def log_message(self, *args):
+            pass
+
+        def do_GET(self):
+            service = self.path.split("=")[-1]
+            requests.append((self.command, self.path))
+            assert service in ("git-upload-pack", "git-receive-pack")
+            assert self.path == "/a/r.git/info/refs?service=" + service
+            if case == "stale" and service == "git-receive-pack":
+                advance()
+            line = ("# service=" + service + "\n").encode()
+            if case == "no-lf":
+                line = line.rstrip(b"\n")
+            data = b"%04x" % (4 + len(line)) + line + b"0000"
+            if case == "raw" or (case == "raw-push" and service == "git-receive-pack"):
+                data = b""
+            if case == "empty":
+                data += b"0000"
+            else:
+                data += git(service[4:], "--stateless-rpc", "--advertise-refs", ".")
+            self.reply(service, "advertisement", data)
+
+        def do_POST(self):
+            service = self.path.split("/")[-1]
+            requests.append((self.command, self.path))
+            assert service in ("git-upload-pack", "git-receive-pack")
+            assert self.path == "/a/r.git/" + service
+            assert self.headers["Content-Type"] == "application/x-" + service + "-request"
+            data = self.rfile.read(int(self.headers["Content-Length"]))
+            if case == "race" and service == "git-receive-pack":
+                advance()
+            result = git(service[4:], "--stateless-rpc", ".", data=data)
+            self.reply(service, "result", result)
+
+        def reply(self, service, kind, data):
+            phase = (service, kind)
+            assert self.headers["Host"] == "localhost:" + port
+            media = "application/x-" + service + "-" + kind
+            assert self.headers["Accept"] == media
+            auth = "Basic dGVzdDphOmI=" if mode == "auth" else None
+            assert self.headers.get("Authorization") == auth
+            self.close_connection = True
+            push = phase == ("git-receive-pack", "result")
+            if case == "post-status" and kind == "result":
+                self.send_response(503)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            if case == "bad-pack" and kind == "result":
+                data = data[:-1]
+            if case == "stall":
+                release.wait(12)
+                return
+            if case == "early" or (push and case == "drop"):
+                return
+            if case == "malformed":
+                self.wfile.write(b"bad status\r\n\r\n")
+                return
+            if case in ("201", "204", "307") or (push and case == "redirect"):
+                self.send_response(307 if push else int(case))
+                self.send_header("Location", "/elsewhere")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            self.send_response(200)
+            if case != "absent":
+                self.send_header("Content-Type", "text/html" if case == "type" else media)
+            if case == "double":
+                self.send_header("Content-Type", media)
+            if case == "encoded":
+                self.send_header("Content-Encoding", "gzip")
+            if case == "transfer":
+                self.send_header("Transfer-Encoding", "gzip")
+            if case in ("large", "overflow"):
+                try:
+                    extra = b"x" * (1 << 23)
+                    if case == "overflow":
+                        self.send_header("Transfer-Encoding", "chunked")
+                        self.end_headers()
+                        self.wfile.write(b"%x\r\n" % len(data) + data + b"\r\n")
+                        self.wfile.write(b"800000\r\n" + extra + b"\r\n0\r\n\r\n")
+                    else:
+                        self.send_header("Content-Length", str(len(data) + len(extra)))
+                        self.end_headers()
+                        self.wfile.write(data + extra)
+                except (BrokenPipeError, ConnectionResetError, ssl.SSLEOFError):
+                    pass
+                return
+            if case == "chunked":
+                self.send_header("Transfer-Encoding", "chunked")
+                self.end_headers()
+                self.wfile.write(b"%x\r\n" % len(data) + data + b"\r\n")
+                self.wfile.write(b"0\r\n\r\n")
+                return
+            if case != "close":
+                size = len(data) + (case == "short")
+                self.send_header("Content-Length", str(size))
+            self.end_headers()
+            self.wfile.write(data)
+
+    failures = []
+
+    class Server(ThreadingHTTPServer):
+        daemon_threads = False
+
+        def handle_error(self, request, client_address):
+            failures.append(sys.exc_info()[1])
+
+        def get_request(self):
+            connection, address = super().get_request()
+            connection.settimeout(8)
+            return context.wrap_socket(connection, server_side=True), address
+
+    error = b"The HTTPS exchange failed."
+    unknown = b"The push result is incomplete or invalid. Check the remote."
+    with Server(("127.0.0.1", 0), Handler) as server:
+        port = str(server.server_port)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        requests = []
+        release = threading.Event()
+        context = ctx
+
+        def check(scenario, action, expected, count):
+            nonlocal case, mode, context
+            case, mode = scenario, action
+            requests.clear()
+            context = other if case == "wrong" else ctx
+            idle = "250" if case == "stall" else "5000"
+            args = [program, mode, port, idle]
+            if case != "untrusted":
+                args.append(wrong if case in ("wrong", "other-root") else cert)
+            before = git("show", "HEAD:VERSION")
+            try:
+                result = subprocess.run(
+                    [*args, "--ponymaxthreads=1"],
+                    env=env, cwd=root, timeout=7, capture_output=True,
+                )
+            finally:
+                if case == "stall":
+                    release.set()
+            assert result.returncode == 0 and result.stdout == expected + b"\n", (
+                case, mode, requests, result
+            )
+            assert len(requests) == count, (case, mode, requests)
+            applied = expected in (b"ok", unknown)
+            assert git("show", "HEAD:VERSION") == before + (b"!" if applied else b"")
+            print("Verified", scenario, action, flush=True)
+
+        case = mode = ""
+        try:
+            alias = root / "alias"
+            alias.symlink_to(cert)
+            for flag, pem in (("no-read", cert), ("no-stat", cert), ("nul", cert),
+                              ("read", alias), ("read", root), ("read", version)):
+                result = subprocess.run(
+                    [program, flag, port, "5000", pem, "--ponymaxthreads=1"],
+                    env=env, cwd=root, timeout=7, capture_output=True,
+                )
+                assert result.returncode == 2 and not requests, (flag, pem, result)
+            invalid = b"The Git data is malformed or exceeds a decoding limit."
+            check("raw", "read", invalid, 1)
+            check("raw-push", "push", invalid, 3)
+            for name in ("untrusted", "wrong", "other-root"):
+                check(name, "read", error, 0)
+            check("normal", "all", b"1 to 2", 2)
+            check("empty", "all", b"The ref is missing from the available refs.", 1)
+            check("bad-pack", "all", invalid, 2)
+            check("307", "all", b"HTTP 307", 1)
+            check("post-status", "all", b"HTTP 503", 2)
+            check("normal", "read", b"full 2", 3)
+            check("chunked", "read", b"full 2", 3)
+            check("normal", "shallow", b"A required Git object is missing.", 3)
+            check("normal", "missing", b"The ref is missing from the available refs.", 1)
+            for name in ("201", "204", "307"):
+                check(name, "push", b"HTTP " + name.encode(), 1)
+            for name in ("type", "absent", "double", "encoded", "transfer", "large",
+                         "overflow", "early", "short", "malformed", "stall"):
+                check(name, "read", error, 1)
+            check("stale", "push", b"The advertised ref differs from the expected value.", 3)
+            check("race", "push", b"The server rejected the push.", 4)
+            check("normal", "auth", b"ok", 4)
+            check("no-lf", "push", b"ok", 4)
+            check("close", "push", b"ok", 4)
+            check("redirect", "push", unknown, 4)
+            check("drop", "push", unknown, 4)
+            git("fsck", "--strict", "--no-dangling")
+        finally:
+            server.shutdown()
+            thread.join()
+    assert not failures, failures
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory() as tmp:
+        test(Path(tmp), Path(sys.argv[1]).resolve())

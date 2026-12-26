@@ -1,0 +1,237 @@
+use "collections"
+
+type _Objects is Map[String, _Object] val
+
+class val _Object
+  let kind: U8
+  let body: String
+  let id: String
+  let depth: USize
+
+  new val create(k: U8, data: String, level: USize = 0) ? =>
+    kind = k
+    body = data
+    depth = level
+    let name =
+      match k
+      | 1 => "commit"
+      | 2 => "tree"
+      | 3 => "blob"
+      | 4 => "tag"
+      else error
+      end
+    id = _Sha1(data, name + " " + data.size().string() + "\x00")?
+
+class _Cursor
+  let data: String
+  var pos: USize = 0
+
+  new create(bytes: String) => data = bytes
+
+  fun ref byte(): USize ? =>
+    let b = data(pos)?
+    pos = pos + 1
+    b.usize()
+
+  fun ref take(n: USize): String ? =>
+    if n > (data.size() - pos) then error end
+    let s = data.trim(pos, pos + n)
+    pos = pos + n
+    s
+
+  fun ref word(): USize ? =>
+    var v: USize = 0
+    for i in Range[USize].till(0, 4) do v = (v << 8) or byte()? end
+    v
+
+  fun ref size(first: USize, width: USize = 7): USize ? =>
+    var value = first and ((USize(1) << width) - 1)
+    var shift = width
+    var b = first
+    while b >= 128 do
+      b = byte()?
+      if (shift >= 32) or ((b and 127) > (USize(0xffff_ffff) >> shift)) then
+        error
+      end
+      value = value or ((b and 127) << shift)
+      shift = shift + 7
+    end
+    value
+
+  fun ref distance(): USize ? =>
+    var b = byte()?
+    var n = b and 127
+    while b >= 128 do
+      b = byte()?
+      n = ((n +? 1) *? 128) +? (b and 127)
+    end
+    if n == 0 then error end
+    n
+
+primitive _Delta
+  fun apply(base: _Object, code: String, limit: USize): _Object ? =>
+    let input = _Cursor(code)
+    if input.size(input.byte()?)? != base.body.size() then error end
+    let size = input.size(input.byte()?)?
+    if (size > limit) or (base.depth >= 64) then error end
+    let out = recover iso String end
+    var left = size
+    while input.pos < code.size() do
+      let op = input.byte()?
+      if op >= 128 then
+        let start = _field(input, op, 4)?
+        let count = _field(input, op >> 4, 3)?
+        let n = if count == 0 then USize(65536) else count end
+        if (start > base.body.size()) or (n > (base.body.size() - start)) then
+          error
+        end
+        left = left -? n
+        out.append(base.body, start, n)
+      else
+        if op == 0 then error end
+        left = left -? op
+        out.append(input.take(op)?)
+      end
+    end
+    if left != 0 then error end
+    _Object(base.kind, consume out, base.depth + 1)?
+
+  fun _field(input: _Cursor, mask: USize, n: USize): USize ? =>
+    var result: USize = 0
+    for i in Range[USize].till(0, n) do
+      if ((mask >> i) and 1) == 1 then
+        result = result or (input.byte()? << (8 * i))
+      end
+    end
+    result
+
+class val _Pending
+  let offset: USize
+  let base: (USize | String)
+  let code: String
+
+  new val create(pos: USize, key: (USize | String), data: String) =>
+    offset = pos
+    base = key
+    code = data
+
+class _Budget
+  embed streams: _Inflate = _Inflate
+  var encoded: USize
+  var decoded: USize
+  var objects: USize
+
+  new create(
+    bytes: USize = 134_217_728,
+    compressed: USize = 67_108_864,
+    count: USize = 100_000)
+  =>
+    encoded = compressed
+    decoded = bytes
+    objects = count
+
+  fun ref reserve(n: USize, count: USize) ? =>
+    encoded = encoded -? n
+    objects = objects -? count
+
+class _Pack
+  """
+  A pack must supply all its own bases. REF_DELTA can name an object that
+  comes later.
+  """
+  embed _offsets: Map[USize, _Object] = Map[USize, _Object]
+  let _objects: Map[String, _Object] = Map[String, _Object]
+  let _budget: _Budget
+
+  new create(budget: _Budget = _Budget) => _budget = budget
+
+  fun ref read(data: String): Map[String, _Object] ? =>
+    if data.size() < 32 then error end
+    _budget.reserve(data.size(), 0)?
+    let end_pos = data.size() - 20
+    let input = _Cursor(data.trim(0, end_pos))
+    if (input.take(4)? != "PACK") or (input.word()? != 2) or
+      (_Sha1(input.data)? != data.trim(end_pos))
+    then
+      error
+    end
+    let count = input.word()?
+    _budget.reserve(0, count)?
+    let pending: Array[_Pending] = Array[_Pending]
+    for i in Range[USize].till(0, count) do
+      let pos = input.pos
+      let first = input.byte()?
+      let size = input.size(first, 4)?
+      let kind = (first >> 4) and 7
+      if (size > _budget.decoded) or (kind == 0) or (kind == 5) then error end
+      let key: (USize | String) =
+        match kind
+        | 6 => pos -? input.distance()?
+        | 7 => input.take(20)?
+        else USize(0)
+        end
+      (let body, let stop) =
+        _budget.streams.inflate(input.data, input.pos, size)?
+      input.pos = stop
+      if body.size() != size then error end
+      _budget.decoded = _budget.decoded - size
+      if kind < 5 then
+        _add(pos, _Object(kind.u8(), body)?)?
+      else
+        pending.push(_Pending(pos, key, body))
+      end
+    end
+    if input.pos != end_pos then error end
+    while pending.size() > 0 do
+      var kept: USize = 0
+      for entry in pending.values() do
+        let base =
+          try
+            match \exhaustive\ entry.base
+            | let id: String => _objects(id)?
+            | let pos: USize => _offsets(pos)?
+            end
+          else
+            pending(kept)? = entry
+            kept = kept + 1
+            continue
+          end
+        let obj = _Delta(base, entry.code, _budget.decoded)?
+        _budget.decoded = _budget.decoded - obj.body.size()
+        _add(entry.offset, obj)?
+      end
+      if kept == pending.size() then error end
+      pending.truncate(kept)
+    end
+    _objects
+
+  fun ref _add(pos: USize, obj: _Object) ? =>
+    if _objects.contains(obj.id) then error end
+    _objects(obj.id) = obj
+    _offsets(pos) = obj
+
+primitive _WritePack
+  fun apply(objects: Array[_Object] val): String ? =>
+    recover val _write(objects)? end
+
+  fun _write(objects: Array[_Object] val): String ref ? =>
+    let out: String ref = String .> append("PACK\x00\x00\x00\x02")
+    let count = objects.size()
+    out.push((count >> 24).u8())
+    out.push((count >> 16).u8())
+    out.push((count >> 8).u8())
+    out.push(count.u8())
+    for obj in objects.values() do
+      var n = obj.body.size()
+      var b = (obj.kind << 4) or (n.u8() and 15)
+      n = n >> 4
+      while n > 0 do
+        out.push(b or 128)
+        b = n.u8() and 127
+        n = n >> 7
+      end
+      out.push(b)
+      _Zlib.append(out, obj.body)
+    end
+    out.append(_Sha1(out)?)
+    out

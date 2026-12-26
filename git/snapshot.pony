@@ -1,0 +1,363 @@
+use "files"
+use "collections"
+
+class val Entry
+  """
+  One tree entry. Mode is Git's octal text, including 40000 for directories,
+  120000 for symlinks and 160000 for submodules. Names contain raw bytes.
+  """
+  let name: String
+  let mode: String
+  let id: ObjectId
+
+  new val _create(n: String, m: String, raw: String) =>
+    name = n
+    mode = m
+    id = ObjectId._create(raw)
+
+  fun _key(): String =>
+    if mode == "40000" then name + "/" else name end
+
+primitive _Path
+  fun parts(path: String): Array[String] val ? =>
+    if path.size() > 4096 then error end
+    let items: Array[String] val = recover val path.split_by("/") end
+    if (items.size() == 0) or (items.size() > 64) then error end
+    for part in items.values() do check(part)? end
+    items
+
+  fun check(name: String) ? =>
+    if (name.size() == 0) or (name == ".") or (name == "..") or
+      name.contains("/") or name.contains("\x00") or
+      ((name.size() == 4) and (name.lower() == ".git"))
+    then
+      error
+    end
+
+primitive _Tree
+  fun limit(): USize => 100_000
+
+  fun apply(obj: _Object, remaining: USize = _Tree.limit())
+    : Array[Entry] val ?
+  =>
+    if obj.kind != 2 then error end
+    let data = obj.body
+    let entries = recover iso Array[Entry] end
+    let seen = Set[String]
+    var pos: USize = 0
+    var last: String = ""
+    while pos < data.size() do
+      let space = data.find(" ", pos.isize())?.usize()
+      let mode = data.trim(pos, space)
+      match mode
+      | "100644" | "100755" | "40000" | "120000" | "160000" => None
+      else error
+      end
+      let stop = data.find("\x00", space.isize())?.usize()
+      let name = data.trim(space + 1, stop)
+      _Path.check(name)?
+      if seen.contains(name) or (seen.size() >= remaining) then error end
+      seen.set(name)
+      pos = stop + 21
+      if pos > data.size() then error end
+      let entry = Entry._create(name, mode, data.trim(stop + 1, pos))
+      let key = entry._key()
+      if key <= last then error end
+      last = key
+      entries.push(entry)
+    end
+    consume entries
+
+primitive _Read
+  fun pinned(hex: String, objects: _Objects): (Snapshot | GitError) =>
+    if hex.size() != 40 then return InvalidRequest end
+    try snapshot("", ObjectId._create(_Hex.decode(hex)?), objects)
+    else InvalidRequest
+    end
+
+  fun header(data: String, key: String, pos: USize = 0): String ? =>
+    let start = pos + key.size()
+    let stop = start + 40
+    if not data.at(key, pos.isize()) or (data(stop)? != '\n') then error end
+    _Hex.decode(data.trim(start, stop))?
+
+  fun snapshot(name: String, id: ObjectId, objects: _Objects)
+    : (Snapshot | GitError)
+  =>
+    try
+      var raw = id._raw()?
+      for i in Range[USize].through(0, 32) do
+        if not objects.contains(raw) then return MissingObject end
+        let obj = objects(raw)?
+        match obj.kind
+        | 4 => raw = header(obj.body, "object ")?
+        | 1 =>
+          let tree = header(obj.body, "tree ")?
+          if not objects.contains(tree) then return MissingObject end
+          if objects(tree)?.kind != 2 then return InvalidData end
+          let commit = ObjectId._create(raw)
+          return Snapshot._create(name, id, commit, tree, objects)
+        else return Unsupported
+        end
+      end
+      InvalidData
+    else
+      InvalidData
+    end
+
+class val Snapshot
+  """
+  A commit in memory. The tip names the selected object, which can be a
+  tag. The commit names the result of peeling the tip. Paths are relative
+  to the root tree and always use forward slashes.
+  """
+  let name: String
+  let tip: ObjectId
+  let commit: ObjectId
+  let _root: String
+  let _objects: _Objects
+
+  new val _create(
+    ref_name: String,
+    original: ObjectId,
+    target: ObjectId,
+    root: String,
+    objects: _Objects)
+  =>
+    name = ref_name
+    tip = original
+    commit = target
+    _root = root
+    _objects = objects
+
+  fun entries(path: String = ""): (Array[Entry] val | GitError) =>
+    """
+    List a directory in Git order. Omit the path for the root.
+    """
+    if path == "" then return _entries(_root) end
+    match \exhaustive\ _lookup(path)
+    | let e: Entry =>
+      if e.mode != "40000" then return InvalidRequest end
+      try _entries(e.id._raw()?) else InvalidData end
+    | let err: GitError => err
+    end
+
+  fun _entries(raw: String): (Array[Entry] val | GitError) =>
+    if not _objects.contains(raw) then return MissingObject end
+    try _Tree(_objects(raw)?)? else InvalidData end
+
+  fun _lookup(path: String): (Entry | GitError) =>
+    let parts = try _Path.parts(path)? else return InvalidRequest end
+    var tree = _root
+    for (i, part) in parts.pairs() do
+      match \exhaustive\ _entries(tree)
+      | let list: Array[Entry] val =>
+        var found = false
+        for e in list.values() do
+          if e.name == part then
+            if (i + 1) == parts.size() then return e end
+            if e.mode != "40000" then return InvalidRequest end
+            tree = try e.id._raw()? else return InvalidData end
+            found = true
+            break
+          end
+        end
+        if not found then return MissingPath end
+      | let err: GitError => return err
+      end
+    end
+    MissingPath
+
+  fun file(path: String): (String | GitError) =>
+    """
+    Read the exact bytes of a regular or executable file at this commit.
+    Reject symlinks, submodules and directories.
+    """
+    match \exhaustive\ _lookup(path)
+    | let e: Entry => blob(e)
+    | let err: GitError => err
+    end
+
+  fun blob(entry: Entry): (String | GitError) =>
+    """
+    Read a regular or executable file directly by ID. Use this when walking
+    a listing from entries. The object store can include other commits.
+    This lookup does not check the entry's location in this commit.
+    """
+    if (entry.mode != "100644") and (entry.mode != "100755") then
+      return InvalidRequest
+    end
+    try
+      let obj = _objects(entry.id._raw()?)?
+      if obj.kind == 3 then obj.body else InvalidData end
+    else
+      MissingObject
+    end
+
+  fun includes(ancestor: ObjectId): (Bool | GitError) =>
+    """
+    Check whether this commit equals or descends from ancestor. After a lost
+    branch push reply, fetch the branch again and check the proposed commit.
+    For an annotated tag pass its peeled Snapshot.commit as the ancestor.
+    False means a complete search found no match. An incomplete search
+    without a match returns MissingObject.
+    """
+    try
+      let target = ancestor._raw()?
+      let seen = Set[String]
+      let todo = Array[String] .> push(commit._raw()?)
+      var missing = false
+      while todo.size() > 0 do
+        let id = todo.pop()?
+        if seen.contains(id) then continue end
+        seen.set(id)
+        if not _objects.contains(id) then
+          missing = true
+          continue
+        end
+        let obj = _objects(id)?
+        if obj.kind != 1 then return InvalidData end
+        _Read.header(obj.body, "tree ")?
+        if id == target then return true end
+        var pos: USize = 46
+        while obj.body.at("parent ", pos.isize()) do
+          todo.push(_Read.header(obj.body, "parent ", pos)?)
+          pos = pos + 48
+        end
+      end
+      if missing then MissingObject else false end
+    else
+      InvalidData
+    end
+
+  fun edit(changes: Array[Edit] box, author: Signature, message: String)
+    : (Update | GitError)
+  =>
+    """
+    Propose one commit on an explicit refs/heads/ branch. Use each path once.
+    Supply a nonempty message without NUL bytes and include any final newline.
+    Refuse edits through symlinks, submodules and files. Return NoChanges
+    if the tree stays the same.
+    """
+    if not name.at("refs/heads/") or (tip != commit) then
+      return InvalidRequest
+    end
+    _Commit(name, commit, _objects, _root, changes.values(), author, message)
+
+  fun tag_commit(ref_name: String): (Update | GitError) =>
+    """
+    Propose a new lightweight tag on this commit. Supply a full refs/tags/
+    name. The server must have the commit. On servers with report-status,
+    Update.push returns StaleRef for an advertised tag.
+    """
+    if not _Names.tag_name(ref_name) then return InvalidRequest end
+    try
+      Update._create(ref_name, None, commit, _WritePack(recover val [] end)?)
+    else
+      InvalidData
+    end
+
+  fun annotate(ref_name: String, tagger: Signature, message: String)
+    : (Update | GitError)
+  =>
+    """
+    Propose a new annotated tag on this commit. Supply a full refs/tags/
+    name and a nonempty message without NUL bytes. Include any final newline.
+    The server must have the commit. On servers with report-status,
+    Update.push returns StaleRef for an advertised tag.
+    """
+    if not _Names.tag_name(ref_name) or not _Commit.valid(message) then
+      return InvalidRequest
+    end
+    try
+      let header: String =
+        "object " + commit.hex + "\ntype commit\ntag " + ref_name.trim(10) +
+        "\ntagger " + tagger._format() + "\n"
+      if (header.size() + message.size()) > _Commit.limit() then
+        return InvalidRequest
+      end
+      let body: String = header + message
+      let obj = _Object(4, body)?
+      let pack = _WritePack(recover val [obj] end)?
+      Update._create(ref_name, None, ObjectId._create(obj.id), pack)
+    else
+      InvalidData
+    end
+
+  fun export_to(destination: FilePath): (None | GitError) =>
+    """
+    Export regular files into a new directory on case-sensitive Linux.
+    Supply a new path under an existing private, trusted parent. No process
+    may modify it during export. Reject links, submodules and
+    names with backslashes before writing. Grant FileMkdir and FileStat,
+    plus FileLookup for child paths. For files also grant FileCreate,
+    FileRead, FileWrite and FileChmod.
+    ExportFailed can leave a partial directory. Never reuse that directory.
+    """
+    ifdef linux then
+      let plan = _Export(_objects)
+      let result = plan.collect(_root)
+      if result isnt None then return result end
+      plan.write(destination)
+    else
+      Unsupported
+    end
+
+  fun replay(
+    original: Snapshot,
+    changes: Array[Edit] box,
+    author: Signature,
+    message: String)
+    : (Update | GitError)
+  =>
+    """
+    Apply the same edits after a rejected push. Require the same branch,
+    the same commit or a descendant, and unchanged modes and IDs at every
+    edited path. Check any other inputs to the edits yourself. After an
+    uncertain push, first check includes with the previous proposal's
+    commit ID.
+    """
+    if (name != original.name) or not name.at("refs/heads/") or
+      (original.tip != original.commit) or (tip != commit)
+    then
+      return InvalidRequest
+    end
+    match \exhaustive\ includes(original.commit)
+    | let err: GitError => return err
+    | false => return Conflict
+    | true => None
+    end
+    let reader: _TreeReader = _TreeReader
+    try
+      let batch: _Changes = _Changes
+      for change in changes.values() do batch.add(change)? end
+      let check = _CompareTrees(original._store(), _objects, reader)
+      if not check.same(batch, original._tree_id(), _root)? then
+        return Conflict
+      end
+      edit(changes, author, message)
+    else
+      reader.failure
+    end
+
+  fun _store(): _Objects => _objects
+  fun _tree_id(): String => _root
+
+primitive ReadPack
+  """
+  Open a snapshot from a self-contained version 2 pack without ref data.
+  """
+  fun apply(pack: String, hex: String): (Snapshot | GitError) =>
+    """
+    Supply the bytes starting at PACK and a 40-digit lowercase object ID.
+    For a saved upload response use Fetch.finish for one ref or
+    FetchAll.finish for a combined fetch. A snapshot from ReadPack has
+    an empty name. It cannot produce a branch commit.
+    """
+    if hex.size() != 40 then return InvalidRequest end
+    try
+      let objects: _Objects = recover val _Pack.read(pack)? end
+      _Read.pinned(hex, objects)
+    else
+      InvalidData
+    end

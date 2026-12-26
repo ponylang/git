@@ -1,0 +1,15 @@
+{
+  "deps": [],
+  "packages": [
+    "git",
+    "git/https"
+  ],
+  "info": {
+    "description": "Fetch and update Git snapshots in pure Pony.",
+    "homepage": "https://github.com/ponylang/git",
+    "license": "BSD-2-Clause",
+    "documentation_url": "https://ponylang.github.io/git/",
+    "version": "0.0.0",
+    "name": "git"
+  }
+}

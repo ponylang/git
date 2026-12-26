@@ -1,0 +1,235 @@
+use "collections"
+use "files"
+
+primitive OpenRepository
+  """
+  Read a stable, trusted .git directory or bare repository into memory.
+  """
+  fun apply(dir: FilePath): (Repository | GitError) =>
+    """
+    Supply the Git directory itself. Use the files ref backend and SHA-1
+    objects. Grant FileRead, FileStat and FileLookup.
+    Do not modify or repack the repository while opening it.
+    Open again to see changes.
+    """
+    if dir.path.contains("\x00") then return InvalidRequest end
+    if not (dir.caps(FileRead) and dir.caps(FileStat) and dir.caps(FileLookup))
+    then
+      return ReadFailed
+    end
+    let result: ((Map[String, ObjectId] val, _Objects) | GitError) =
+      recover val _Local(dir).load() end
+    match \exhaustive\ result
+    | (let names: Map[String, ObjectId] val, let store: _Objects) =>
+      Repository._create(names, store)
+    | let err: GitError => err
+    end
+
+class val Repository
+  """
+  Refs and objects from a local directory or a completed FetchAll. A
+  symbolic ref has the ID of its target. Unresolved symbolic refs such as
+  an unborn HEAD have no entry.
+  """
+  let refs: Map[String, ObjectId] val
+  let _objects: _Objects
+
+  new val _create(names: Map[String, ObjectId] val, objects: _Objects) =>
+    refs = names
+    _objects = objects
+
+  fun snapshot(name: String): (Snapshot | GitError) =>
+    """
+    Resolve HEAD or a full ref name. Use refs/heads/ names for branch edits.
+    """
+    try _Read.snapshot(name, refs(name)?, _objects) else MissingRef end
+
+  fun at_id(hex: String): (Snapshot | GitError) =>
+    """
+    Open a pinned commit or annotated tag by its full lowercase ID.
+    """
+    _Read.pinned(hex, _objects)
+
+class _Local
+  let _dir: FilePath
+  embed _budget: _Budget = _Budget
+  var _metadata: USize = 8_388_608
+  var _entries: USize = 250_000
+  var _failure: GitError = InvalidData
+
+  new create(dir: FilePath) => _dir = dir
+
+  fun ref load()
+    : ((Map[String, ObjectId] val, Map[String, _Object]) | GitError)
+  =>
+    try
+      let top = _list(_dir)?
+      if not top.contains("HEAD") then return InvalidData end
+      let names: Map[String, String] = Map[String, String]
+      if top.contains("packed-refs") then
+        _packed(_metadata_file(_dir.join("packed-refs")?)?, names)?
+      end
+      let head = _metadata_file(_dir.join("HEAD")?)?
+      _refs(_dir.join("refs")?, "refs/", names, 0)?
+      names("HEAD") = head
+      let resolved = _resolve(names)?
+      let objects: Map[String, _Object] = Map[String, _Object]
+      _objects(_dir.join("objects")?, objects)?
+      (resolved, objects)
+    else
+      _failure
+    end
+
+  fun ref _list(dir: FilePath): Set[String] ? =>
+    _failure = ReadFailed
+    if FileInfo(dir)?.symlink then error end
+    let handle = Directory(dir)?
+    let items: Array[String] val =
+      try handle.entries()? else error then handle.dispose() end
+    _failure = InvalidData
+    _entries = _entries -? items.size()
+    Set[String] .> union(items.values())
+
+  fun ref _read(path: FilePath, limit: USize): String ? =>
+    _failure = ReadFailed
+    let info = FileInfo(path)?
+    if not info.file or info.symlink then error end
+    if info.size > limit then
+      _failure = InvalidData
+      error
+    end
+    let file = OpenFile(path) as File
+    let data: String = file.read_string(info.size)
+    file.dispose()
+    if (file.errno() isnt FileOK) or (data.size() != info.size) then error end
+    _failure = InvalidData
+    data
+
+  fun ref _metadata_file(path: FilePath): String ? =>
+    let data = _read(path, _metadata)?
+    _metadata = _metadata - data.size()
+    if _Suffix(data, "\n") then data.trim(0, data.size() - 1) else data end
+
+  fun _packed(data: String, names: Map[String, String] ref) ? =>
+    var pos: USize = 0
+    while pos < data.size() do
+      let stop = try data.find("\n", pos.isize())?.usize() else data.size() end
+      let line = data.trim(pos, stop)
+      pos = stop + 1
+      if line.at("#") then continue end
+      if line.at("^") then
+        _id(line.trim(1))?
+        continue
+      end
+      if line(40)? != ' ' then error end
+      let name = line.trim(41)
+      if not _Names.valid(name) or names.contains(name) then error end
+      if names.size() >= _Names.limit() then error end
+      let hex = line.trim(0, 40)
+      _id(hex)?
+      names(name) = hex
+    end
+
+  fun ref _refs(
+    dir: FilePath,
+    prefix: String,
+    names: Map[String, String] ref,
+    depth: USize)
+    ?
+  =>
+    if depth > 64 then error end
+    for part in _list(dir)?.values() do
+      if _Suffix(part, ".lock") then continue end
+      let path = dir.join(part)?
+      let name: String = prefix + part
+      _failure = ReadFailed
+      let info = FileInfo(path)?
+      _failure = InvalidData
+      if info.directory then
+        _refs(path, name + "/", names, depth + 1)?
+      else
+        if not _Names.valid(name) then error end
+        names(name) = _metadata_file(path)?
+        if names.size() > _Names.limit() then error end
+      end
+    end
+
+  fun _id(hex: String): ObjectId ? =>
+    if (hex.size() != 40) or (hex == _Names.zero()) then error end
+    ObjectId._create(_Hex.decode(hex)?)
+
+  fun _resolve(names: Map[String, String] box): Map[String, ObjectId] val ? =>
+    let result = recover iso Map[String, ObjectId] end
+    for (name, value) in names.pairs() do
+      var target = value
+      var hops: USize = 0
+      while target.at("ref: ") do
+        let key = target.trim(5)
+        if not _Names.valid(key) or (hops >= 16) then error end
+        if not names.contains(key) then break end
+        target = names(key)?
+        hops = hops + 1
+      end
+      if not target.at("ref: ") then result(name) = _id(target)? end
+    end
+    consume result
+
+  fun ref _objects(dir: FilePath, store: Map[String, _Object] ref) ? =>
+    for part in _list(dir)?.values() do
+      let path = dir.join(part)?
+      if part == "pack" then
+        let files = _list(path)?
+        for name in files.values() do
+          if not name.at("pack-") or not _Suffix(name, ".pack") then
+            continue
+          end
+          let hex = name.trim(5, name.size() - 5)
+          if not files.contains("pack-" + hex + ".idx") then error end
+          let data = _read(path.join(name)?, _budget.encoded)?
+          if (data.size() < 32) or
+            (_Hex(data.trim(data.size() - 20)) != hex)
+          then
+            error
+          end
+          for obj in _Pack(_budget).read(data)?.values() do
+            _add(store, obj)?
+          end
+        end
+      elseif part.size() == 2 then
+        _Hex.decode(part)?
+        for suffix in _list(path)?.values() do
+          if suffix.size() != 38 then continue end
+          let data = _read(path.join(suffix)?, _budget.encoded)?
+          let obj = _Loose(data, _budget)?
+          if _Hex(obj.id) != (part + suffix) then error end
+          _add(store, obj)?
+        end
+      end
+    end
+
+  fun _add(store: Map[String, _Object] ref, obj: _Object) ? =>
+    if store.contains(obj.id) then
+      let old = store(obj.id)?
+      if (old.kind != obj.kind) or (old.body != obj.body) then error end
+    end
+    store(obj.id) = obj
+
+primitive _Loose
+  fun apply(data: String, budget: _Budget): _Object ? =>
+    budget.reserve(data.size(), 1)?
+    (let raw, let stop) = budget.streams.inflate(data, 0, budget.decoded)?
+    if stop != data.size() then error end
+    budget.decoded = budget.decoded - raw.size()
+    let space = raw.find(" ")?.usize()
+    let kind: U8 =
+      match raw.trim(0, space)
+      | "commit" => 1
+      | "tree" => 2
+      | "blob" => 3
+      | "tag" => 4
+      else error
+      end
+    let sep = raw.find("\x00", space.isize())?.usize()
+    let body = raw.trim(sep + 1)
+    if raw.trim(space + 1, sep) != body.size().string() then error end
+    _Object(kind, body)?
