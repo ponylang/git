@@ -73,6 +73,6 @@ $(HTTPS_DIR)/https: $(HTTPS)
 	mkdir -p $(HTTPS_DIR)
 	$(PONYC) $(FLAGS) $(SSL) -o $(HTTPS_DIR) git/https
 
-$(HTTPS_DIR)/retry: $(HTTPS) $(wildcard examples/retry/*.pony)
+$(HTTPS_DIR)/retry: $(HTTPS) $(wildcard examples/*.pony) $(wildcard examples/retry/*.pony)
 	mkdir -p $(HTTPS_DIR)
 	$(PONYC) $(FLAGS) $(SSL) -o $(HTTPS_DIR) examples/retry

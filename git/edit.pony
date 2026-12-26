@@ -176,12 +176,14 @@ class _TreeReader
 class _Builder
   let _reader: _TreeReader
   let _old: _Objects
+  embed _previous: _ParentBlobs
   embed _seen: Set[String] = Set[String]
   embed _new: Array[_Object] = Array[_Object]
   var _budget: USize = _Commit.limit()
 
   new create(objects: _Objects, reader: _TreeReader) =>
     _old = objects
+    _previous = _ParentBlobs(objects, "")
     _reader = reader
 
   fun ref _save(kind: U8, data: String): String ? =>
@@ -219,8 +221,10 @@ class _Builder
       | let edit: Edit =>
         var mode: String = "100644"
         if not (previous is None) then
-          mode = (previous as Entry).mode
+          let file = previous as Entry
+          mode = file.mode
           if (mode != "100644") and (mode != "100755") then error end
+          _previous.remember(file.id._raw()?)
         end
         match \exhaustive\ edit
         | let put: Put =>
@@ -274,9 +278,10 @@ class _Builder
     let body: String = header + message
     let next = ObjectId._create(_save(1, body)?)
     let list = recover iso Array[_Object] end
-    let previous = _ParentBlobs(_old, reuse_from)
+    _previous.scan(reuse_from)
+    // The source of a move may follow its destination in the traversal.
     for obj in _new.values() do
-      if (obj.kind != 3) or not previous.contains(obj.id) then
+      if (obj.kind != 3) or not _previous.contains(obj.id) then
         list.push(obj)
       end
     end
@@ -299,6 +304,14 @@ class _ParentBlobs
     _store = store
     _bytes = bytes
     _entries = entries
+    scan(root)
+
+  fun ref remember(raw: String) =>
+    try
+      if _store(raw)?.kind == 3 then _ids.set(raw) end
+    end
+
+  fun ref scan(root: String) =>
     // Reuse is optional. Keep proven matches if the old tree is
     // incomplete, malformed or too large to scan.
     if root != "" then try _visit(root, 0)? end end
@@ -314,10 +327,6 @@ class _ParentBlobs
     for item in items.values() do
       match item.mode
       | "40000" => _visit(item.id._raw()?, depth + 1)?
-      | "100644" | "100755" =>
-        let raw = item.id._raw()?
-        if _store.contains(raw) and (_store(raw)?.kind == 3) then
-          _ids.set(raw)
-        end
+      | "100644" | "100755" => remember(item.id._raw()?)
       end
     end

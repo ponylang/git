@@ -203,6 +203,12 @@ class \nodoc\ iso _TestParentBlobs is UnitTest
   =>
     let bot = Signature("A", "a@b", 1)?
     let update = source.replace_all_files(files, bot, "next") as Update
+    _Sent(h, source, update)?
+
+primitive \nodoc\ _Sent
+  fun apply(h: TestHelper, source: Snapshot, update: Update)
+    : Map[String, _Object] ?
+  =>
     let ad = _Fixture.ad(source.commit.hex, source.name)
     let push = update.push(ad) as Push
     let packets = _Packets(push.body)
@@ -261,4 +267,70 @@ class \nodoc\ iso _TestLocalRefs is UnitTest
       end
     then
       h.assert_true(temp.remove())
+    end
+
+class \nodoc\ iso _TestEditBlobs is UnitTest
+  fun name(): String => "git/edit-blobs"
+
+  fun apply(h: TestHelper) ? =>
+    let source = _Object(3, "draft")?
+    let unrelated = _Object(3, "only in another revision")?
+    let revised = _Object(3, "edited")?
+    let empty = _Object(3, "")?
+    let bot = Signature("A", "a@b", 1)?
+    for mode in ["100644"; "100755"].values() do
+      let leaf = _Object(2, mode + " note\x00" + source.id)?
+      // Map traversal can visit the destination before the source.
+      for from in ["a"; "b"].values() do
+        let dest = if from == "a" then "b" else "a" end
+        let path: String = from + "/note"
+        let tree = _Object(2, "40000 " + from + "\x00" + leaf.id)?
+        let parent = _Fixture.commit(tree, [], "parent")?
+        let original =
+          _Fixture.snapshot(
+            parent,
+            recover val [parent; tree; leaf; source; unrelated] end)?
+        let edits: Array[Edit] =
+          [ Put(dest + "/copy", source.body)
+            Put(dest + "/other", unrelated.body)
+            Put(dest + "/first", revised.body)
+            Put(dest + "/second", revised.body)
+            Remove(path) ]
+        let proposal = original.edit(edits, bot, "move") as Update
+        let sent = _Sent(h, original, proposal)?
+        h.assert_false(sent.contains(source.id))
+        h.assert_true(sent.contains(unrelated.id))
+        h.assert_true(sent.contains(revised.id))
+        h.assert_eq[USize](5, sent.size())
+        h.assert_true(
+          original.edit([Put(path, source.body)], bot, "same") is NoChanges)
+
+        let missing =
+          _Fixture.snapshot(parent, recover val [parent; tree; leaf] end)?
+        let fallback = missing.edit(edits, bot, "move") as Update
+        h.assert_true(_Sent(h, missing, fallback)?.contains(source.id))
+        h.assert_eq[String](
+          (proposal.new_id as ObjectId).hex,
+          (fallback.new_id as ObjectId).hex)
+
+        let child = _Fixture.commit(tree, [parent], "child")?
+        let next =
+          _Fixture.snapshot(
+            child,
+            recover val [parent; child; tree; leaf; source] end)?
+        let rotate: Array[Edit] =
+          [Put(path, empty.body); Put(dest + "/copy", source.body)]
+        let update = next.replay(original, rotate, bot, "rotate") as Update
+        let replayed = _Sent(h, next, update)?
+        h.assert_false(replayed.contains(source.id))
+        h.assert_true(replayed.contains(empty.id))
+        h.assert_eq[String](next.commit.hex, (update.old_id as ObjectId).hex)
+
+        let available = next.replay(missing, rotate, bot, "rotate") as Update
+        h.assert_false(_Sent(h, next, available)?.contains(source.id))
+        let partial =
+          _Fixture.snapshot(child, recover val [parent; child; tree; leaf] end)?
+        let send = partial.replay(original, rotate, bot, "rotate") as Update
+        h.assert_true(_Sent(h, partial, send)?.contains(source.id))
+      end
     end

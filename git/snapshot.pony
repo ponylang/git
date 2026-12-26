@@ -298,7 +298,8 @@ class val Snapshot
     Propose one commit on an explicit refs/heads/ branch. Use each path once.
     Supply a nonempty message without NUL bytes and include any final newline.
     Refuse edits through symlinks, submodules and files. Return NoChanges
-    if the tree stays the same.
+    if the tree stays the same. The pack can omit blobs already present
+    at edited paths in the parent. All puts count toward the edit limit.
     """
     if not _branch() then return InvalidRequest end
     _Commit(
@@ -468,7 +469,8 @@ class val Snapshot
     the same commit or a descendant, and unchanged modes and IDs at every
     edited path. Check any other inputs to the edits yourself. After an
     uncertain push, first check includes with the previous proposal's
-    commit ID.
+    commit ID. As with edit, the pack can omit blobs already present
+    at edited paths in the new parent.
     """
     if (name != original.name) or not _branch() or not original._branch() then
       return InvalidRequest

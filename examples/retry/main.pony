@@ -8,22 +8,32 @@ actor Main
   new create(env: Env) =>
     try
       let args = env.args
-      if ((args.size() != 8) and (args.size() != 9)) or
-        (args(1)? != "--push")
-      then
-        error
-      end
+      let last = args.size() - 1
+      let with_ca = args(last)?.at("ca=")
+      let stop = if with_ca then last else args.size() end
+      let operation: (_Line | _Notes) =
+        match args(1)?
+        | "--push" if stop == 8 =>
+          _Line(_value(args(6)?, "file=")?, _value(args(7)?, "entry=")?)
+        | "--push-notes" =>
+          match \exhaustive\ _ReadNotes(args, stop)?
+          | let notes: _Notes => notes
+          | let diagnostic: String =>
+            env.err.print(diagnostic)
+            env.exitcode(1)
+            return
+          end
+        else error
+        end
       let port = args(3)?.u16()?
       if args(3)? != port.string() then error end
       let branch = args(5)?
       if not branch.at("refs/heads/") or (branch.size() <= 11) then error end
-      let file = _value(args(6)?, "file=")?
-      let entry = _value(args(7)?, "entry=")?
       let roots =
-        if args.size() == 9 then
+        if with_ca then
           let caps =
             recover val FileCaps .> set(FileRead) .> set(FileStat) end
-          FilePath(FileAuth(env.root), _value(args(8)?, "ca=")?, caps)
+          FilePath(FileAuth(env.root), _value(args(last)?, "ca=")?, caps)
         end
       let server =
         https.Server(
@@ -31,11 +41,13 @@ actor Main
           where roots = roots)?
       let author =
         git.Signature("CI Bot", "ci@example.org", Time.now()._1.u64())?
-      _Append(env, server, branch, file, entry, author)
+      _Retry(env, server, branch, operation, author)
     else
       env.err.print(
         "Check TLS and arguments. Use --push HOST PORT /path.git " +
-        "refs/heads/BRANCH file=PATH entry=TEXT [ca=CA_FILE]")
+        "refs/heads/BRANCH file=PATH entry=TEXT [ca=CA_FILE] " +
+        "or --push-notes HOST PORT /path.git refs/heads/BRANCH " +
+        "note=NAME.md [note=...] [ca=CA_FILE]")
       env.exitcode(1)
     end
 
@@ -43,34 +55,31 @@ actor Main
     if not arg.at(prefix) or (arg.size() == prefix.size()) then error end
     arg.trim(prefix.size())
 
-actor _Append
+actor _Retry
   let _env: Env
   let _server: https.Server
   let _branch: String
-  let _file: String
-  let _line: String
+  let _operation: (_Line | _Notes)
   let _author: git.Signature
 
   new create(
     env: Env,
     server: https.Server,
     branch: String,
-    file: String,
-    entry: String,
+    operation: (_Line | _Notes),
     author: git.Signature)
   =>
     _env = env
     _server = server
     _branch = branch
-    _file = file
-    _line = entry + "\n"
+    _operation = operation
     _author = author
     _fetch(5)
 
   fun _fetch(retries: USize) =>
     _server.fetch(
       _branch,
-      {(result: (git.Snapshot | https.Failure))(client: _Append tag = this) =>
+      {(result: (git.Snapshot | https.Failure))(client: _Retry tag = this) =>
         client._prepare(result, retries)
       } val
       where depth = 1)
@@ -78,7 +87,7 @@ actor _Append
   be _prepare(result: (git.Snapshot | https.Failure), retries: USize) =>
     let proposal =
       match \exhaustive\ result
-      | let snapshot: git.Snapshot => _edit(snapshot)
+      | let snapshot: git.Snapshot => _operation(snapshot, _author)
       | let err: https.Failure => err
       end
     match \exhaustive\ proposal
@@ -90,18 +99,10 @@ actor _Append
         _env.err.print("Proposed " + id.hex)
         _server.push(
           update,
-          {(reply: (None | https.Failure))(client: _Append tag = this) =>
+          {(reply: (None | https.Failure))(client: _Retry tag = this) =>
             client._pushed(reply, id, retries)
           } val)
       end
-    end
-
-  fun _edit(snapshot: git.Snapshot): (git.Update | git.GitError) =>
-    match \exhaustive\ snapshot.file(_file)
-    | let old: String =>
-      let put = git.Put(_file, old + _line)
-      snapshot.edit([put], _author, "Append CI entry\n")
-    | let err: git.GitError => err
     end
 
   be _pushed(
@@ -115,7 +116,7 @@ actor _Append
     | let err: https.Failure =>
       if ((err is git.StaleRef) or (err is git.Rejected)) and (retries > 0)
       then
-        // Another run can change the same file. Recompute from its bytes.
+        // Another run can change any input. Read them all again.
         _fetch(retries - 1)
       else
         _fail(err)
@@ -125,7 +126,7 @@ actor _Append
   fun _verify(id: git.ObjectId, depth: U16) =>
     _server.fetch(
       _branch,
-      {(result: (git.Snapshot | https.Failure))(client: _Append tag = this) =>
+      {(result: (git.Snapshot | https.Failure))(client: _Retry tag = this) =>
         client._verified(result, id, depth)
       } val
       where depth = depth)
@@ -153,3 +154,21 @@ actor _Append
   fun _fail(err: https.Failure) =>
     _env.err.print(err.string())
     _env.exitcode(1)
+
+class val _Line
+  let _file: String
+  let _line: String
+
+  new val create(file: String, entry: String) =>
+    _file = file
+    _line = entry + "\n"
+
+  fun apply(snapshot: git.Snapshot, author: git.Signature)
+    : (git.Update | git.GitError)
+  =>
+    match \exhaustive\ snapshot.file(_file)
+    | let old: String =>
+      let put = git.Put(_file, old + _line)
+      snapshot.edit([put], author, "Append CI entry\n")
+    | let err: git.GitError => err
+    end

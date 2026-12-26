@@ -1,4 +1,7 @@
 """
-Append an entry to an existing file and push the commit over HTTPS.
-Recompute after rejection and check the branch after a lost reply.
+Push a commit over HTTPS. Use --push to append an entry to an existing
+file. Use --push-notes to append notes to next-release.md and delete
+the selected files in one commit. The example creates next-release.md
+if absent. It recomputes the edit after rejection and checks the branch
+after a lost reply.
 """
