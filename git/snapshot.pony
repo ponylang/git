@@ -476,8 +476,9 @@ primitive ReadPack
     """
     Supply the bytes starting at PACK and a 40-digit lowercase object ID.
     ReadPack peels annotated tags. For a saved upload response use
-    Fetch.finish for one ref or exact commit. Use FetchAll.finish for
-    a combined fetch. A snapshot from ReadPack has an empty name.
+    Fetch.finish for one ref or exact commit. Use FetchCommits.finish
+    for several commit IDs or FetchAll.finish for HEAD, branches and tags.
+    A snapshot from ReadPack has an empty name.
     It cannot produce a branch commit.
     """
     if hex.size() != 40 then return InvalidRequest end

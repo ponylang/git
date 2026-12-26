@@ -1,6 +1,7 @@
 """
 Use Server to discover refs, fetch one snapshot or a repository and push
 an update over HTTPS. Use Server.fetch_commit for a specific commit ID.
+Use Server.fetch_commits to request several commit IDs together.
 Use Server.fetch_bundle to save the refs and pack for offline use with
 ReadBundle.
 
