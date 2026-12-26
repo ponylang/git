@@ -99,7 +99,9 @@ class _Local
       error
     end
     let file = OpenFile(path) as File
-    let data: String = file.read_string(info.size)
+    // read_string(0) can set FileEOF for an empty file.
+    let data: String =
+      if info.size == 0 then "" else file.read_string(info.size) end
     file.dispose()
     if (file.errno() isnt FileOK) or (data.size() != info.size) then error end
     _failure = InvalidData

@@ -7,8 +7,9 @@ type Edit is (Put | Remove)
 
 class val Put
   """
-  Insert or replace a regular file. Keep the executable bit on existing
-  files. New files have mode 100644.
+  Insert or replace a regular file. Snapshot.edit and Snapshot.replay
+  keep the executable bit on existing files. New files and all files
+  in a complete replacement have mode 100644.
   """
   let path: String
   let data: String
@@ -81,7 +82,9 @@ primitive CreateBranch
       return InvalidRequest
     end
     let empty: _Objects = recover val Map[String, _Object] end
-    _Commit(name, None, empty, "", files.values(), author, message)
+    _Commit(
+      name, None, empty, "", files.values(), author, message
+      where complete = true)
 
 primitive _Commit
   fun limit(): USize => 67_108_864
@@ -101,19 +104,19 @@ primitive _Commit
     root: String,
     changes: Iterator[Edit],
     author: Signature,
-    message: String)
+    message: String,
+    complete: Bool)
     : (Update | GitError)
   =>
     if not valid(message) then return InvalidRequest end
     let reader: _TreeReader = _TreeReader
     try
       let batch: _Changes = _Changes
-      for change in changes do batch.add(change, parent is None)? end
-      if (parent isnt None) and (batch.nodes.size() == 0) then
-        return NoChanges
-      end
+      for change in changes do batch.add(change, complete)? end
+      if not complete and (batch.nodes.size() == 0) then return NoChanges end
       let builder = _Builder(objects, reader)
-      let tree = builder.tree(root, batch)?
+      let base = if complete then "" else root end
+      let tree = builder.root_tree(base, batch)?
       if (parent isnt None) and (tree == root) then return NoChanges end
       builder.build(name, parent, tree, message, author)?
     else
@@ -126,7 +129,7 @@ class _Changes
 
   new create(limit: USize = _Commit.limit()) => _remaining = limit
 
-  fun ref add(edit: Edit, initial: Bool = false) ? =>
+  fun ref add(edit: Edit, complete: Bool = false) ? =>
     let path =
       match \exhaustive\ edit
       | let p: Put => p.path
@@ -137,7 +140,7 @@ class _Changes
     for (i, part) in parts.pairs() do
       let leaf = (i + 1) == parts.size()
       let exists = dir.nodes.contains(part)
-      if initial and not exists then
+      if complete and not exists then
         if dir.nodes.size() >= _Tree.limit() then error end
         let mode = if leaf then "100644" else "40000" end
         _remaining = _remaining -? _Commit.entry_size(mode, part)
@@ -188,7 +191,12 @@ class _Builder
     end
     obj.id
 
-  fun ref tree(raw: String, changes: _Changes): String ? =>
+  fun ref root_tree(raw: String, changes: _Changes): String ? =>
+    // A commit needs a root tree even when it contains no files.
+    let id = _tree(raw, changes)?
+    if id == "" then _save(2, "")? else id end
+
+  fun ref _tree(raw: String, changes: _Changes): String ? =>
     let entries = _reader.entries(_old, raw)?
     for (name, change) in changes.nodes.pairs() do
       let previous = try entries(name)? else None end
@@ -200,7 +208,7 @@ class _Builder
           if e.mode != "40000" then error end
           before = e.id._raw()?
         end
-        let after = tree(before, sub)?
+        let after = _tree(before, sub)?
         if after == "" then
           entries.remove(name)?
         else
@@ -250,7 +258,6 @@ class _Builder
     author: Signature)
     : Update ?
   =>
-    let tree_id = if root == "" then _save(2, "")? else root end
     let who = author._format()
     let lineage: String =
       match \exhaustive\ parent
@@ -258,7 +265,7 @@ class _Builder
       | None => ""
       end
     let header: String =
-      "tree " + _Hex(tree_id) + "\n" + lineage + "author " + who +
+      "tree " + _Hex(root) + "\n" + lineage + "author " + who +
       "committer " + who + "\n"
     if (header.size() + message.size()) > _budget then error end
     let body: String = header + message

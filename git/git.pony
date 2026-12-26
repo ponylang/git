@@ -8,7 +8,8 @@ Repository.
 
 Use Snapshot.file to read one file or Snapshot.export_to to write a new
 directory on Linux. A snapshot from a branch also supports Snapshot.edit.
-For a new branch use CreateBranch with the complete set of files.
+For a new branch use CreateBranch with the complete set of files. For
+later deployments Snapshot.replace_all_files replaces the entire tree.
 Use Update.push with a fresh receive advertisement and verify the response
 with Push.finish.
 

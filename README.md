@@ -43,6 +43,16 @@ Choose an explicit branch such as `refs/heads/main` to prepare a commit. The def
 
 Call `Snapshot.edit` with an array of `Put` and `Remove` operations, a `Signature` and a message. For tags use `Snapshot.tag_commit`, `Snapshot.annotate` or `Remote.delete_tag`. To start a new branch, call `CreateBranch` with the full branch name, a complete array of `Put` operations, a signature and a message. This proposes a commit with no parents. The push requires the branch to be absent. Send the resulting `Update` to the same repository. Only the callback receiving `None` confirms success.
 
+### Publishing a generated site
+
+Use a dedicated branch. On the first deployment, call `CreateBranch`. On later deployments, fetch the branch at depth one and call `Snapshot.replace_all_files` with the complete array of `Put` operations, a signature and a message. The new commit has the previous tip as its only parent. The method returns `NoChanges` for an identical tree.
+
+**Replacement removes every omitted path.** An empty array clears the site. All output files have mode 100644. This operation can replace directories with files and files with directories. Use `Snapshot.edit` to keep other files and existing executable bits.
+
+When the site changes, the push request includes every distinct blob, including unchanged assets. For a later depth-one fetch, allow room in the [reader limits](#limits) for the commit, all trees and all distinct blobs. Even a single tree with 100,000 distinct blobs exceeds the 100,000-object limit.
+
+If another publisher wins the race, check the latest deployment before publishing again. A newer build may already be live.
+
 ### Using another HTTP client
 
 Use Git Smart HTTP protocol v0. Keep all requests on the same trusted repository. Check HTTP status and content type before passing a body to the package. Treat all bodies and file contents as raw bytes.

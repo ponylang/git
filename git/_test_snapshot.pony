@@ -16,6 +16,13 @@ class \nodoc\ iso _TestHistory is UnitTest
     let annotated = _Object(4, note)?
     let tagged =
       _Fixture.snapshot(annotated, recover val [annotated; right; tree] end)?
+    let who = Signature("Bot", "a@b", 1)?
+    let put = Put("file", "contents")
+    let branch = _Fixture.snapshot(right, recover val [right; tree] end)?
+    h.assert_true(tagged.edit([put], who, "x") is InvalidRequest)
+    h.assert_true(tagged.replace_all_files([put], who, "x") is InvalidRequest)
+    h.assert_true(tagged.replay(branch, [put], who, "x") is InvalidRequest)
+    h.assert_true(branch.replay(tagged, [put], who, "x") is InvalidRequest)
     h.assert_true(snapshot.includes(tagged.commit) as Bool)
     h.assert_false(snapshot.includes(tagged.tip) as Bool)
     let first = ObjectId._create(left.id)
@@ -70,6 +77,8 @@ class \nodoc\ iso _TestEdit is UnitTest
     h.assert_true(lost.entries("dir") is MissingObject)
     h.assert_true(bad.entries("dir") is InvalidData)
     h.assert_true(lost.edit(edits, who, "x") is MissingObject)
+    let site = lost.replace_all_files([Put("dir/x", "y")], who, "x")
+    h.assert_eq[String](lost.name, (site as Update).name)
     h.assert_true(bad.edit(edits, who, "x") is InvalidData)
     h.assert_true(lost.replay(s, edits, who, "x") is MissingObject)
     h.assert_true(bad.replay(s, edits, who, "x") is InvalidData)

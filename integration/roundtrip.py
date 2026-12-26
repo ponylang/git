@@ -46,12 +46,13 @@ def exercise(directory, program):
             git(service, "--stateless-rpc", "--advertise-refs", ".")
         )
 
-    def fetch(ref):
+    def fetch(ref, shallow=False):
+        prefix = "shallow-" if shallow else ""
         advertise("upload-pack", "upload.refs")
-        want = run("want", ref)
+        want = run(prefix + "want", ref)
         pack = git("upload-pack", "--stateless-rpc", ".", data=want)
         (directory / "response").write_bytes(pack)
-        assert run("commit", ref) == git("rev-parse", ref + "^{commit}")
+        assert run(prefix + "commit", ref) == git("rev-parse", ref + "^{commit}")
 
     def push(*args, race=False):
         advertise("receive-pack", "receive.refs")
@@ -65,14 +66,14 @@ def exercise(directory, program):
             winner = git("rev-parse", "HEAD")
             git("update-ref", args[1], winner.strip())
         elif race:
-            git("read-tree", "HEAD")
+            git("read-tree", args[1])
             extra = git("hash-object", "-w", "--stdin", data=b"concurrent")
             git("update-index", "--add", "--cacheinfo", "100644", extra.strip(), "docs/other")
             tree = git("write-tree")
-            tip = git("commit-tree", tree.strip(), "-p", "HEAD",
+            tip = git("commit-tree", tree.strip(), "-p", args[1],
                       data=b"Competing writer\n")
-            git("update-ref", main, tip.strip())
-            winner = git("rev-parse", "HEAD")
+            git("update-ref", args[1], tip.strip())
+            winner = git("rev-parse", args[1])
         status = git("receive-pack", "--stateless-rpc", ".", data=request)
         (directory / "status").write_bytes(status)
         run("check-" + args[0], *args[1:], failure=b"rejected" if race else None)
@@ -123,6 +124,8 @@ def exercise(directory, program):
     assert local("HEAD", dot, "docs/VERSION") == b"0\n"
     commit = git("rev-parse", "HEAD")
     packed = dot / "packed-refs"
+    packed.write_bytes(b"")
+    assert local("HEAD", dot, "docs/VERSION") == b"0\n"
     records = b"".join(
         commit.strip() + b" refs/tags/t%05d\n" % i for i in range(99_998)
     )
@@ -241,9 +244,10 @@ def exercise(directory, program):
     css = b"body {color: black;}\n"
     (directory / "second").write_bytes(css)
     (directory / "marker").write_bytes(b"")
-    push("create", pages, target, "value", "api/style.css", "second", ".nojekyll", "marker")
+    push("create", pages, target, "value", "api/style.css", "second",
+         ".nojekyll", "marker", "stale.html", "value")
     assert git("rev-list", "--count", pages) == b"1\n"
-    assert git("ls-tree", "--name-only", "-r", pages) == b".nojekyll\napi/index.html\napi/style.css\n"
+    assert git("ls-tree", "--name-only", "-r", pages) == b".nojekyll\napi/index.html\napi/style.css\nstale.html\n"
     assert git("show", pages + ":.nojekyll") == b""
     for filename in (target, "api/style.css", ".nojekyll"):
         assert git("ls-tree", pages, filename).startswith(b"100644 ")
@@ -266,6 +270,44 @@ def exercise(directory, program):
     assert run("all-id", competing.strip(), "docs/other") == b"concurrent"
     git("fsck", "--strict", "--no-dangling")
     print("Verified new branch and combined fetch with independent histories")
+    first_site = git("rev-parse", pages)
+    fetch(pages, shallow=True)
+    fresh = b"site version 2\n"
+    (directory / "fresh").write_bytes(fresh)
+    publish = ("shallow-replace", pages, "api", "fresh", ".nojekyll/note", "value")
+    push(*publish)
+    second_site = git("rev-parse", pages)
+    assert git("rev-parse", pages + "^@") == first_site
+    assert git("ls-tree", "--name-only", "-r", pages) == b".nojekyll/note\napi\n"
+    assert git("show", pages + ":api") == fresh
+    assert git("show", pages + ":.nojekyll/note") == html
+    for filename in ("api", ".nojekyll/note"):
+        assert git("ls-tree", pages, filename).startswith(b"100644 ")
+
+    fetch(pages, shallow=True)
+    assert b"shallow " + second_site.strip() in (directory / "response").read_bytes()
+    advertise("receive-pack", "receive.refs")
+    assert run(*publish) == b""
+    run(*publish, "api", "value", failure=b"invalid")
+    # A failed seek must not turn a source file into an empty blob.
+    status = Path("/proc/self/status")
+    if sys.platform == "linux" and status.is_file():
+        with status.open("rb") as source:
+            try:
+                source.seek(0, os.SEEK_END)
+            except OSError:
+                result = run("shallow-replace", pages, "x", status, failure=b"Check")
+                assert result == b""
+    run("check-shallow-replace", *publish[1:], failure=b"unchanged")
+    push("shallow-replace", pages, "api", "value", race=True)
+    assert git("rev-parse", pages + "^@") == second_site
+    assert git("show", pages + ":docs/other") == b"concurrent"
+    assert git("show", pages + ":api") == fresh
+    assert git("rev-parse", "refs/tags/docs") == first_site
+    assert git("show", "refs/tags/docs:" + target) == html
+    assert git("rev-parse", main) == plain
+    git("fsck", "--strict", "--no-dangling")
+    print("Verified clean site replacement and concurrent publication")
     git("gc", "--quiet")
     assert local(topic, repo, "docs/VERSION") == b"0\n"
     assert local("refs/tags/pinned", repo, "docs/VERSION") == value
