@@ -57,9 +57,9 @@ HTTPS := $(wildcard git/https/*.pony) $(SOURCES) Makefile
 
 https-test: $(HTTPS_DIR)/https $(HTTPS_DIR)/client https-example
 	$(HTTPS_DIR)/https --sequential
-	python3 integration/https.py $(HTTPS_DIR)/client
+	python3 -B integration/https.py $(HTTPS_DIR)/client $(HTTPS_DIR)/retry
 
-https-example: $(HTTPS_DIR)/fetch
+https-example: $(HTTPS_DIR)/fetch $(HTTPS_DIR)/retry
 
 $(HTTPS_DIR)/client: $(HTTPS) $(wildcard integration/client/*.pony)
 	mkdir -p $(HTTPS_DIR)
@@ -72,3 +72,7 @@ $(HTTPS_DIR)/fetch: $(HTTPS) $(wildcard examples/*.pony) $(wildcard examples/fet
 $(HTTPS_DIR)/https: $(HTTPS)
 	mkdir -p $(HTTPS_DIR)
 	$(PONYC) $(FLAGS) $(SSL) -o $(HTTPS_DIR) git/https
+
+$(HTTPS_DIR)/retry: $(HTTPS) $(wildcard examples/retry/*.pony)
+	mkdir -p $(HTTPS_DIR)
+	$(PONYC) $(FLAGS) $(SSL) -o $(HTTPS_DIR) examples/retry
