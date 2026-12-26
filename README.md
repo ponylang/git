@@ -178,6 +178,15 @@ For an existing pin, use `id=HEX` instead of `ref=NAME`. Reject arguments starti
 (cd saved && update offline "$PIN" VERSION)
 ```
 
+On case-sensitive Linux, you can export the saved tree or just one directory. Use a fresh destination under a private, trusted parent. The examples write output under `saved`. Set `dir=` to a path relative to the root of the pinned tree. Set `out=` to the destination on disk. Keep both prefixes.
+
+```sh
+(cd saved && update offline-export "$PIN" out=dependency)
+(cd saved && update offline-export-dir "$PIN" dir=msgpack out=package)
+```
+
+Both commands require the exact lowercase commit ID. They reject an annotated tag object ID even if the pack contains its target. Check the exit status before using the files. A write failure can leave a partial directory. The [directory export limits](#exporting-one-directory) apply.
+
 ### Saving a dependency for offline use
 
 Use `Server.fetch_bundle` to get the same refs as `fetch_all` and the bytes of a Git version 2 bundle. The callback receives a `git.Bundle` or an `https.Failure`. Send the bundle to your actor before you write to disk. The [fetch example](examples/fetch/) saves `saved/repo.bundle` when you supply `--bundle` after the host and repository path. Run it in a private working directory. It fails if `saved` exists. Discard partial output after an error.
