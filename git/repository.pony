@@ -27,8 +27,8 @@ primitive OpenRepository
 
 class val Repository
   """
-  Refs and objects from a local directory or a completed FetchAll. A
-  symbolic ref has the ID of its target. Unresolved symbolic refs such as
+  Refs and objects from a local directory, a fetch or a bundle.
+  A symbolic ref has the ID of its target. Unresolved symbolic refs such as
   an unborn HEAD have no entry.
   """
   let refs: Map[String, ObjectId] val

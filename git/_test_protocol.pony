@@ -59,7 +59,16 @@ class \nodoc\ iso _TestDiscovery is UnitTest
     h.assert_true(shallow.finish(bad_line + result) is InvalidData)
     h.assert_true(_Names.valid("refs/x"))
     h.assert_true(_Names.valid("refs/heads/topic./child"))
+    h.assert_true(_Names.valid("refs/heads/a.locked/child"))
+    h.assert_true(_Names.valid("refs/heads/a.loCK/child"))
+    h.assert_false(_Names.valid("refs/heads/a.lock/child"))
+    h.assert_false(_Names.valid("refs/heads/.a/child"))
+    h.assert_false(_Names.valid("refs/heads/a/"))
     h.assert_false(_Names.valid("refs/heads/topic."))
+    let suffix = recover val String.from_array(Array[U8].init(120, 1013)) end
+    let longest: String = "refs/heads/" + suffix
+    let full = Discover.upload(_Fixture.ad(hex, longest)) as Remote
+    h.assert_eq[String](hex, full.refs(longest)?.hex)
     let empty = Discover.upload(_Fixture.ad(zero, "capabilities^{}")) as Remote
     h.assert_eq[USize](0, empty.refs.size())
     let upper: String = "A" + hex.trim(1)
@@ -78,6 +87,8 @@ class \nodoc\ iso _TestDiscovery is UnitTest
         caps + _Packet("shallow x") + "0000"
         caps + _Packet(hex + " HEAD\n") + "0000"
         _Fixture.ad(hex, "refs/tags/x\n")
+        _Fixture.ad("z" + hex.trim(1))
+        _Fixture.ad(hex, longest + "x")
         _Fixture.ad(hex, "refs/heads/../bad")
         _Fixture.ad(hex, "refs/heads/main.lock")
         _Fixture.ad(hex, "refs/heads/.bad")

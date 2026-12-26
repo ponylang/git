@@ -130,7 +130,8 @@ def test(root, program):
                 return
             self.send_response(200)
             if case != "absent":
-                self.send_header("Content-Type", "text/html" if case == "type" else media)
+                wrong_type = case == "type" or (case == "post-type" and kind == "result")
+                self.send_header("Content-Type", "text/html" if wrong_type else media)
             if case == "double":
                 self.send_header("Content-Type", media)
             if case == "encoded":
@@ -197,10 +198,14 @@ def test(root, program):
             if case != "untrusted":
                 args.append(wrong if case in ("wrong", "other-root") else cert)
             before = git("show", "HEAD:VERSION")
+            cwd = root
+            if mode == "bundle":
+                cwd = root / ("bundle-" + case)
+                cwd.mkdir()
             try:
                 result = subprocess.run(
                     [*args, "--ponymaxthreads=1"],
-                    env=env, cwd=root, timeout=7, capture_output=True,
+                    env=env, cwd=cwd, timeout=7, capture_output=True,
                 )
             finally:
                 if case == "stall":
@@ -209,6 +214,11 @@ def test(root, program):
                 case, mode, requests, result
             )
             assert len(requests) == count, (case, mode, requests)
+            if mode == "bundle":
+                exchange = [("GET", "/a/r.git/info/refs?service=git-upload-pack"),
+                            ("POST", "/a/r.git/git-upload-pack")]
+                assert requests == exchange[:count]
+                assert (cwd / "saved.bundle").exists() == (case == "normal")
             applied = expected in (b"ok", unknown)
             assert git("show", "HEAD:VERSION") == before + (b"!" if applied else b"")
             print("Verified", scenario, action, flush=True)
@@ -229,6 +239,12 @@ def test(root, program):
             check("raw-push", "push", invalid, 3)
             for name in ("untrusted", "wrong", "other-root"):
                 check(name, "read", error, 0)
+            check("empty", "bundle", b"The ref is missing from the available refs.", 1)
+            check("bad-pack", "bundle", invalid, 2)
+            check("307", "bundle", b"HTTP 307", 1)
+            check("post-status", "bundle", b"HTTP 503", 2)
+            check("post-type", "bundle", error, 2)
+            check("normal", "bundle", b"2", 2)
             check("normal", "all", b"1 to 2", 2)
             check("empty", "all", b"The ref is missing from the available refs.", 1)
             check("bad-pack", "all", invalid, 2)
@@ -255,6 +271,15 @@ def test(root, program):
             server.shutdown()
             thread.join()
     assert not failures, failures
+    repo = root / "import.git"
+    repo.mkdir()
+    git("init", "--bare", "-q", "--initial-branch=main", "--object-format=sha1")
+    git("fetch", "-q", root / "bundle-normal/saved.bundle",
+        "refs/heads/main:refs/heads/main",
+        "refs/tags/base:refs/tags/base")
+    assert git("show", "main:VERSION") == b"2"
+    assert git("show", "base:VERSION") == b"1"
+    git("fsck", "--strict", "--no-dangling")
 
 
 if __name__ == "__main__":

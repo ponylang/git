@@ -32,6 +32,13 @@ actor Main
           credentials,
           args(3)?.u64()?,
           roots)?
+      if mode == "bundle" then
+        server.fetch_bundle(
+          {(result: (git.Bundle | https.Failure))(client: Main tag = this) =>
+            client._save(env, result)
+          } val)
+        return
+      end
       if mode == "all" then
         server.fetch_all(
           {(result: (git.Repository | https.Failure)) =>
@@ -60,6 +67,23 @@ actor Main
         if mode == "shallow" then 1 else 0 end)
     else
       env.exitcode(2)
+    end
+
+  be _save(env: Env, result: (git.Bundle | https.Failure)) =>
+    match \exhaustive\ result
+    | let err: https.Failure => env.out.print(err.string())
+    | let bundle: git.Bundle =>
+      try
+        let path = FilePath(FileAuth(env.root), "saved.bundle")
+        let file = CreateFile(path) as File
+        let ok = file.writev(bundle.chunks)
+        file.dispose()
+        if not ok or (file.errno() isnt FileOK) then error end
+        let head = bundle.repository.snapshot("HEAD") as git.Snapshot
+        env.out.print(head.file("VERSION") as String)
+      else
+        env.exitcode(6)
+      end
     end
 
   be _received(

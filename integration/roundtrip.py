@@ -30,9 +30,9 @@ def exercise(directory, program):
             ["git", *args], cwd=repo, input=data, env=env, timeout=15
         )
 
-    def run(*args, failure=None):
+    def run(*args, failure=None, cwd=directory):
         result = subprocess.run(
-            [program, *args, "--ponymaxthreads=1"], cwd=directory, env=env,
+            [program, *args, "--ponymaxthreads=1"], cwd=cwd, env=env,
             capture_output=True, timeout=15
         )
         if failure is None:
@@ -270,6 +270,77 @@ def exercise(directory, program):
     assert run("all-id", competing.strip(), "docs/other") == b"concurrent"
     git("fsck", "--strict", "--no-dangling")
     print("Verified new branch and combined fetch with independent histories")
+    offline = directory / "saved"
+    bundle = offline / "repo.bundle"
+    assert run("bundle") == b""
+    encoded = bundle.read_bytes()
+    run("bundle", failure=b"Cannot create")
+    assert bundle.read_bytes() == encoded
+    limits = directory / "limits"
+    limits.mkdir()
+    for src, maximum in (("upload.refs", 8_388_608), ("response", 67_108_872)):
+        for excess, reason in ((0, b"malformed"), (1, b"Check")):
+            with (limits / src).open("wb") as out:
+                out.truncate(maximum + excess)
+            run("bundle", cwd=limits, failure=reason)
+            assert not (limits / "saved").exists()
+        (limits / src).write_bytes((directory / src).read_bytes())
+    magic = b"# v2 git bundle\n"
+    tip = git("rev-parse", "HEAD").strip()
+    head = tip + b" HEAD\n"
+    payload = encoded.split(b"\n\n", 1)[1]
+    assert payload == result[int(result[:4], 16):]
+
+    def header_limit(records):
+        last = records.rstrip(b"\n").rsplit(b" ", 1)[1]
+        for extra in (b"", b"x"):
+            header = magic + head + records[:-1] + extra + b"\n\n"
+            (limits / "repo.bundle").write_bytes(header + payload)
+            info = run("bundle-info", last, cwd=limits,
+                       failure=b"malformed" if extra else None)
+            if not extra:
+                assert info == tip + b" " + tip + b"\n"
+
+    header_limit(tip + b" " + b"refs/tags/".ljust(1024, b"x") + b"\n")
+    count = 8192
+    size, rem = divmod(8_388_608 - len(magic + head + b"\n"), count)
+    header_limit(b"".join(
+        (tip + b" refs/tags/k%d" % i).ljust(size - 1 + (i < rem), b"x") + b"\n"
+        for i in range(count)
+    ))
+    tags = b"".join(tip + b" refs/tags/k%d\n" % i for i in range(99_999))
+    header = magic + head + tags
+    (limits / "repo.bundle").write_bytes(header + b"\n" + payload)
+    info = run("bundle-info", "refs/tags/k99998", cwd=limits)
+    assert info == tip + b" " + tip + b"\n"
+    (limits / "repo.bundle").write_bytes(header + tip + b" refs/tags/x\n\n" + payload)
+    run("bundle-info", "HEAD", cwd=limits, failure=b"malformed")
+    for excess, reason in ((0, b"malformed"), (1, b"Check")):
+        with (limits / "repo.bundle").open("wb") as out:
+            out.truncate(72 * 1024 * 1024 + excess)
+        run("bundle-info", "HEAD", cwd=limits, failure=reason)
+    print("Verified bundle name, header, ref count and file size limits")
+    advertised = set(git("show-ref", "--head").splitlines())
+    assert set(git("bundle", "list-heads", bundle).splitlines()) == advertised
+    original_tag = git("rev-parse", "refs/tags/pinned").strip()
+    source = repo
+    repo = directory / "import.git"
+    repo.mkdir()
+    git("init", "-q", "--bare", "--object-format=sha1", "--initial-branch=main")
+    git("fetch", "-q", bundle, "refs/heads/*:refs/heads/*", "refs/tags/*:refs/tags/*")
+    assert set(git("show-ref", "--head").splitlines()) == advertised
+    assert git("show", pages + ":" + target) == html
+    assert git("show", main + ":docs/VERSION") == value
+    git("fsck", "--strict", "--no-dangling")
+    repo = source
+
+    external = directory / "from-git"
+    external.mkdir()
+    mirror = "refs/remotes/example/main"
+    git("update-ref", mirror, competing.strip())
+    git("bundle", "create", "--version=2", external / "repo.bundle", "--all")
+    git("update-ref", "-d", mirror)
+    assert run("bundle-read", mirror, "docs/other", cwd=external) == b"concurrent"
     first_site = git("rev-parse", pages)
     fetch(pages, shallow=True)
     fresh = b"site version 2\n"
@@ -314,6 +385,19 @@ def exercise(directory, program):
     assert run("pinned", commit.strip(), repo, "docs/VERSION") == b"0\n"
     git("update-ref", "refs/tags/pinned", commit.strip())
     assert local("refs/tags/pinned", repo, "docs/VERSION") == b"0\n"
+    for cache in (offline, external):
+        assert list(cache.iterdir()) == [cache / "repo.bundle"]
+        info = run("bundle-info", "refs/tags/pinned", cwd=cache)
+        assert info == original_tag + b" " + plain
+        assert run("bundle-id", competing.strip(), "docs/other", cwd=cache) == b"concurrent"
+        run("bundle-id", competing.strip(), "docs/new",
+            failure=b"path does not exist", cwd=cache)
+        run("bundle-info", "refs/tags/missing", failure=b"ref is missing", cwd=cache)
+        assert run("bundle-read", "refs/tags/pinned", "docs/VERSION", cwd=cache) == value
+        if sys.platform == "linux":
+            run("bundle-export", plain.strip(), "snapshot", cwd=cache)
+            assert (cache / "snapshot/docs/VERSION").read_bytes() == value
+    print("Verified bundle exchange with Git and offline pin after tag movement")
     source = repo
     repo = directory / "shallow.git"
     subprocess.run(["git", "clone", "--quiet", "--bare", "--depth=1",
