@@ -244,7 +244,8 @@ def exercise(directory, program):
     assert git("show", "HEAD:docs/other") == b"concurrent"
     assert git("show", "HEAD:docs/new") == b"new"
     fetch(main)
-    push("edit", main, "nested/new")
+    request = push("edit", main, "nested/new")
+    assert [data for data, _ in packed_blobs(request)] == [b"new"]
     assert git("show", "HEAD:nested/new") == b"new"
     fetch(main)
     run("export", main, "blocked", failure=b"format")
@@ -409,7 +410,8 @@ def exercise(directory, program):
     fresh = b"site version 2\n"
     (directory / "fresh").write_bytes(fresh)
     publish = ("shallow-replace", pages, "api", "fresh", ".nojekyll/note", "value")
-    push(*publish)
+    request = push(*publish)
+    assert [data for data, _ in packed_blobs(request)] == [fresh]
     second_site = git("rev-parse", pages)
     assert git("rev-parse", pages + "^@") == first_site
     assert git("ls-tree", "--name-only", "-r", pages) == b".nojekyll/note\napi\n"

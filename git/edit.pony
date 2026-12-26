@@ -118,7 +118,9 @@ primitive _Commit
       let base = if complete then "" else root end
       let tree = builder.root_tree(base, batch)?
       if (parent isnt None) and (tree == root) then return NoChanges end
-      builder.build(name, parent, tree, message, author)?
+      let reuse_from =
+        if complete and (batch.nodes.size() > 0) then root else "" end
+      builder.build(name, parent, tree, message, author, reuse_from)?
     else
       reader.failure
     end
@@ -255,7 +257,8 @@ class _Builder
     parent: (ObjectId | None),
     root: String,
     message: String,
-    author: Signature)
+    author: Signature,
+    reuse_from: String)
     : Update ?
   =>
     let who = author._format()
@@ -271,5 +274,50 @@ class _Builder
     let body: String = header + message
     let next = ObjectId._create(_save(1, body)?)
     let list = recover iso Array[_Object] end
-    for obj in _new.values() do list.push(obj) end
+    let previous = _ParentBlobs(_old, reuse_from)
+    for obj in _new.values() do
+      if (obj.kind != 3) or not previous.contains(obj.id) then
+        list.push(obj)
+      end
+    end
     Update._create(branch, parent, next, _WritePack(consume list)?)
+
+class _ParentBlobs
+  // A local store can contain blobs absent from the server. Reuse only
+  // blobs that files in the expected parent reference.
+  let _store: _Objects
+  embed _ids: Set[String] = Set[String]
+  var _bytes: USize
+  var _entries: USize
+
+  new create(
+    store: _Objects,
+    root: String,
+    bytes: USize = 8_388_608,
+    entries: USize = _Tree.limit())
+  =>
+    _store = store
+    _bytes = bytes
+    _entries = entries
+    // Reuse is optional. Keep proven matches if the old tree is
+    // incomplete, malformed or too large to scan.
+    if root != "" then try _visit(root, 0)? end end
+
+  fun contains(id: String): Bool => _ids.contains(id)
+
+  fun ref _visit(id: String, depth: USize) ? =>
+    if depth >= _Path.max_depth() then error end
+    let tree = _store(id)?
+    _bytes = _bytes -? tree.body.size()
+    let items = _Tree(tree, _entries)?
+    _entries = _entries - items.size()
+    for item in items.values() do
+      match item.mode
+      | "40000" => _visit(item.id._raw()?, depth + 1)?
+      | "100644" | "100755" =>
+        let raw = item.id._raw()?
+        if _store.contains(raw) and (_store(raw)?.kind == 3) then
+          _ids.set(raw)
+        end
+      end
+    end

@@ -139,3 +139,104 @@ class \nodoc\ iso _TestReplaceFiles is UnitTest
       let snap = fetch.finish("0008NAK\n" + pack) as Snapshot
       h.assert_true(snap.replace_all_files([file], bot, "x") is InvalidRequest)
     end
+
+class \nodoc\ iso _TestParentBlobs is UnitTest
+  fun name(): String => "git/parent-blobs"
+
+  fun apply(h: TestHelper) ? =>
+    let plain = _Object(3, "plain")?
+    let run = _Object(3, "run")?
+    let link = _Object(3, "link")?
+    let other = _Object(3, "other")?
+    let absent = _Object(3, "absent")?
+    let external = _Object(3, "external")?
+    let child = _Object(2, "100755 nested\x00" + run.id)?
+    let root =
+      _Object(
+        2,
+        "40000 dir\x00" + child.id + "100644 file\x00" + plain.id +
+        "120000 link\x00" + link.id + "100644 missing\x00" + absent.id +
+        "160000 sub\x00" + external.id)?
+    let head = _Fixture.commit(root, [], "parent")?
+    let objects: Array[_Object] val =
+      recover val [head; root; child; plain; run; link; other; external] end
+    let snap = _Fixture.snapshot(head, objects)?
+    let files: Array[Put] =
+      [ Put("a", plain.body); Put("b", run.body); Put("c", link.body)
+        Put("d", other.body); Put("e", other.body); Put("f", absent.body)
+        Put("g", external.body)
+      ]
+    let sent = _publish(h, snap, files)?
+    h.assert_false(sent.contains(plain.id))
+    h.assert_false(sent.contains(run.id))
+    for obj in [link; other; absent; external].values() do
+      h.assert_true(sent.contains(obj.id))
+    end
+    h.assert_eq[USize](6, sent.size())
+
+    let broken = _Object(2, "bad")?
+    let old =
+      _Object(
+        2,
+        "100644 a\x00" + plain.id + "100644 b\x00" + child.id +
+        "40000 dir\x00" + broken.id + "100644 z\x00" + run.id)?
+    let tip = _Fixture.commit(old, [], "bad tree")?
+    let lost =
+      _Fixture.snapshot(
+        tip,
+        recover val [old; tip; plain; child; run] end)?
+    let bad =
+      _Fixture.snapshot(
+        tip,
+        recover val [old; tip; plain; child; run; broken] end)?
+    for source in [lost; bad].values() do
+      let keep = [Put("a", plain.body); Put("z", run.body)]
+      let pack = _publish(h, source, keep)?
+      h.assert_false(pack.contains(plain.id))
+      h.assert_true(pack.contains(run.id))
+      h.assert_false(_ParentBlobs(source._store(), old.id).contains(child.id))
+    end
+
+  fun _publish(h: TestHelper, source: Snapshot, files: Array[Put] box)
+    : Map[String, _Object] ?
+  =>
+    let bot = Signature("A", "a@b", 1)?
+    let update = source.replace_all_files(files, bot, "next") as Update
+    let ad = _Fixture.ad(source.commit.hex, source.name)
+    let push = update.push(ad) as Push
+    let packets = _Packets(push.body)
+    packets.read()? as String
+    h.assert_true(packets.read()? is None)
+    let sent = _Pack.read(packets.rest())?
+    h.assert_true(sent.contains((update.new_id as ObjectId)._raw()?))
+    sent
+
+class \nodoc\ iso _TestParentBounds is UnitTest
+  fun name(): String => "git/parent-limits"
+
+  fun apply(h: TestHelper) ? =>
+    let blob = _Object(3, "data")?
+    let leaf = _Object(2, "100644 path\x00" + blob.id)?
+    let root = _Object(2, "40000 dir\x00" + leaf.id)?
+    let head = _Fixture.commit(root, [], "parent")?
+    let snap =
+      _Fixture.snapshot(head, recover val [head; root; leaf; blob] end)?
+    let store = snap._store()
+    let size = root.body.size() + leaf.body.size()
+    h.assert_true(_ParentBlobs(store, root.id, size, 2).contains(blob.id))
+    h.assert_false(_ParentBlobs(store, root.id, size - 1, 2).contains(blob.id))
+    h.assert_false(_ParentBlobs(store, root.id, size, 1).contains(blob.id))
+
+    let objects = recover iso Array[_Object] end
+    objects .> push(blob) .> push(leaf)
+    var tree = leaf
+    for i in Range[USize].till(1, 64) do
+      tree = _Object(2, "40000 dir\x00" + tree.id)?
+      objects.push(tree)
+    end
+    let deep = _Object(2, "40000 dir\x00" + tree.id)?
+    let tip = _Fixture.commit(deep, [], "deep")?
+    objects .> push(deep) .> push(tip)
+    let all = _Fixture.snapshot(tip, consume objects)?._store()
+    h.assert_true(_ParentBlobs(all, tree.id).contains(blob.id))
+    h.assert_false(_ParentBlobs(all, deep.id).contains(blob.id))
