@@ -167,15 +167,30 @@ actor Main
       | let err: git.GitError => _fail(env, err); return
       end
     let result =
-      if (op == "bundle-id") or (op == "bundle-export") then
-        saved.at_id(name)
-      else
-        saved.snapshot(name)
+      match op
+      | "bundle-id" | "bundle-export" | "bundle-added" => saved.at_id(name)
+      else saved.snapshot(name)
       end
     match \exhaustive\ result
     | let err: git.GitError => _fail(env, err)
     | let view: git.Snapshot =>
       match op
+      | "bundle-added" =>
+        if (env.args.size() != 4) or (env.args(1)? != op) or
+          not env.args(3)?.at("dir=") or (view.commit.hex != name)
+        then
+          _fail(env, git.InvalidRequest)
+          return
+        end
+        match \exhaustive\ view.additions(env.args(3)?.trim(4))
+        | let added: Array[git.Addition] val =>
+          let paths = recover iso String end
+          for item in added.values() do
+            paths .> append(item.path) .> push(0)
+          end
+          env.out.write(consume paths)
+        | let err: git.GitError => _fail(env, err)
+        end
       | "bundle-info" => env.out.print(view.tip.hex + " " + view.commit.hex)
       | "bundle-read" | "bundle-id" =>
         match \exhaustive\ view.file(env.args(3)?)

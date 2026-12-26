@@ -19,10 +19,13 @@ class val Entry
     if mode == "40000" then name + "/" else name end
 
 primitive _Path
+  fun max_bytes(): USize => 4096
+  fun max_depth(): USize => 64
+
   fun parts(path: String): Array[String] val ? =>
-    if path.size() > 4096 then error end
+    if path.size() > max_bytes() then error end
     let items: Array[String] val = recover val path.split_by("/") end
-    if (items.size() == 0) or (items.size() > 64) then error end
+    if (items.size() == 0) or (items.size() > max_depth()) then error end
     for part in items.values() do check(part)? end
     items
 
@@ -195,6 +198,20 @@ class val Snapshot
     else
       MissingObject
     end
+
+  fun val additions(directory: String = ""): (Array[Addition] val | GitError) =>
+    """
+    List new leaf paths under a directory in Git tree order. Omit the
+    directory for the entire tree. Use a literal repository-relative path
+    with no trailing slash. Return InvalidRequest for an invalid path.
+    Compare with the first parent or with an empty tree for a root commit.
+    Return MissingObject for a missing first parent or required tree.
+
+    A move to a new path counts as an addition. Changing an existing leaf
+    does not. Include links and submodules without following them.
+    A missing directory or a leaf at the selected path has no children.
+    """
+    recover val _Additions(this)(directory) end
 
   fun includes(ancestor: ObjectId): (Bool | GitError) =>
     """
