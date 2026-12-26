@@ -14,8 +14,7 @@ class val ObjectId is Equatable[ObjectId]
     for c in hex.values() do _Hex.nibble(c)? end
 
   new val _pin(text: String) ? =>
-    if (text.size() != 40) or (text == _Names.zero()) then error end
-    for c in text.values() do _Hex.nibble(c)? end
+    _Names.check_id(text)?
     hex = text.clone()
 
   fun eq(that: ObjectId): Bool =>
@@ -53,6 +52,10 @@ primitive _Names
       end
     end
     true
+
+  fun check_id(text: String) ? =>
+    if (text.size() != 40) or (text == _Names.zero()) then error end
+    for c in text.values() do _Hex.nibble(c)? end
 
   fun zero(): String => "0000000000000000000000000000000000000000"
 

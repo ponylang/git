@@ -1,3 +1,4 @@
+use "collections"
 use ".."
 use git = "../../git"
 use "files"
@@ -19,7 +20,12 @@ actor Main
         _open_bundle(env, op, name)?
         return
       end
-      if (op == "local") or (op == "pinned") or (op == "limited") then
+      if (op == "local") or (op == "pinned") or (op == "limited") or
+        (op == "local-id")
+      then
+        if (op == "local-id") and ((args(1)? != op) or (args.size() != 4)) then
+          error
+        end
         let caps =
           recover val
             let rights: FileCaps = FileCaps
@@ -29,6 +35,18 @@ actor Main
             rights
           end
         let root = FilePath(FileAuth(env.root), args(3)?, caps)
+        if op == "local-id" then
+          match \exhaustive\ git.OpenRepository.refs(root)
+          | let names: Map[String, git.ObjectId] val =>
+            try
+              env.out.print(names(name)?.hex)
+            else
+              _fail(env, git.MissingRef)
+            end
+          | let err: git.GitError => _fail(env, err)
+          end
+          return
+        end
         match \exhaustive\ git.OpenRepository(root)
         | let err: git.GitError =>
           env.err.print(err.string())

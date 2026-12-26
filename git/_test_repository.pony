@@ -1,3 +1,4 @@
+use "files"
 use "pony_test"
 use "collections"
 
@@ -240,3 +241,24 @@ class \nodoc\ iso _TestParentBounds is UnitTest
     let all = _Fixture.snapshot(tip, consume objects)?._store()
     h.assert_true(_ParentBlobs(all, tree.id).contains(blob.id))
     h.assert_false(_ParentBlobs(all, deep.id).contains(blob.id))
+
+class \nodoc\ iso _TestLocalRefs is UnitTest
+  fun name(): String => "git/local-refs"
+
+  fun apply(h: TestHelper) ? =>
+    let auth = FileAuth(h.env.root)
+    let temp = FilePath.mkdtemp(auth, "tmp.git.")?
+    try
+      let invalid = FilePath(auth, temp.path + "\x00bad")
+      h.assert_true(OpenRepository.refs(invalid) is InvalidRequest)
+      h.assert_true(OpenRepository(invalid) is InvalidRequest)
+      h.assert_true(OpenRepository.refs(temp) is InvalidData)
+      for missing in [FileRead; FileStat; FileLookup].values() do
+        let rights = recover val FileCaps .> all() .> unset(missing) end
+        let dir = FilePath(auth, temp.path, rights)
+        h.assert_true(OpenRepository.refs(dir) is ReadFailed)
+        h.assert_true(OpenRepository(dir) is ReadFailed)
+      end
+    then
+      h.assert_true(temp.remove())
+    end

@@ -126,10 +126,16 @@ def exercise(directory, program):
         return run("local", name, root, path, **kwargs)
 
     dot = repo / ".git"
+
+    def local_id(name="HEAD", root=dot, **kwargs):
+        return run("local-id", name, root, **kwargs)
+
+    assert local_id(failure=b"ref is missing") == b""
     local("HEAD", dot, "VERSION", failure=b"Check")
     head = dot / "HEAD"
     symbolic = head.read_bytes()
     head.unlink()
+    assert local_id(failure=b"malformed") == b""
     local("HEAD", dot, "VERSION", failure=b"malformed")
     head.write_bytes(symbolic)
 
@@ -151,10 +157,16 @@ def exercise(directory, program):
     assert git("symbolic-ref", alias_ref) == b"refs/remotes/mirror/main\n"
     assert local("HEAD", dot, "docs/VERSION") == b"0\n"
     local(alias_ref, dot, "docs/VERSION", failure=b"Check")
+    assert local_id(alias_ref, failure=b"ref is missing") == b""
     git("symbolic-ref", "--delete", alias_ref)
     git("remote", "remove", "mirror")
     topic = "refs/heads/topic./child"
     git("update-ref", topic, "HEAD")
+    assert local_id() == git("rev-parse", "HEAD")
+    assert local_id(topic) == git("rev-parse", topic)
+    for invalid in ("check-local-id", "shallow-local-id"):
+        assert run(invalid, "HEAD", dot, failure=b"Check") == b""
+    assert run("local-id", "HEAD", dot, "extra", failure=b"Check") == b""
     run("limited", "HEAD", dot, "docs/VERSION", failure=b"Cannot read")
     assert local(topic, dot, "docs/VERSION") == b"0\n"
     assert local("HEAD", dot, "docs/VERSION") == b"0\n"
@@ -170,26 +182,112 @@ def exercise(directory, program):
     override = dot / "refs/tags/t00000"
     override.write_bytes(commit)
     assert local("refs/tags/t99997", dot, "docs/VERSION") == b"0\n"
+    assert local_id("refs/tags/t99997") == commit
     packed.write_bytes(records + commit.strip() + b" refs/tags/t99998\n")
+    assert local_id(failure=b"malformed") == b""
     local("HEAD", dot, "docs/VERSION", failure=b"malformed")
     override.unlink()
+    record = commit.strip() + b" refs/tags/one\n"
+    peel = b"^" + commit
+    packed.write_bytes(record + peel)
+    assert local_id("refs/tags/one") == commit
+    assert local("refs/tags/one", dot, "copy/old") == b"remove"
+    header = b"# pack-refs with: peeled \n"
+    for invalid in (
+        b"bad ref\n",
+        (b"0" * 40) + b" refs/heads/main\n",
+        (b"g" * 40) + b" refs/heads/main\n",
+        record + b"^" + (b"0" * 40) + b"\n",
+        record + b"^" + (b"g" * 40) + b"\n",
+        peel,
+        header + peel,
+        record + peel + peel,
+        record + header,
+        record + b"# comment\n" + peel,
+        header + header,
+        b"# pack-refs with:\n",
+    ):
+        packed.write_bytes(invalid)
+        assert local_id(failure=b"malformed") == b""
+        assert local("HEAD", dot, "copy/old", failure=b"malformed") == b""
+
+    loose = sum(p.stat().st_size for p in (dot / "refs").rglob("*") if p.is_file())
+    room = (8 * 1024 * 1024) - head.stat().st_size - loose
+    exact = header[:-1].ljust(room - 1) + b"\n"
+    assert len(exact) == room
+    packed.write_bytes(exact)
+    assert local_id() == commit
+    assert local("HEAD", dot, "copy/old") == b"remove"
+    packed.write_bytes(exact[:-1] + b" \n")
+    assert local_id(failure=b"malformed") == b""
+    assert local("HEAD", dot, "copy/old", failure=b"malformed") == b""
     packed.unlink()
-    head.write_bytes(commit)
+    detached = git("commit-tree", "HEAD^{tree}", "-m", "Detached")
+    assert detached != commit
+    head.write_bytes(detached)
+    assert local_id() == git("rev-parse", "HEAD") == detached
     assert local("HEAD", dot, "copy/old") == b"remove"
     head.write_bytes(symbolic)
     ref_file = dot / "refs/heads/bad"
-    ref_file.write_bytes(b"ref: refs/heads/bad\n")
+    target = "refs/heads/main"
+    chain = []
+    for i in range(17):
+        if i == 16:
+            assert local_id(target) == commit
+            assert local(target, dot, "copy/old") == b"remove"
+        link = f"refs/heads/link-{i}"
+        (dot / link).write_bytes(b"ref: " + target.encode() + b"\n")
+        chain.append(dot / link)
+        target = link
+    assert local_id(failure=b"malformed") == b""
     local("HEAD", dot, "copy/old", failure=b"malformed")
+    for entry in chain:
+        entry.unlink()
+    for invalid in (b"ref: refs/heads/bad\n", (b"0" * 40) + b"\n", b"1234\n"):
+        ref_file.write_bytes(invalid)
+        assert local_id(failure=b"malformed") == b""
+        local("HEAD", dot, "copy/old", failure=b"malformed")
     ref_file.unlink()
     ref_file.symlink_to(head)
+    assert local_id(failure=b"Cannot read") == b""
     local("HEAD", dot, "copy/old", failure=b"Cannot read")
     ref_file.unlink()
     oid = git("rev-parse", "HEAD:docs/VERSION").strip().decode()
     blob = dot / "objects" / oid[:2] / oid[2:]
     alias = blob.with_name("0" * 38)
     alias.write_bytes(blob.read_bytes())
+    assert local_id() == commit
     local("HEAD", dot, "copy/old", failure=b"malformed")
     alias.unlink()
+
+    metadata = directory / "metadata.git"
+    git("clone", "--bare", "-q", ".", str(metadata))
+
+    def bare(*args):
+        return git("--git-dir", str(metadata), *args)
+
+    label = "refs/tags/release"
+    bare("tag", "-a", "release", "-m", "release")
+    bare("tag", "-a", "second", "-m", "second")
+    bare("pack-refs", "--all", "--prune")
+    second = "refs/tags/second"
+    assert (metadata / "packed-refs").read_bytes().count(b"\n^") == 2
+    assert local_id(second, metadata) == bare("rev-parse", second)
+    assert local(second, metadata, "copy/old") == b"remove"
+    tag = bare("rev-parse", label)
+    assert tag != bare("rev-parse", label + "^{}")
+    bare("update-ref", label, oid)
+    assert bare("rev-parse", label) != tag
+    assert local_id(label, metadata) == bare("rev-parse", label)
+    (metadata / label).unlink()
+    assert local_id(label, metadata) == tag
+    bare("symbolic-ref", "refs/alias", label)
+    assert local_id("refs/alias", metadata) == bare("rev-parse", "refs/alias")
+    (metadata / "objects").rename(directory / "objects")
+    assert local_id("HEAD", metadata) == commit
+    assert local_id("refs/alias", metadata) == tag
+    local("HEAD", metadata, "docs/VERSION", failure=b"Cannot read")
+    print("Verified local IDs without objects")
 
     git("clone", "--bare", "-q", ".", str(directory / "server"))
     repo = directory / "server"
