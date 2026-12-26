@@ -247,7 +247,8 @@ class val Remote
     count commits from the tip and require server support for shallow fetch.
     """
     let id = try refs(name)? else return MissingRef end
-    _fetch(name, id, depth)
+    // A key from refs can be a slice of the entire advertisement.
+    _fetch(name.clone(), id, depth)
 
   fun fetch_commit(hex: String, depth: U16 = 1)
     : (Fetch | InvalidRequest | Unsupported)

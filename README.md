@@ -119,6 +119,24 @@ If the history fits the [limits](#limits), you can use one `fetch_all` and call 
 
 With a saved bundle, run `update bundle-added HEX dir=.release-notes` in the directory with `repo.bundle`. Use `dir=` for the whole tree. The example requires a commit ID and writes NUL-separated paths on Unix. It includes links and submodules.
 
+### Choosing a tag from one listing
+
+Use `server.discover_for_fetch(done)` when you need to see the available versions before you choose one. Calling `server.fetch_pack` after `server.discover` gets a second listing. A tag can move between the two requests.
+
+1. Send the `https.AdvertisedRefs` result to your actor. Check `listing.refs` for full names such as `refs/tags/0.8.0`. Each ID identifies the ref tip. For an annotated tag this is the tag object.
+2. Call `listing.fetch_pack(name, done)`. It requests that exact ID from the original server. The default depth is one. Use `where depth = 0` for full history. The server can refuse the old ID. The client never follows a replacement.
+3. Send the result to your actor. `fetch_pack` calls `done` immediately on the calling actor if the name is missing or if you request a positive depth without shallow support. Otherwise a network actor calls it. On success, use `result.snapshot.commit.hex` as the pin and [save the pack](#saving-one-pinned-snapshot).
+
+The listing retains the server and its credentials. Keep it only while you need to fetch. Use it only while the endpoint serves the same trusted repository. Give a selector only `listing.refs` if it needs no network access. A map key can retain the entire advertisement. Use `snapshot.name` to keep just the name.
+
+In a fresh private directory, run the [fetch example](examples/fetch/) with one or more literal tag names in preference order.
+
+```sh
+fetch github.com /ponylang/msgpack.git --select tag=0.8.0 tag=0.7.0
+```
+
+The example selects the first listed match in argument order. It does no version comparison. If the fetch fails, the command stops without requesting another tag. The example prints only the commit ID. For the selected name and direct ID, use `result.snapshot.name` and `result.snapshot.tip.hex`. Use the same argument, file and output checks as for `--pack` below.
+
 ### Saving one pinned snapshot
 
 Use a single pack when you need one revision offline. To keep all the branch and tag names as well, [save a bundle](#saving-a-dependency-for-offline-use).

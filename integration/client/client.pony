@@ -1,4 +1,3 @@
 """
-Run one operation on a local test server. Print one final result
-on a successful run.
+Run one scenario on a local test server and print the results.
 """

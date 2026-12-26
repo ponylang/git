@@ -132,6 +132,20 @@ class val Server
         end
       } val)
 
+  fun val discover_for_fetch(done: {((AdvertisedRefs | Failure))} val) =>
+    """
+    List refs once and let the caller select from that listing.
+    Send the result to your actor before choosing a name.
+    Give the result only to code that can fetch with these credentials.
+    """
+    discover(
+      {(result: (git.Remote | Failure))(server = this) =>
+        match \exhaustive\ result
+        | let remote: git.Remote => done(AdvertisedRefs._create(server, remote))
+        | let err: Failure => done(err)
+        end
+      } val)
+
   fun val fetch(
     name: String,
     done: {((git.Snapshot | Failure))} val,
