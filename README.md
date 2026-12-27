@@ -243,11 +243,17 @@ end
 
 The merge compares the mode and ID together at each path. If the sides agree, it keeps their choice. If one side matches the base, it takes the other side. Otherwise it reports a conflict. Changing the mode on one side and the contents on the other causes a conflict. The merge does not read objects or infer renames. Two different renames can leave two copies. A rename and a deletion keep the renamed file.
 
+Use `git.MergeLeaves.merge_modes(original, draft, latest)` to merge the executable bit separately from the blob ID. This rule applies only when all three files at a path have mode `100644` or `100755`. Keep a mode change from either side. Keep a content change from either side if the other side kept the original contents or made the same edit. Two different content changes still conflict. All other paths use the rules of `MergeLeaves`.
+
+For example, one branch can mark a script executable while the other edits it. The result contains the edited script with its executable bit set. Review the merged contents before running the script.
+
 `PathConflict.path` gives the first disputed path in raw byte order. If no individual path conflicts, the merge checks whether a selected file also serves as a directory. In that case `path` gives the first such file and `descendant` gives the first path below it. Otherwise `descendant` is `None`. Both paths can contain sensitive data and control bytes. Use `string()` for a diagnostic without paths.
 
 Supply each array in any order. The merge checks all inputs before it reports a conflict. It returns `InvalidRequest` for duplicate paths, zero IDs or a file that also serves as a directory in one input. Each input can contain up to 100,000 leaves and 16 MiB of full paths. The merge preserves the input arrays. It returns the selected leaves in raw path order. They can retain input buffers. The result can exceed the limits of another merge, [tree writer](#building-trees-from-paths) or [index writer](#building-an-index-from-paths).
 
 On Unix, set `UPDATE` to the absolute path of the example executable. Prepare three stable regular files named `base.leaves`, `left.leaves` and `right.leaves` in a fresh private directory outside the worktree. Use the [tree.paths format](#building-trees-from-paths) and its 24 MiB file limit for each listing. Check producer exit codes and verify completeness independently. Run `"$UPDATE" merge-leaves >tree.paths` with a new output file. Exit 0 gives the merged listing. Exit 2 means a conflict. Exit 1 means invalid input, a read failure or a usage error. A truncated listing can still be valid. Verify the complete output before use. Keep it out of logs.
+
+Use `merge-modes` in place of `merge-leaves` to merge executable bits separately. Both commands use the same files and exit codes.
 
 #### Listing one local directory
 

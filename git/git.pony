@@ -10,6 +10,7 @@ possible moves with edits.
 Apply exact unified hunks to one file with ApplyHunks.
 Undo them with ApplyHunks.reverse and the patched file.
 Combine changes to different paths with MergeLeaves.
+Use MergeLeaves.merge_modes to merge executable bits separately.
 Combine edits to one file with MergeLines.
 Compute an ID from raw bytes with ObjectId.from_body.
 Assemble a repository with OpenRepository.from_objects.

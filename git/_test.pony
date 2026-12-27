@@ -103,6 +103,7 @@ actor \nodoc\ Main is TestList
     test(_TestMergeLines)
     test(_TestMergeBytes)
     test(_TestMergeLeaves)
+    test(_TestMergeModes)
     test(_TestMergeShape)
     test(_TestMergeLeafLimits)
     test(_TestUnified)

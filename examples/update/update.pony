@@ -9,6 +9,7 @@ Use detect-renames to include possible moves with edits.
 Use apply-hunks to apply hunks to the original file in before.
 Use reverse-hunks with the patched file in after and the same hunks.
 Use merge-leaves to combine complete leaf lists relative to a common base.
+Use merge-modes to merge executable bits separately.
 Use merge-lines to combine changes in left and right relative to base.
 Compute an ID from raw bytes with ObjectId.from_body.
 Assemble a repository with OpenRepository.from_objects.
