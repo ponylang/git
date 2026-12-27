@@ -1,5 +1,6 @@
 """
 Compare raw file bodies with DiffLines. Render hunks with DiffLines.unified.
+Apply exact unified hunks to one file with ApplyHunks.
 Combine changes to different paths with MergeLeaves.
 Combine edits to one file with MergeLines.
 Compute an ID from raw bytes with ObjectId.from_body.

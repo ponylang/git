@@ -1,5 +1,6 @@
 """
 Compare raw file bodies with DiffLines. Render hunks with DiffLines.unified.
+Use apply-hunks to apply hunks to the original file in before.
 Use merge-leaves to combine complete leaf lists relative to a common base.
 Use merge-lines to combine changes in left and right relative to base.
 Compute an ID from raw bytes with ObjectId.from_body.
