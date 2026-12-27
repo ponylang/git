@@ -654,6 +654,30 @@ Each file can contain up to 16 MiB. Larger inputs give `InvalidData`. Each compa
 
 On Unix, put two stable regular files named `before` and `after` in a private directory. Set `UPDATE` to the absolute path of the update example and run `"$UPDATE" similarity`. Check the exit status and read the whole percentage as a decimal number.
 
+#### Detecting edited renames
+
+Use `repo.detect_renames(changes)` in memory or `git.OpenRepository.detect_renames(dir, changes)` for a local Git directory. Pass a complete commit, tree or staged comparison before filtering. The library cannot verify that all changes came from that comparison or that you included every change. Keep the directory stable across both calls. Use the same file rights as for `git.OpenRepository.diff`. Detection has a separate indexed read budget.
+
+The result is an immutable `Array[git.RenameChange] val` or a `git.GitError`. Each row is a `git.TreeChange`, a `git.ExactRename` or a `git.EditedRename`. Both kinds of pairs hold the original `deletion` and `addition`. An edited pair also has a `score`. Its IDs differ even when `score.percent()` returns 100. Each pair takes the place of the addition. The paired deletion disappears. All other changes stay in order.
+
+Detection starts with [exact moves](#identifying-exact-renames) using `prefer_basename`. It compares the remaining regular file additions and deletions with nonzero IDs. A mode change between regular and executable is allowed. Changes at one path stay intact.
+
+The selection follows the default thresholds in [Git 2.56.1 rename detection](https://github.com/git/git/blob/v2.56.1/diffcore-rename.c).
+
+1. Reserve pairs that share a basename unique on each side and score at least 45,000 [similarity points](#scoring-file-similarity) (75%).
+2. For each remaining addition, consider the remaining sources in path byte order. Keep up to four candidates. Prefer higher points, then equal basenames. A better candidate replaces the first of the weakest entries.
+3. Take pairs in descending score order down to 30,000 points (50%). Break ties by matching basename, then addition order, then position in the four entries. Skip a pair if either path already has a match.
+
+A pair suggests a file move. It cannot establish that a directory moved. Results can differ from `git diff -M`, especially with attributes, type changes, path filters or different rename limits.
+
+The [exact rename limits](#identifying-exact-renames) apply. Multiply the remaining regular additions by the remaining regular deletions. A product above 4,096 gives `InvalidRequest`. A zero product needs no blob or directory access. Otherwise detection reads every candidate blob. A missing blob gives `MissingObject`. A different object kind or any of these excesses gives `InvalidData`.
+
+- More than 16 MiB in one body.
+- More than 32 MiB in distinct bodies counted by ID.
+- More than 64 MiB of scoring work. Count both body sizes for every pair, including repeated IDs. If the smaller size is less than half the larger, count no bytes for that pair. It still enters ranking with zero points.
+
+Detection returns a read error without partial results. On Unix, use the [exact rename example](#identifying-exact-renames) with `detect-renames`. The status ranges from `R050` through `R100`. The output cannot distinguish an exact match from an edited pair at 100%. A failed write can truncate it even at exit 0. Use the library API when a CI decision requires complete results.
+
 #### Comparing two directories by tree ID
 
 Use `repo.diff_trees(base, tip)` to compare two directories without opening commits. Pass two tree IDs from the same store. For example, compare the `Entry.id` values of two directories with mode `40000`. To list additions in a new directory, use `repo.diff_trees(None, tip)`. For deletions, pass `None` as the tip. Authorize access to the whole store.

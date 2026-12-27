@@ -305,7 +305,9 @@ actor Main
       let packed =
         (op == "pack-ahead-behind") or (op == "pack-range") or
           (op == "pack-diff")
-      let renames = (op == "exact-renames") or (op == "match-renames")
+      let renames =
+        (op == "exact-renames") or (op == "match-renames") or
+          (op == "detect-renames")
       if packed or (op == "diff-pins") or renames or
         (op == "merge-bases") or (op == "ahead-behind") or
         (op == "commit-range")
@@ -332,9 +334,7 @@ actor Main
           end
           let dir = _indexed_dir(env, args(4)?)
           if renames then
-            _renames(
-              env, git.OpenRepository.diff(dir, base, tip),
-              op == "match-renames")
+            _renames(env, git.OpenRepository.diff(dir, base, tip), dir, op)
           elseif op == "diff-pins" then
             _diff(env, git.OpenRepository.diff(dir, base, tip))
           elseif op == "ahead-behind" then
@@ -1688,19 +1688,32 @@ actor Main
   fun _renames(
     env: Env,
     result: (Array[git.TreeChange] val | git.GitError),
-    prefer: Bool)
+    dir: FilePath,
+    op: String)
   =>
     match \exhaustive\ result
     | let changes: Array[git.TreeChange] val =>
       let pairs =
-        if prefer then git.ExactRenames.prefer_basename(changes)
-        else git.ExactRenames(changes)
+        if op == "detect-renames" then
+          git.OpenRepository.detect_renames(dir, changes)
+        elseif op == "match-renames" then
+          git.ExactRenames.prefer_basename(changes)
+        else
+          git.ExactRenames(changes)
         end
       match \exhaustive\ pairs
-      | let rows: Array[(git.TreeChange | git.ExactRename)] val =>
+      | let err: git.GitError => _fail(env, err)
+      | let rows: ReadSeq[git.RenameChange] val =>
         let out = recover iso String end
         for row in rows.values() do
           match \exhaustive\ row
+          | let edit: git.EditedRename =>
+            let percent = edit.score.percent()
+            out.push('R')
+            if percent < 100 then out.push('0') end
+            out .> append(percent.string()) .> push(0)
+            out .> append(edit.deletion.path) .> push(0)
+            out .> append(edit.addition.path) .> push(0)
           | let move: git.ExactRename =>
             out .> append("R100\x00") .> append(move.deletion.path) .> push(0)
             out .> append(move.addition.path) .> push(0)
@@ -1720,7 +1733,6 @@ actor Main
           end
         end
         env.out.write(consume out)
-      | git.InvalidRequest => _fail(env, git.InvalidRequest)
       end
     | let err: git.GitError => _fail(env, err)
     end

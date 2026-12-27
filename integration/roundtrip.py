@@ -993,6 +993,7 @@ def exercise(directory, program):
     make_trees(directory, git, run, repo)
     merge_leaves(directory, git, run)
     exact_renames(git, run, repo)
+    detect_renames(git, run, repo)
     similarity(directory, git, run)
     make_index(directory, git, run)
     object_ids = entries(git, run, repo)
@@ -1326,6 +1327,89 @@ def similarity(directory, git, run):
     before.unlink()
     after.unlink()
     print("Verified similarity percentages against git diff -M1%")
+
+
+def detect_renames(git, run, repo):
+    op = "detect-renames"
+    blobs = set()
+
+    def commit(rows):
+        def tree(entries):
+            data = bytearray()
+            for name, item in entries.items():
+                if isinstance(item, dict):
+                    header = b"040000 tree " + tree(item)
+                else:
+                    mode, body = item
+                    oid = git("hash-object", "-w", "--stdin", data=body).strip()
+                    blobs.add(oid)
+                    header = mode + b" blob " + oid
+                data.extend(header + b"\t" + name + b"\0")
+            return git("mktree", "-z", data=data).strip()
+
+        return git("commit-tree", tree(rows), data=b"moves\n").strip()
+
+    regular = b"100644"
+    exact = (regular, b"shared\nline\n")
+    source = (regular, b"shared\nbefore\n")
+    target = (b"100755", b"shared\nafter!\n")
+    errors = (regular, b"expected\n")
+    old = commit({
+        b"a": {b"a.pony": exact},
+        b"b": {b"b.pony": source, b"expected-compile-errors.txt": errors},
+        b"same": (regular, b"before\n"),
+        b"unpaired": (regular, b"deleted\n"),
+        b"x\n\xff": (regular, b"left\nright\n"),
+    })
+    new = commit({
+        b"c": {b"a.pony": exact, b"b.pony": target,
+               b"expected-compile-errors.txt": errors},
+        b"same": (regular, b"after\n"),
+        b"y\t": (regular, b"right\nleft\n"),
+    })
+
+    def compare(directory):
+        for a, b in ((old, new), (new, old)):
+            expected = git("diff", "-M", "--name-status", "-z", a, b)
+            actual = run(op, a, b, directory, stderr=b"")
+            assert actual == expected, (actual, expected)
+            if a == old:
+                assert b"R100\0a/a.pony\0c/a.pony\0R050\0b/b.pony\0c/b.pony\0" in actual
+                assert b"R100\0x\n\xff\0y\t\0" in actual
+
+    compare(repo)
+    packed = repo.parent / "move-pack.git"
+    git("init", "--bare", "--object-format=sha1", "-q", packed)
+    data = git("pack-objects", "--stdout", "--revs", data=old + b"\n" + new + b"\n")
+    git("--git-dir", packed, "index-pack", "--stdin", data=data)
+    index, = (packed / "objects" / "pack").glob("*.idx")
+    listing = git("verify-pack", "-v", index)
+    for oid in blobs:
+        name = oid.decode("ascii")
+        assert oid + b" blob" in listing
+        assert not (packed / "objects" / name[:2] / name[2:]).exists()
+    compare(packed)
+    for args in ((op, old, new), (op, old, new, repo, "extra"),
+                 ("check-" + op, old, new, repo), ("shallow-" + op, old, new, repo)):
+        assert not run(*args, failure=b"Check the operation")
+    assert not run(op, "bad", new, repo, failure=b"Each detect-renames ID")
+    assert not run(op, old, b"1" * 40, repo, failure=b"object is missing")
+    # Both trees resolve. Only detection needs the deleted file's body.
+    broken = repo.parent / "move-incomplete.git"
+    git("init", "--bare", "--object-format=sha1", "-q", broken)
+    absent = git("hash-object", "--stdin", data=source[1]).strip()
+    listing = git("rev-list", "--objects", "--no-object-names", old, new)
+    ids = [oid for oid in listing.splitlines() if oid != absent]
+    incomplete = git("pack-objects", "--stdout", data=b"\n".join(ids) + b"\n")
+    git("--git-dir", broken, "index-pack", "--stdin", data=incomplete)
+    assert run("match-renames", old, new, broken, stderr=b"")
+    assert not run(op, old, new, broken, failure=b"object is missing")
+    name = absent.decode("ascii")
+    path = broken / "objects" / name[:2] / name[2:]
+    path.parent.mkdir(exist_ok=True)
+    path.write_bytes(b"broken")
+    assert not run(op, old, new, broken, failure=b"malformed")
+    print("Verified exact and edited renames in loose and packed stores")
 
 
 def exact_renames(git, run, repo):

@@ -32,14 +32,26 @@ primitive BlobSimilarity
     Budget about 512 KiB per comparison of distinct nonempty bodies.
     Limit the number of comparisons in one behavior.
     """
+    _score(before, after, None)
+
+  fun _limit(): USize => 16_777_216
+
+  fun _score(before: String, after: String, workspace: (_SpanCounts | None))
+    : (SimilarityScore | InvalidData)
+  =>
     let size = before.size().max(after.size())
-    if size > 16_777_216 then return InvalidData end
+    if size > _limit() then return InvalidData end
     if before == after then return SimilarityScore._create(60_000) end
     if (before.size() == 0) or (after.size() == 0) then
       return SimilarityScore._create(0)
     end
     try
-      let common = _SpanCounts(before)?.overlap(after)?
+      let counts =
+        match workspace
+        | let reuse: _SpanCounts => reuse
+        else _SpanCounts
+        end
+      let common = counts.overlap(before, after)?
       SimilarityScore._create(((common.u64() * 60_000) / size.u64()).u16())
     else
       InvalidData
@@ -47,10 +59,22 @@ primitive BlobSimilarity
 
 class _SpanCounts
   embed _counts: Array[U32] = Array[U32].init(0, 107_927)
+  let _touched: (Array[U32] | None)
 
-  new create(body: String) ? => _scan(body, false)?
+  new create() => _touched = None
 
-  fun ref overlap(body: String): U32 ? => _scan(body, true)?
+  new reusable() => _touched = Array[U32]
+
+  fun ref overlap(before: String, after: String): U32 ? =>
+    _scan(before, false)?
+    let shared = _scan(after, true)?
+    // Clearing every bucket is costly for thousands of small files.
+    match _touched
+    | let bins: Array[U32] =>
+      for bin in bins.values() do _counts(bin.usize())? = 0 end
+      bins.clear()
+    end
+    shared
 
   fun ref _scan(body: String, comparing: Bool): U32 ? =>
     let text = not body.trim(0, 8000).contains("\x00")
@@ -78,6 +102,11 @@ class _SpanCounts
           _counts(index)? = available - used
           shared = shared + used
         else
+          if available == 0 then
+            match _touched
+            | let bins: Array[U32] => bins.push(index.u32())
+            end
+          end
           _counts(index)? = available + length
         end
         state = 0

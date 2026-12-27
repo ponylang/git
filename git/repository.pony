@@ -575,6 +575,18 @@ primitive OpenRepository
     """
     recover val _Local(dir).diff_trees(base, tip) end
 
+  fun detect_renames(dir: FilePath, changes: Array[TreeChange] box)
+    : (Array[RenameChange] val | GitError)
+  =>
+    """
+    Pair exact and edited moves as in Repository.detect_renames.
+    Keep the Git directory stable from comparison through detection.
+    Use the same rights as diff. Detection uses its own indexed read
+    budget. It skips directory access if no regular file pairs remain.
+    A pack can require delta bases.
+    """
+    _DetectRenames(changes, _Local(dir))
+
   fun diff(dir: FilePath, base: ObjectId, tip: ObjectId)
     : (Array[TreeChange] val | GitError)
   =>
@@ -890,6 +902,31 @@ class val Repository
     order and traversal limits.
     """
     recover val _TreeDiff(_objects, _objects).roots(base, tip) end
+
+  fun detect_renames(changes: Array[TreeChange] box)
+    : (Array[RenameChange] val | GitError)
+  =>
+    """
+    Supply one complete comparison before filtering. The caller must
+    check its origin and completeness. Detection first applies
+    ExactRenames.prefer_basename, with the same input limits and
+    result order. It then compares unmatched regular additions and
+    deletions with nonzero IDs. Detection ignores the executable bit.
+    Edits at a single path stay intact.
+
+    Reserve unique basename matches at 75% similarity or higher.
+    For each remaining addition, keep up to four candidates. Prefer
+    higher points, then matching basenames. Take available pairs in
+    rank order down to 50%. A pair does not prove a directory move.
+
+    Return InvalidRequest for invalid input or more than 4,096 possible
+    regular pairs after exact matching. If both sides remain, read all
+    candidate blobs. Propagate read errors. Return InvalidData for a
+    non-blob, more than 16 MiB per body, more than 32 MiB of distinct
+    bodies or more than 64 MiB of scoring work. Count both body sizes
+    per pair unless the smaller size is less than half the larger.
+    """
+    _DetectRenames(changes, _objects)
 
   fun diff(base: ObjectId, tip: ObjectId): (Array[TreeChange] val | GitError) =>
     """
@@ -1345,6 +1382,17 @@ class _Local
     end
     match \exhaustive\ _store()
     | let store: _IndexedStore => store.diff_trees(base, tip)
+    | let err: GitError => err
+    end
+
+  fun ref detect_renames(search: _RenameSearch)
+    : (Array[RenameChange] val | GitError)
+  =>
+    match _index_access()
+    | let err: GitError => return err
+    end
+    match \exhaustive\ _store()
+    | let store: _IndexedStore => store.detect_renames(search)
     | let err: GitError => err
     end
 
