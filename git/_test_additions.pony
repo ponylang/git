@@ -1,4 +1,3 @@
-use "collections"
 use "pony_test"
 
 primitive \nodoc\ _Added
@@ -254,27 +253,15 @@ class \nodoc\ iso _TestAdditionBudgets is UnitTest
 
     for count in [as USize: 64; 65].values() do
       let path: String = "a".repeat_str(count, "/")
-      _limit(h, _nested(file, "a", count)?, path, count == 64)?
+      _limit(h, _Fixture.nested(file, "a", count)?, path, count == 64)?
     end
     for length in [as USize: 4096; 4097].values() do
       let leaf: String = "x" * (length - 2)
-      _limit(h, _nested(file, leaf, 2)?, "a/" + leaf, length == 4096)?
+      _limit(h, _Fixture.nested(file, leaf, 2)?, "a/" + leaf, length == 4096)?
     end
 
   fun _pair(a: _Object, b: _Object): _Object ? =>
     _Object(2, "40000 a\x00" + a.id + "40000 b\x00" + b.id)?
-
-  fun _nested(file: _Object, leaf: String, count: USize): Snapshot ? =>
-    let items = recover iso Array[_Object] end
-    var tree = _Object(2, "100644 " + leaf + "\x00" + file.id)?
-    items.push(tree)
-    for i in Range[USize].till(1, count) do
-      tree = _Object(2, "40000 a\x00" + tree.id)?
-      items.push(tree)
-    end
-    let tip = _Fixture.commit(tree, [], "deep")?
-    items.push(tip)
-    _Fixture.snapshot(tip, consume items)?
 
   fun _limit(h: TestHelper, view: Snapshot, path: String, valid: Bool) ? =>
     for selector in [""; "a"].values() do

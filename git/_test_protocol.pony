@@ -1,3 +1,4 @@
+use "collections"
 use "pony_test"
 
 primitive \nodoc\ _Fixture
@@ -12,6 +13,18 @@ primitive \nodoc\ _Fixture
     for p in parents.values() do buf.append("parent " + _Hex(p.id) + "\n") end
     buf.append("author A <a@b> 1 +0000\ncommitter A <a@b> 1 +0000\n\n" + note)
     _Object(1, consume buf)?
+
+  fun nested(file: _Object, leaf: String, count: USize): Snapshot ? =>
+    let items = recover iso Array[_Object] end
+    var tree = _Object(2, "100644 " + leaf + "\x00" + file.id)?
+    items.push(tree)
+    for i in Range[USize].till(1, count) do
+      tree = _Object(2, "40000 a\x00" + tree.id)?
+      items.push(tree)
+    end
+    let tip = _Fixture.commit(tree, [], "deep")?
+    items.push(tip)
+    _Fixture.snapshot(tip, consume items)?
 
   fun snapshot(tip: _Object, list: Array[_Object] val): Snapshot ? =>
     let remote = Discover.upload(ad(_Hex(tip.id))) as Remote

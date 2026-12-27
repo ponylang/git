@@ -1077,11 +1077,13 @@ def additions(directory, git, run, repo, env):
     cache = directory / "events"
     cache.mkdir()
 
-    def commit(paths, *parents):
+    def commit(paths, *parents, content=b"original"):
         git("read-tree", "--empty")
         index = bytearray()
-        for path in paths:
+        for path in [*paths, b"shared/file"]:
             body = b"note" if path.startswith(b".release-notes/") else path
+            if path == b"shared/file":
+                body = content
             blob = git("hash-object", "-w", "--stdin", data=body).strip()
             index.extend(b"100644 " + blob + b"\t" + path + b"\0")
         git("update-index", "-z", "--index-info", data=bytes(index))
@@ -1092,7 +1094,7 @@ def additions(directory, git, run, repo, env):
     moved = [b".release-notes/moved", b"file/x", b"dir", b"a.", b"a/n", b"a0",
              b"--ponynoscale/x", b"raw/\xff", b"raw/line\nbreak", b"raw/back\\slash"]
     root = commit(initial)
-    side = commit(moved, root)
+    side = commit(moved, root, content=b"edited")
     main = commit(initial + [b"other"], root)
     merge = commit(moved + [b"other"], main, side)
     git("update-ref", "refs/heads/main", merge)
@@ -1110,11 +1112,32 @@ def additions(directory, git, run, repo, env):
         assert run("local-info", "refs/tags/event", source) == expected_info(side)
         assert run("local-info-pin", annotation, source) == expected_info(side)
 
+    def check_diff(source):
+        for base, tip in ((root, side), (side, root), (merge, main), (main, merge),
+                          (annotation, main), (root, annotation), (side, side)):
+            raw = git("diff-tree", "--no-renames", "-r", "--raw", "-z",
+                      "--no-abbrev", base, tip)
+            fields = raw.split(b"\0")
+            assert fields.pop() == b"" and len(fields) % 2 == 0
+            expected = bytearray()
+            for i in range(0, len(fields), 2):
+                left, right, old, new, _ = fields[i][1:].split()
+                for mode, oid in ((left, old), (right, new)):
+                    if mode != b"000000":
+                        expected.extend(mode + b" " + oid)
+                    expected.append(0)
+                expected.extend(fields[i + 1] + b"\0")
+            actual = run("diff-pins", base, tip, source)
+            assert actual == expected, (base, tip, actual, expected)
+
+    check_diff(repo)
     check_info(repo)
     packed = directory / "packed-events"
     git("clone", "--bare", "--no-local", "-q", ".", str(packed))
     assert any((packed / "objects/pack").glob("*.idx"))
     check_info(packed)
+    check_diff(packed)
+    print("Verified changes against git diff-tree for loose and packed commits")
     for op in ("check-local-info", "shallow-local-info", "check-local-info-pin"):
         assert not run(op, "HEAD", repo, failure=b"Check")
     assert not run("local-info", "HEAD", repo, "extra", failure=b"Check")
