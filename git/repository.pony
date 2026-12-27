@@ -520,6 +520,76 @@ class val Repository
     refs = names
     _objects = objects
 
+  fun info(target: (String | ObjectId)): (CommitInfo | GitError) =>
+    """
+    Inspect a commit without reading its tree or parents. Pass HEAD or
+    a full ref name as a String. Use ObjectId.from_hex for a saved ID.
+    Follow up to 32 annotated tags using only their object headers.
+    To check tag headers and declared target types, use peel_object
+    and check for CommitKind. See OpenRepository.info for commit checks.
+
+    A missing name gives MissingRef. A missing object gives MissingObject.
+    Authorize access to the whole store. It can include unrelated objects.
+    """
+    match \exhaustive\ _target(target)
+    | let id: ObjectId => _Info(_objects, id, true)
+    | MissingRef => MissingRef
+    end
+
+  fun tag_info(target: (String | ObjectId)): (TagInfo | None | GitError) =>
+    """
+    Inspect one annotated tag without following its target. Select a
+    ref or ID as for info. Return None for a non-tag object.
+    See OpenRepository.tag_info for header checks and errors.
+    """
+    match \exhaustive\ _target(target)
+    | let id: ObjectId => _TagInfo(_objects, id)
+    | MissingRef => MissingRef
+    end
+
+  fun first_parent_log(target: (String | ObjectId), limit: USize)
+    : (Array[CommitInfo] val | GitError)
+  =>
+    """
+    Read up to limit commits without reading their trees. A ref can
+    lead through tags. An ObjectId must name a commit. For a tag ID,
+    pass the commit ID from info. To resume, pass the first parent ID
+    of the last record. Stop if the record has no parents.
+
+    Use a limit from 1 to 1,000. Other limits give InvalidRequest.
+    See Snapshot.first_parent_log for page boundaries and errors.
+    """
+    if not _FirstParent.valid(limit) then return InvalidRequest end
+    match \exhaustive\ _target(target)
+    | let id: ObjectId =>
+      _FirstParent(_objects, id, _FirstParent.peel_start(target), limit)
+    | MissingRef => MissingRef
+    end
+
+  fun resolve_ancestor(target: (String | ObjectId), suffix: String)
+    : (ObjectId | None | GitError)
+  =>
+    """
+    Follow ^N and ~N from a ref or ID as for info. Follow tags only at
+    the start. A missing parent position gives None. A missing commit
+    gives MissingObject. See Snapshot.resolve_ancestor for syntax and
+    limits. The walk does not read trees.
+    """
+    match \exhaustive\ _Ancestor.parse(suffix)
+    | let steps: Array[USize] val =>
+      match \exhaustive\ _target(target)
+      | let id: ObjectId => _Ancestor(_objects, id, true, steps)
+      | MissingRef => MissingRef
+      end
+    | InvalidRequest => InvalidRequest
+    end
+
+  fun _target(target: (String | ObjectId)): (ObjectId | MissingRef) =>
+    match \exhaustive\ target
+    | let id: ObjectId => id
+    | let name: String => try refs(name)? else MissingRef end
+    end
+
   fun object_ids(): Array[ObjectId] val =>
     """
     List all nonzero IDs in this store in ascending hexadecimal order.
@@ -689,12 +759,6 @@ class _Local
     | let err: GitError => err
     end
 
-  fun _peel_start(target: (String | ObjectId)): Bool =>
-    match target
-    | let name: String => true
-    else false
-    end
-
   fun ref path_history(
     target: (String | ObjectId),
     parts: Array[String] val,
@@ -703,7 +767,7 @@ class _Local
   =>
     match \exhaustive\ _indexed(target)
     | (let tip: ObjectId, let store: _IndexedStore) =>
-      store.path_history(tip, _peel_start(target), parts, limit)
+      store.path_history(tip, _FirstParent.peel_start(target), parts, limit)
     | let err: GitError => err
     end
 
@@ -712,7 +776,7 @@ class _Local
   =>
     match \exhaustive\ _indexed(target)
     | (let tip: ObjectId, let store: _IndexedStore) =>
-      store.first_parent_log(tip, _peel_start(target), limit)
+      store.first_parent_log(tip, _FirstParent.peel_start(target), limit)
     | let err: GitError => err
     end
 

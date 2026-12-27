@@ -1,4 +1,10 @@
 primitive _FirstParent
+  fun peel_start(target: (String | ObjectId)): Bool =>
+    match target
+    | let name: String => true
+    else false
+    end
+
   fun valid(limit: USize): Bool => (limit > 0) and (limit <= 1_000)
 
   fun apply(

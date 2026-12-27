@@ -257,11 +257,26 @@ Use this example for small selections. It decodes all files in one actor message
 
 Use `git.ReadPack.repository(pack)` to decode a self-contained pack once. The result is a `Repository` with no refs or `InvalidData`. Empty packs and packs without commits are valid. The [pack limits](#limits) apply. Only share the repository with callers who can read every object in the pack.
 
-Call `repo.read_object(id)` for an exact object or `repo.at_id(hex)` for a snapshot at a commit or an annotated tag that resolves to a commit. The pack must contain the root tree. Use `repo.peel_object(id)` for tags that point to blobs or trees. You can select several commits from the same repository. A lookup can fail if an object is missing. Named lookups such as `repo.snapshot("HEAD")` give `MissingRef`.
+Call `repo.read_object(id)` for an exact object or `repo.at_id(hex)` for a snapshot at a commit or an annotated tag that resolves to a commit. Only the snapshot needs the root tree. Use `repo.peel_object(id)` for tags that point to blobs or trees. You can select several commits from the same repository. A lookup can fail if an object is missing. Named lookups such as `repo.snapshot("HEAD")` give `MissingRef`.
 
 Call `repo.object_ids()` to list every nonzero ID in the store in ascending hexadecimal order. The list can include objects that no ref reaches. The store can omit objects from the original repository. Run `"$UPDATE" pack-ids` with `objects.pack` in the private directory for one full ID per line. Require exit 0. A failed write can truncate output even at exit 0. Use `repo.object_ids()` when you need the complete list. Share the list only with callers who can see every object ID in the store.
 
 To inspect one object, put `objects.pack` in the private directory. Run `"$UPDATE" pack-object "$ID" >object.bin` with the [same precautions and output format](#reading-an-object-by-id) as `object-pin`.
+
+#### Reading history without trees
+
+Use a `Repository` to read history even when the store contains no trees. Grant access only to callers who can read the whole store. Pass an `ObjectId` or an exact key from `repo.refs` as the target. A string always selects a ref. Use `git.ObjectId.from_hex` for a saved ID. A missing name gives `MissingRef`. A missing object gives `MissingObject` when a walk needs it.
+
+- `repo.info(target)` follows annotated tags and [reads the commit](#inspecting-a-commit). The tree and parent objects can be absent.
+- `repo.tag_info(target)` [reads one annotation](#inspecting-an-annotated-tag) without following it. A non-tag object gives `None`.
+- `repo.resolve_ancestor(target, "^2")` follows tags at the start and selects the second parent. It uses the same [suffix rules](#selecting-an-ancestor) as a snapshot.
+- `repo.first_parent_log(target, 10)` returns [one page of history](#following-the-first-parent). To resume, use the first parent ID of the last record. Stop at a record with no parents.
+
+A named tag can start a log. A saved pack has no refs. If you saved the tag ID, call `repo.info(tag_id)` and pass the resulting `CommitInfo.id` to `repo.first_parent_log`. A tag ID passed directly to the log gives `Unsupported`. This rule keeps the log from following a tag in place of a parent commit.
+
+When history reads follow tags, they use only the `object` header of each tag. They can follow up to 32 tags. A history read can succeed when `tag_info` rejects the same tag. To check the tag headers and declared target types, call [`repo.peel_object(tag_id)`](#following-annotated-tags) and check for `CommitKind`.
+
+With `objects.pack` in the private directory, run `"$UPDATE" pack-log "$COMMIT_ID" 10`. Use a full lowercase commit ID. Check the exit status and [output format](#following-the-first-parent). Use the library when you need the complete page.
 
 #### Writing a pack of selected objects
 

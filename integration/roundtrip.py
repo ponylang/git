@@ -2463,6 +2463,42 @@ def additions(directory, git, run, repo, env):
     git("tag", "-a", "-m", "Tree", "tree-tag", side + b"^{tree}")
     tree_tag = git("rev-parse", "tree-tag").strip()
 
+    history = directory / "commits"
+    history.mkdir()
+    objects = history / "objects.pack"
+
+    def page(*args, **kwargs):
+        return run("pack-log", *args, cwd=history, **kwargs)
+
+    for args in ((merge,), (merge, "1", "extra")):
+        assert not page(*args, failure=b"Check the operation")
+    for prefix in ("check-", "shallow-"):
+        assert not run(prefix + "pack-log", merge, "1", cwd=history,
+                       failure=b"Check the operation")
+    for invalid in ("HEAD", "0" * 40, "A" * 40):
+        assert not page(invalid, "1", status=1, stderr=(
+            b"The commit ID requires 40 lowercase hexadecimal digits. "
+            b"The ID cannot be all zeros.\n"))
+    for count in ("0", "01", "-1", "1001", "10000", "1_0", "2x", ""):
+        assert not page(merge, count, status=1, stderr=(
+            b"Use a limit from 1 to 1000 in decimal without leading zeros.\n"))
+    assert not page(merge, "1", failure=b"Cannot read objects.pack")
+    objects.write_bytes(b"bad")
+    assert not page(merge, "1", failure=b"malformed")
+    objects.write_bytes(git("pack-objects", "--stdout", data=merge + b"\n"))
+    assert page(merge, "1") == merge + b"\n"
+    assert not page(merge, "2", failure=b"object is missing")
+    assert not page(main, "1", failure=b"object is missing")
+    commits = (merge, main, side, root)
+    objects.write_bytes(git("pack-objects", "--stdout", data=b"\n".join(commits) + b"\n"))
+    for start in commits:
+        for limit in ("1", "2", "1000"):
+            expected = git("rev-list", "--first-parent", "--max-count=" + limit, start)
+            assert page(start, limit) == expected
+    objects.write_bytes(git("pack-objects", "--stdout", data=annotation + b"\n" + side + b"\n"))
+    assert not page(annotation, "1", failure=b"Unsupported")
+    print("Verified first-parent pages from a commit-only pack against git rev-list")
+
     def expected_info(oid):
         headers, message = git("cat-file", "commit", oid).split(b"\n\n", 1)
         fields = [line.split(b" ", 1)[1] for line in headers.split(b"\n")]

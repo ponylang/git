@@ -64,6 +64,28 @@ actor Main
         _make_tree(env)
         return
       end
+      if op == "pack-log" then
+        if (args.size() != 4) or (args(1)? != op) then error end
+        let id =
+          try git.ObjectId.from_hex(args(2)?)?
+          else
+            _invalid_id(env, "The commit ID")
+            return
+          end
+        let limit = match _page_limit(args(3)?)
+        | let n: USize => n
+        else
+          _invalid_limit(env)
+          return
+        end
+        match \exhaustive\ _pack_repository(env)
+        | let repo: git.Repository =>
+          _print_log(env, repo.first_parent_log(id, limit))
+        | let err: git.GitError => _fail(env, err)
+        | None => None
+        end
+        return
+      end
       if op == "pack-ids" then
         if (args.size() != 2) or (args(1)? != op) then error end
         match \exhaustive\ _pack_repository(env)
@@ -297,18 +319,9 @@ actor Main
           return
         end
         if history or filtered then
-          let arg = args(4)?
-          let limit =
-            try
-              if arg.size() > 4 then error end
-              let n = arg.usize()?
-              if arg != n.string() then error end
-              n
-            else
-              _invalid_limit(env)
-              return
-            end
-          if (limit == 0) or (limit > 1_000) then
+          let limit = match _page_limit(args(4)?)
+          | let n: USize => n
+          else
             _invalid_limit(env)
             return
           end
@@ -333,15 +346,7 @@ actor Main
             end
             return
           end
-          match \exhaustive\ git.OpenRepository.first_parent_log(dir, tip, limit)
-          | let page: Array[git.CommitInfo] val =>
-            let lines = recover iso String(page.size() * 41) end
-            for item in page.values() do
-              lines .> append(item.id.hex) .> push(10)
-            end
-            env.out.write(consume lines)
-          | let err: git.GitError => _fail(env, err)
-          end
+          _print_log(env, git.OpenRepository.first_parent_log(dir, tip, limit))
           return
         end
         let path = args(4)?
@@ -1018,6 +1023,24 @@ actor Main
     else
       env.err.print("Cannot read before or after. The limit is 16 MiB each.")
       env.exitcode(1)
+    end
+
+  fun _page_limit(arg: String): (USize | None) =>
+    try
+      if arg.size() > 4 then return None end
+      let n = arg.usize()?
+      if (n > 0) and (n <= 1_000) and (arg == n.string()) then n end
+    end
+
+  fun _print_log(env: Env, result: (Array[git.CommitInfo] val | git.GitError)) =>
+    match \exhaustive\ result
+    | let page: Array[git.CommitInfo] val =>
+      let lines = recover iso String(page.size() * 41) end
+      for item in page.values() do
+        lines .> append(item.id.hex) .> push(10)
+      end
+      env.out.write(consume lines)
+    | let err: git.GitError => _fail(env, err)
     end
 
   fun _invalid_limit(env: Env) =>

@@ -28,6 +28,7 @@ Build one tree with WriteTree.
 Build an annotated tag with WriteTag.
 List saved object IDs with Repository.object_ids.
 Read an object from a saved pack with ReadPack.repository.
+Use pack-log with Repository.first_parent_log to read a commit-only pack.
 Read a bundled object with Repository.read_object.
 Count commits ahead and behind with OpenRepository.compare_history.
 Find all best common ancestors with OpenRepository.merge_bases.
