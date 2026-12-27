@@ -141,6 +141,8 @@ class \nodoc\ iso _TestIndexedAccess is UnitTest
       h.assert_true(OpenRepository.snapshot(invalid, "HEAD") is InvalidRequest)
       h.assert_true(OpenRepository.at_id(invalid, hex) is InvalidRequest)
       h.assert_true(OpenRepository.at_id(temp, "abc") is InvalidRequest)
+      let blob = ObjectId.from_body(BlobKind, "test")?
+      h.assert_true(OpenRepository.read_objects(temp, [blob]) is ReadFailed)
       h.assert_true(temp.join("objects")?.mkdir())
       h.assert_true(OpenRepository.at_id(temp, hex) is MissingObject)
       for missing in [FileRead; FileStat; FileLookup; FileSeek].values() do
@@ -154,6 +156,11 @@ class \nodoc\ iso _TestIndexedAccess is UnitTest
         h.assert_true(OpenRepository.matching_ids(dir, "abc") is InvalidRequest)
         h.assert_true(OpenRepository.file(dir, "HEAD", "a") is ReadFailed)
         let id = ObjectId._from_hex(hex)?
+        let many = Array[ObjectId].init(id, 1_001)
+        h.assert_true(OpenRepository.read_objects(dir, many) is InvalidRequest)
+        h.assert_true(OpenRepository.read_objects(dir, [id]) is ReadFailed)
+        let empty = OpenRepository.read_objects(dir, []) as Array[GitObject] val
+        h.assert_eq[USize](0, empty.size())
         for n in [as USize: 0; 3; 41; USize.max_value()].values() do
           h.assert_true(OpenRepository.short_id(dir, id, n) is InvalidRequest)
         end
@@ -273,6 +280,7 @@ class \nodoc\ iso _TestIndexedTree is UnitTest
       end
     end
 
+    _batch(h, dir, tip, parent, annotation)?
     let exact = _Budget(decoded, encoded, 7, 7)
     let index_bytes: USize = (2 * 1072) + (5 * 28)
     h.assert_true(_read(dir, id, exact, 6, index_bytes)?)
@@ -511,6 +519,9 @@ class \nodoc\ iso _TestIndexedTree is UnitTest
       if _Suffix(key, ".idx") and (key > last) then last = key end
     end
     _IndexFixture.write(packs, last, "bad")?
+    let broken = OpenRepository.read_objects(dir, [annotation_id])
+    h.assert_true(broken is InvalidData)
+    _closed(h, dir)?
     h.assert_true(OpenRepository.at_id(dir, hex) is InvalidData)
     h.assert_true(OpenRepository.peel_object(dir, annotation_id) is InvalidData)
     h.assert_true(OpenRepository.lookup_entry(dir, id, "a") is InvalidData)
@@ -645,6 +656,41 @@ class \nodoc\ iso _TestIndexedTree is UnitTest
     then
       h.assert_true(dest.remove())
     end
+
+  fun _batch(
+    h: TestHelper,
+    dir: FilePath,
+    tip: _Object,
+    parent: _Object,
+    annotation: _Object)
+    ?
+  =>
+    let id = ObjectId._create(tip.id)
+    let old = ObjectId._create(parent.id)
+    let marker = ObjectId._create(annotation.id)
+    let items = OpenRepository.read_objects(dir, [id; old; marker; id])
+      as Array[GitObject] val
+    h.assert_eq[USize](4, items.size())
+    h.assert_eq[String](tip.body, items(0)?.body)
+    h.assert_eq[String](parent.body, items(1)?.body)
+    h.assert_true(items(2)?.kind is TagKind)
+    h.assert_true(items(3)?.id == id)
+    _closed(h, dir)?
+    let snapshot = OpenRepository.at_id(dir, id.hex) as Snapshot
+    h.assert_true(snapshot.read_objects([id; old]) is MissingObject)
+    let budget = _Budget(where count = 2)
+    let store = _store(dir, budget)?
+    let repeat_ids = store.read_objects([id; id]) as Array[GitObject] val
+    h.assert_eq[USize](2, repeat_ids.size())
+    h.assert_eq[USize](0, budget.objects)
+    _closed(h, dir)?
+    let short = _store(dir, _Budget(where count = 2))?
+    h.assert_true(short.read_objects([id; marker]) is InvalidData)
+    _closed(h, dir)?
+    let missing = ObjectId.from_body(BlobKind, "absent")?
+    let error_result = OpenRepository.read_objects(dir, [id; missing])
+    h.assert_true(error_result is MissingObject)
+    _closed(h, dir)?
 
   fun _closed(h: TestHelper, dir: FilePath) ? =>
     ifdef linux then

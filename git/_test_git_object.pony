@@ -51,6 +51,53 @@ class \nodoc\ iso _TestGitObject is UnitTest
     h.assert_true(empty.kind is BlobKind)
     h.assert_eq[String]("", empty.body)
     h.assert_true(repo.read_object(missing) is MissingObject)
+    let query = [other; pin; pin; other]
+    let bytes = blob.body.size() * 2
+    let store: _Objects = recover val _Pack.read(pack)? end
+    let exact = _Read.read_objects(store, query, bytes) as Array[GitObject] val
+    let short = _Read.read_objects(store, query, bytes - 1)
+    h.assert_true(short is InvalidData)
+    let absent_first = _Read.read_objects(store, [missing; pin], 0)
+    h.assert_true(absent_first is MissingObject)
+    let large_first = _Read.read_objects(store, [pin; missing], 0)
+    h.assert_true(large_first is InvalidData)
+    let zero = _Read.read_objects(store, [other], 0) as Array[GitObject] val
+    h.assert_eq[USize](1, zero.size())
+    h.assert_true(zero(0)?.id == other)
+    let again = repo.read_objects(query) as Array[GitObject] val
+    for answer in [exact; again].values() do
+      h.assert_eq[USize](4, answer.size())
+      h.assert_eq[String]("", answer(0)?.body)
+      h.assert_eq[String](blob.body, answer(1)?.body)
+      h.assert_eq[String](blob.body, answer(2)?.body)
+      h.assert_eq[String]("", answer(3)?.body)
+    end
+    let ids = [ObjectId._create(annotation.id); view.commit; pin; other; pin]
+    let found = view.read_objects(ids) as Array[GitObject] val
+    h.assert_eq[USize](5, found.size())
+    for (i, id) in ids.pairs() do
+      let expected = view.read_object(id) as GitObject
+      h.assert_true(expected.kind is found(i)?.kind)
+      h.assert_true(id == found(i)?.id)
+      h.assert_eq[String](expected.body, found(i)?.body)
+    end
+    h.assert_true(repo.read_objects([pin; missing]) is MissingObject)
+    h.assert_true(view.read_objects([pin; missing]) is MissingObject)
+    let none = repo.read_objects([]) as Array[GitObject] val
+    h.assert_eq[USize](0, none.size())
+    let many = Array[ObjectId].init(pin, 1_000)
+    let full = view.read_objects(many) as Array[GitObject] val
+    h.assert_eq[USize](1_000, full.size())
+    many.unshift(missing)
+    h.assert_true(view.read_objects(many) is InvalidRequest)
+    h.assert_true(repo.read_objects(many) is InvalidRequest)
+    let large = GitObject.from_body(BlobKind, "x".mul(262_144))?
+    let source = OpenRepository.from_objects([large]) as Repository
+    let chunk = Array[ObjectId].init(large.id, 512)
+    let limit = source.read_objects(chunk) as Array[GitObject] val
+    h.assert_eq[USize](512, limit.size())
+    chunk.push(large.id)
+    h.assert_true(source.read_objects(chunk) is InvalidData)
 
   fun _check(h: TestHelper, view: Snapshot, obj: _Object, kind: ObjectKind) ? =>
     let id = ObjectId._create(obj.id)

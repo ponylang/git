@@ -362,6 +362,16 @@ On Unix, set `UPDATE` and `GIT_DIR` to the absolute paths of the executable and 
 
 For a saved bundle, put `repo.bundle` in the private directory. Run `"$UPDATE" bundle-object "$ID" >object.bin` with the same precautions and output format. The ID can name any object in the bundle.
 
+#### Reading a batch of objects
+
+Call `git.OpenRepository.read_objects(dir, ids)` to read several objects with one set of pack indexes. In memory, use `repo.read_objects(ids)` or `snapshot.read_objects(ids)`. Supply an array of `ObjectId` values. Authorize each ID before reading. The [single object rules](#reading-an-object-by-id) apply to each request.
+
+The result is an immutable array of `GitObject` values in request order, including duplicates. An empty request returns an empty array without accessing the directory. On failure the operation returns a single `GitError` and no objects. A missing object gives `MissingObject` even when earlier reads succeeded.
+
+More than 1,000 IDs gives `InvalidRequest`. More than 128 MiB of uncompressed bodies gives `InvalidData`. Each occurrence counts. Local reads also share the [indexed read limits](#reading-one-local-snapshot) across the batch. Repeated IDs reuse decoded objects. A batch runs synchronously. Process one batch per actor behavior to give other actors a chance to run.
+
+On Unix, run `"$UPDATE" objects-pin "$GIT_DIR" "$FIRST_ID" "$SECOND_ID" >objects.bin` with the same precautions as for `object-pin`. Supply 1 to 1,000 full lowercase IDs. Use a new private output file. Each record starts with the ID, type and decimal body size separated by spaces, followed by LF. Read exactly that many body bytes and one more LF. The output can contain sensitive data. Check the exit status, IDs, record count and lengths. A failed write can truncate the output even at exit 0.
+
 #### Assembling a repository in memory
 
 Call `git.OpenRepository.from_objects([blob; tree; commit; annotation])` with an array of [GitObject](#reading-an-object-by-id) values. You can mix objects you built, decoded from [loose bytes](#converting-loose-objects) or read from different repositories. The result is a `Repository` with no refs. You can clear or reuse the input array. The repository shares the immutable bodies. A string slice can retain a larger allocation.

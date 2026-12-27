@@ -11,6 +11,13 @@ actor Main
       let command = if check then args(1)?.trim(6) else args(1)? end
       let shallow = command.at("shallow-")
       let op = if shallow then command.trim(8) else command end
+      if op == "objects-pin" then
+        if (args(1)? != op) or (args.size() < 4) or (args.size() > 1003) then
+          error
+        end
+        _objects(env, _indexed_dir(env, args(2)?))
+        return
+      end
       if op == "select-pack" then
         if (args(1)? != op) or (args.size() < 3) or (args.size() > 100_002) then
           error
@@ -1388,6 +1395,28 @@ actor Main
       env.err.print(err.string())
       let unchanged = not check and (err is git.NoChanges)
       env.exitcode(if unchanged then 2 else 1 end)
+    end
+
+  fun _objects(env: Env, dir: FilePath) =>
+    let ids = Array[git.ObjectId]
+    try
+      for i in Range[USize].till(3, env.args.size()) do
+        ids.push(git.ObjectId.from_hex(env.args(i)?)?)
+      end
+    else
+      _invalid_id(env, "Each object ID")
+      return
+    end
+    match \exhaustive\ git.OpenRepository.read_objects(dir, ids)
+    | let items: Array[git.GitObject] val =>
+      for item in items.values() do
+        let kind = _kind_name(item.kind)
+        let size = item.body.size().string()
+        env.out.print(item.id.hex + " " + kind + " " + size)
+        env.out.write(item.body)
+        env.out.write("\n")
+      end
+    | let err: git.GitError => _fail(env, err)
     end
 
   fun _object_body(env: Env, obj: (git.GitObject | git.GitError)) =>

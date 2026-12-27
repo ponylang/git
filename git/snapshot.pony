@@ -206,6 +206,28 @@ primitive _Read
       InvalidData
     end
 
+  fun batch_limit(): USize => 1_000
+
+  fun read_objects(
+    objects: (_Objects | _IndexedStore),
+    ids: Array[ObjectId] box,
+    bytes: USize = _ObjectLimits.decoded())
+    : (Array[GitObject] val | GitError)
+  =>
+    if ids.size() > batch_limit() then return InvalidRequest end
+    let result = recover iso Array[GitObject](ids.size()) end
+    var remaining = bytes
+    for id in ids.values() do
+      match \exhaustive\ read_object(objects, id)
+      | let item: GitObject =>
+        if item.body.size() > remaining then return InvalidData end
+        remaining = remaining - item.body.size()
+        result.push(item)
+      | let err: GitError => return err
+      end
+    end
+    consume result
+
   fun tag_limit(): USize => 32
 
   fun peel_object(
@@ -822,6 +844,19 @@ class val Snapshot
     """
     let found = try _Matches(prefix)? else return InvalidRequest end
     found.scan(_objects)
+
+  fun read_objects(ids: Array[ObjectId] box)
+    : (Array[GitObject] val | GitError)
+  =>
+    """
+    Read raw objects in request order. Keep repeated IDs. An empty
+    request returns an empty array. Use the rules of read_object for
+    each ID. A local snapshot can omit parents and other objects.
+    Return the first error without partial results. More than 1,000
+    IDs gives InvalidRequest. More than 128 MiB of bodies including
+    repetitions gives InvalidData.
+    """
+    _Read.read_objects(_objects, ids)
 
   fun read_object(id: ObjectId): (GitObject | GitError) =>
     """

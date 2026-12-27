@@ -237,6 +237,17 @@ class _IndexedStore
     _close()
     result
 
+  fun ref read_objects(ids: Array[ObjectId] box)
+    : (Array[GitObject] val | GitError)
+  =>
+    let result =
+      match \exhaustive\ _prepare(_Index.limit())
+      | None => _Read.read_objects(this, ids)
+      | let err: GitError => err
+      end
+    _close()
+    result
+
   fun ref read_object(id: ObjectId): (GitObject | GitError) =>
     let result =
       match \exhaustive\ _prepare(_Index.limit())

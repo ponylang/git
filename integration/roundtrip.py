@@ -1221,6 +1221,22 @@ def listing(records):
     return expected
 
 
+def batch_objects(git, run, source, ids):
+    op = "objects-pin"
+    expected = git("cat-file", "--batch", data=b"\n".join(ids) + b"\n")
+    assert run(op, source, *ids, stderr=b"") == expected
+    repeated = [ids[1]] * 1000
+    one = git("cat-file", "--batch", data=ids[1] + b"\n")
+    assert run(op, source, *repeated, stderr=b"") == one * 1000
+    assert not run(op, source, *repeated, ids[1], failure=b"Check the operation")
+    assert not run(op, source, *ids, b"1" * 40, failure=b"object is missing")
+    assert not run(op, source, *ids, "HEAD", failure=b"40 lowercase")
+    assert not run(op, source, *ids, b"0" * 40, failure=b"40 lowercase")
+    for args in ((op, source), ("check-" + op, source, ids[0]),
+                 ("shallow-" + op, source, ids[0])):
+        assert not run(*args, failure=b"Check the operation")
+
+
 def merge_leaves(directory, git, run):
     command = "merge-leaves"
     files = [directory / (name + ".leaves") for name in ("base", "left", "right")]
@@ -1911,6 +1927,8 @@ def entries(git, run, repo):
                   data=b"bad").strip()
         assert not run("parse-pin", oid, repo, failure=b"malformed")
         assert run("object-pin", oid, repo) == kind.encode() + b" 3\nbad"
+        record = oid + b" " + kind.encode() + b" 3\nbad\n"
+        assert run("objects-pin", repo, oid, oid) == record * 2
     wrong = b"object " + blob + b"\ntype tree\ntag invalid\n\nnote"
     bad = git("hash-object", "--literally", "-t", "tag", "-w", "--stdin",
               data=wrong).strip()
@@ -3656,6 +3674,7 @@ def additions(directory, git, run, repo, env):
         check_nearest(source)
         tree = git("rev-parse", merge + b"^{tree}").strip()
         blob = git("rev-parse", merge + b":shared/file").strip()
+        batch_objects(git, run, source, [outer, blob, tree, merge, blob, annotation])
         for oid in (merge, tree, blob, annotation, outer):
             record = git("cat-file", "--batch=%(objecttype) %(objectsize)",
                          data=oid + b"\n")

@@ -330,6 +330,24 @@ primitive OpenRepository
     let found = try _Matches(prefix)? else return InvalidRequest end
     _Local(dir).matching_ids(found)
 
+  fun read_objects(dir: FilePath, ids: Array[ObjectId] box)
+    : (Array[GitObject] val | GitError)
+  =>
+    """
+    Read raw objects in request order with one set of pack indexes.
+    Authorize every ID, including objects unreachable from refs. Use
+    a stable directory and the rights of read_object. The batch shares
+    the indexed read limits and skips the whole-pack checksum.
+
+    Keep repeated IDs. An empty request returns an empty array without
+    directory access. More than 1,000 IDs gives InvalidRequest. More
+    than 128 MiB of bodies including repetitions gives InvalidData.
+    Return the first error without partial results.
+    """
+    if ids.size() > _Read.batch_limit() then return InvalidRequest end
+    if ids.size() == 0 then return recover val Array[GitObject] end end
+    _Local(dir).read_objects(ids)
+
   fun read_object(dir: FilePath, id: ObjectId): (GitObject | GitError) =>
     """
     Read an object by ID from a stable, trusted SHA-1 Git directory.
@@ -1075,6 +1093,16 @@ class val Repository
     let found = try _Matches(prefix)? else return InvalidRequest end
     found.scan(_objects)
 
+  fun read_objects(ids: Array[ObjectId] box)
+    : (Array[GitObject] val | GitError)
+  =>
+    """
+    Read raw objects in request order, including repeated IDs.
+    Authorize each ID as for read_object. Use the limits and errors
+    of Snapshot.read_objects.
+    """
+    _Read.read_objects(_objects, ids)
+
   fun read_object(id: ObjectId): (GitObject | GitError) =>
     """
     Read an exact object without opening a snapshot or peeling tags.
@@ -1285,6 +1313,17 @@ class _Local
     match \exhaustive\ _indexed(target)
     | (let tip: ObjectId, let store: _IndexedStore) =>
       store.first_parent_log(tip, _FirstParent.peel_start(target), limit)
+    | let err: GitError => err
+    end
+
+  fun ref read_objects(ids: Array[ObjectId] box)
+    : (Array[GitObject] val | GitError)
+  =>
+    match _index_access()
+    | let err: GitError => return err
+    end
+    match \exhaustive\ _store()
+    | let store: _IndexedStore => store.read_objects(ids)
     | let err: GitError => err
     end
 

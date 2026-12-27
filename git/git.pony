@@ -74,14 +74,15 @@ Check ancestry with Repository.includes. Compare two histories in
 the same store with Repository.compare_history, Repository.merge_bases
 or Repository.commit_range.
 Use Snapshot.read_object or OpenRepository.read_object to read raw objects.
+Use read_objects on any of these stores to read a batch in request order.
 Use GitObject.parse to inspect one body without reading linked objects.
 Use peel_object to follow annotated tags to a commit, tree or blob.
 Use Snapshot.resolve_ancestor or OpenRepository.resolve_ancestor to
 select a commit by parent number.
 Use OpenRepository.head to read HEAD without resolving symbolic refs.
 Use OpenRepository.info to inspect a local commit and find its parents.
-The OpenRepository methods read_object, peel_object, entries, leaves,
-tree_entries, tree_leaves, lookup_tree_entry, tree_file,
+The OpenRepository methods read_object, read_objects, peel_object, entries,
+leaves, tree_entries, tree_leaves, lookup_tree_entry, tree_file,
 lookup_entry, file, snapshot, at_id, export_directory, resolve_ancestor,
 line_origins, resume_line_origins, path_history, short_id, matching_ids,
 info, tag_info, first_parent_log, diff,
