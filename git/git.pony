@@ -35,8 +35,11 @@ Use CommitRange or OpenRepository.commit_range to list commits reachable
 from a tip that are absent from the base history.
 Use MergeBases to find all best common ancestors of two snapshots.
 Use OpenRepository.merge_bases for two local object IDs.
-Use DiffTrees to compare two snapshots. Use OpenRepository.diff to
-compare two local IDs. Use Repository.diff for two IDs in one store.
+Compare directory tree IDs with Repository.diff_trees or
+OpenRepository.diff_trees. Pass None for an empty side.
+Use DiffTrees to compare two snapshots. Compare commits with
+OpenRepository.diff for a local directory or Repository.diff for
+one store. Pass commit IDs or tags that lead to commits.
 Use matching_ids on Repository, Snapshot or OpenRepository to list
 all names in that store that start with a given ID prefix.
 List all nonzero object IDs in a decoded store with Repository.object_ids.
@@ -58,8 +61,8 @@ Use OpenRepository.info to inspect a local commit and find its parents.
 The OpenRepository methods read_object, peel_object, entries, leaves,
 lookup_entry, file, snapshot, at_id, export_directory, resolve_ancestor,
 path_history, matching_ids, info, tag_info, first_parent_log, diff,
-merge_bases, compare_history, commit_range, includes and additions use
-pack indexes.
+diff_trees, merge_bases, compare_history, commit_range, includes and additions
+use pack indexes.
 They skip the whole-pack checksum.
 Use OpenRepository.tag_info or Snapshot.tag_info to inspect an annotated tag.
 Use Snapshot.info to inspect commits in memory.

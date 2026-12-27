@@ -150,6 +150,8 @@ class \nodoc\ iso _TestIndexedAccess is UnitTest
         h.assert_true(OpenRepository.file(dir, "HEAD", "a") is ReadFailed)
         let id = ObjectId._from_hex(hex)?
         h.assert_true(OpenRepository.file(dir, id, "a") is ReadFailed)
+        h.assert_true(OpenRepository.diff_trees(dir, None, None) is ReadFailed)
+        h.assert_true(OpenRepository.diff_trees(dir, id, id) is ReadFailed)
         h.assert_true(OpenRepository.peel_object(dir, id) is ReadFailed)
         h.assert_true(OpenRepository.leaves(dir, id) is ReadFailed)
         let denied = OpenRepository.lookup_entry(dir, id, "a")
@@ -374,6 +376,19 @@ class \nodoc\ iso _TestIndexedTree is UnitTest
     h.assert_true(three.additions(id, "") is InvalidData)
     _closed(h, dir)?
 
+    let sub = ObjectId._create(child.id)
+    let top = ObjectId._create(tree.id)
+    for pair in [(sub, top); (top, sub)].values() do
+      (let src, let dst) = pair
+      let both_trees = _store(dir, _Budget(where count = 2))?
+      let tree_changes = both_trees.diff_trees(src, dst) as Array[TreeChange]
+      h.assert_eq[USize](6, tree_changes.size())
+      _closed(h, dir)?
+      let short = _store(dir, _Budget(where count = 1))?
+      h.assert_true(short.diff_trees(src, dst) is InvalidData)
+      _closed(h, dir)?
+    end
+
     for pair in [(old, id); (id, old)].values() do
       (let start_id, let end_id) = pair
       let exact_diff = _store(dir, _Budget(where count = 4))?
@@ -438,6 +453,8 @@ class \nodoc\ iso _TestIndexedTree is UnitTest
     h.assert_true(OpenRepository.matching_ids(dir, hex) is InvalidData)
     h.assert_true(OpenRepository.file(dir, id, "a/run") is InvalidData)
     h.assert_true(OpenRepository.includes(dir, id, old) is InvalidData)
+    h.assert_true(OpenRepository.diff_trees(dir, None, None) is InvalidData)
+    h.assert_true(OpenRepository.diff_trees(dir, sub, sub) is InvalidData)
     h.assert_true(OpenRepository.diff(dir, old, id) is InvalidData)
     h.assert_true(OpenRepository.merge_bases(dir, old, id) is InvalidData)
     h.assert_true(OpenRepository.additions(dir, id) is InvalidData)

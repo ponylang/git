@@ -453,6 +453,20 @@ Each side can visit up to 100,000 entries and 128 MiB of tree data. Each visit c
 
 On Unix, run `build/release/update diff-pins "$BASE_ID" "$TIP_ID" .git` for a local repository. For a saved pack, set `UPDATE` to the absolute path of the executable. Put `objects.pack` in a fresh private directory. From that directory, run `"$UPDATE" pack-diff "$BASE_ID" "$TIP_ID" >changes.bin`. Before launch, check that each ID has 40 lowercase hexadecimal digits and is nonzero. Reject arguments starting with `-pony` or `--pony`. The example writes three NUL-terminated fields per change. The first two give the old and new entries. Each contains the mode, a space and the ID, or an empty field for an absent entry. The third contains the raw path. Keep these bytes out of CI logs. Check the exit status and verify the output. A failed write can truncate the output even at exit 0. Use the library when you need every change.
 
+#### Comparing two directories by tree ID
+
+Use `repo.diff_trees(base, tip)` to compare two directories without opening commits. Pass two tree IDs from the same store. For example, compare the `Entry.id` values of two directories with mode `40000`. To list additions in a new directory, use `repo.diff_trees(None, tip)`. For deletions, pass `None` as the tip. Authorize access to the whole store.
+
+Use `git.OpenRepository.diff_trees(dir, base, tip)` for indexed reads. The same [directory rights and indexed read limits](#reading-one-local-snapshot) apply. This call opens the store and checks pack indexes even when both sides are `None`.
+
+Both methods use the same [change format, order and traversal limits](#comparing-two-commits) as `DiffTrees`. Paths start at the compared directories. If the base and tip represent `src`, a change to `src/a` has path `a`. To read a changed file in memory, pass the ID from its `before` or `after` entry to `repo.read_object`. Check for `BlobKind` before using the body. A pack can omit the blobs.
+
+The reader checks each supplied root, base first. An absent tree gives `MissingObject`. A commit, blob or tag gives `Unsupported`, even for a tag that points to a tree. A malformed tree or a directory entry (mode `40000`) that points to a non-tree object gives `InvalidData` when visited. Equal root IDs require one valid root. Equal subtrees can be absent. An empty result means the leaves match. Adding an empty directory can change the root ID without changing any leaves.
+
+Only `None` selects an empty side. Even Git's empty tree ID needs a stored tree. The reader also looks up an all-zero ID from a parsed entry. Include the result of `WriteTree` in the store before comparing it. Computing `staged_tree_id` leaves the store unchanged. Use [diff_staged](#comparing-staged-changes) if the staged tree has no stored object.
+
+On Unix, run `build/release/update diff-trees "$BASE" "$TIP" .git >changes.bin` for a local repository. For a saved pack, set `UPDATE` to the absolute path of the executable. Put `objects.pack` in a fresh private directory and run `"$UPDATE" pack-diff-trees empty "$TIP" >changes.bin` there. Before launch, check that each operand is `empty` or a nonzero ID of 40 lowercase hexadecimal digits. Follow the [binary output precautions](#comparing-two-commits).
+
 #### Comparing lines
 
 Call `git.DiffLines(where before = old, after = fresh)` with two file bodies. To use a [tree change](#comparing-two-commits), read each regular or executable entry with `blob` on the corresponding snapshot. Pass the blob bytes even for an empty file. Substitute `""` for an absent entry. Handle read failures separately. The blob reader rejects links and submodules. Keep the tree change for file status. A mode change or an added empty file can give zero line changes.

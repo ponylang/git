@@ -459,12 +459,27 @@ primitive OpenRepository
     """
     recover val _Local(dir).diff_staged(base) end
 
+  fun diff_trees(
+    dir: FilePath,
+    base: (ObjectId | None),
+    tip: (ObjectId | None))
+    : (Array[TreeChange] val | GitError)
+  =>
+    """
+    Compare two tree IDs as in Repository.diff_trees. Use the same
+    stable directory, rights and indexed read limits as diff. Skip
+    ref discovery. Even two empty sides require access to the object
+    store and its pack indexes. A pack can require delta bases.
+    """
+    recover val _Local(dir).diff_trees(base, tip) end
+
   fun diff(dir: FilePath, base: ObjectId, tip: ObjectId)
     : (Array[TreeChange] val | GitError)
   =>
     """
-    Compare two IDs in a stable Git directory. Use the same rights as
-    for file. Skip ref discovery and peel annotated tags. Both sides
+    Compare two commits in a stable Git directory. Pass commit IDs or
+    annotated tags that lead to commits. For tree IDs, use diff_trees.
+    Use the same rights as for file. Skip ref discovery. Both sides
     share one indexed read budget. Equal trees can be missing unless
     the reader needs them as delta bases. See DiffTrees for the result
     order and traversal limits.
@@ -599,6 +614,22 @@ class val Repository
     | let id: ObjectId => _Read.includes_target(_objects, id, ancestor)
     | MissingRef => MissingRef
     end
+
+  fun diff_trees(base: (ObjectId | None), tip: (ObjectId | None))
+    : (Array[TreeChange] val | GitError)
+  =>
+    """
+    Compare two directories from base to tip. Pass a tree ID for
+    each root or None for an empty side. Paths start at these roots.
+    Authorize access to the whole store.
+
+    Check each supplied root, base first. Check equal IDs once.
+    A missing root gives MissingObject. A non-tree root, including
+    a tag, gives Unsupported. A malformed tree gives InvalidData.
+    Skip equal subtrees and file contents. See DiffTrees for result
+    order and traversal limits.
+    """
+    recover val _TreeDiff(_objects, _objects).roots(base, tip) end
 
   fun diff(base: ObjectId, tip: ObjectId): (Array[TreeChange] val | GitError) =>
     """
@@ -973,6 +1004,17 @@ class _Local
       else
         _StagedDiff(items)(None)
       end
+    | let err: GitError => err
+    end
+
+  fun ref diff_trees(base: (ObjectId | None), tip: (ObjectId | None))
+    : (Array[TreeChange] | GitError)
+  =>
+    match _index_access()
+    | let err: GitError => return err
+    end
+    match \exhaustive\ _store()
+    | let store: _IndexedStore => store.diff_trees(base, tip)
     | let err: GitError => err
     end
 

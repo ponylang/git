@@ -1,6 +1,6 @@
 class val TreeChange
   """
-  A changed leaf path relative to the repository root. An addition has
+  A changed leaf path relative to the compared roots. An addition has
   no before entry. A deletion has no after entry. A change between two leaves
   has both entries, even when only the mode changes.
   """
@@ -94,16 +94,43 @@ class _TreeDiff
       _failure
     end
 
+  fun ref roots(base: (ObjectId | None), tip: (ObjectId | None))
+    : (Array[TreeChange] | GitError)
+  =>
+    try
+      let old = _raw(base)?
+      let left = _list(_base, old, _before where root = true)?
+      let fresh = _raw(tip)?
+      if old != fresh then
+        let right = _list(_tip, fresh, _after where root = true)?
+        _merge(left, right, "", 0)?
+      end
+      _changes
+    else
+      _failure
+    end
+
+  fun _raw(id: (ObjectId | None)): String ? =>
+    match id
+    | let value: ObjectId => value._raw()?
+    else ""
+    end
+
   fun ref _list(
     store: (_Objects | _IndexedStore),
     id: String,
-    budget: _ListingBudget)
-    : _DiffCursor ?
+    budget: _ListingBudget,
+    root: Bool = false)
+    : Array[Entry] val ?
   =>
-    if id == "" then return _DiffCursor(recover val Array[Entry] end)? end
+    if id == "" then return recover val Array[Entry] end end
     match \exhaustive\ _Read._get(store, id)
     | let obj: _Object =>
-      _DiffCursor(budget(obj)?)?
+      if root and (obj.kind != 2) then
+        _failure = Unsupported
+        error
+      end
+      budget(obj)?
     | let err: GitError =>
       _failure = err
       error
@@ -112,6 +139,17 @@ class _TreeDiff
   fun ref _walk(old: String, fresh: String, prefix: String, depth: USize) ? =>
     let left = _list(_base, old, _before)?
     let right = _list(_tip, fresh, _after)?
+    _merge(left, right, prefix, depth)?
+
+  fun ref _merge(
+    old: Array[Entry] val,
+    fresh: Array[Entry] val,
+    prefix: String,
+    depth: USize)
+    ?
+  =>
+    let left = _DiffCursor(old)?
+    let right = _DiffCursor(fresh)?
     while (left.key != "") or (right.key != "") do
       if (right.key == "") or ((left.key != "") and (left.key < right.key)) then
         _change(prefix, depth, left.take()?, None)?

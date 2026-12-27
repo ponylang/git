@@ -166,6 +166,27 @@ actor Main
         _open_bundle(env, op, name)?
         return
       end
+      if (op == "diff-trees") or (op == "pack-diff-trees") then
+        let count: USize = if op == "diff-trees" then 5 else 4 end
+        if (args(1)? != op) or (args.size() != count) then error end
+        try
+          let base = _tree_id(name)?
+          let tip = _tree_id(args(3)?)?
+          if op == "diff-trees" then
+            let dir = _indexed_dir(env, args(4)?)
+            _diff(env, git.OpenRepository.diff_trees(dir, base, tip))
+          else
+            match \exhaustive\ _pack_repository(env)
+            | let repo: git.Repository => _diff(env, repo.diff_trees(base, tip))
+            | let err: git.GitError => _fail(env, err)
+            | None => None
+            end
+          end
+        else
+          _invalid_id(env, "Each tree ID other than 'empty'")
+        end
+        return
+      end
       let packed =
         (op == "pack-ahead-behind") or (op == "pack-range") or
           (op == "pack-diff")
@@ -1316,6 +1337,9 @@ actor Main
       else error
       end
     end
+
+  fun _tree_id(arg: String): (git.ObjectId | None) ? =>
+    if arg != "empty" then git.ObjectId.from_hex(arg)? end
 
   fun _invalid_id(env: Env, label: String) =>
     env.err.print(

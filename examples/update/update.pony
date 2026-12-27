@@ -29,13 +29,15 @@ Build an annotated tag with WriteTag.
 List saved object IDs with Repository.object_ids.
 Read an object from a saved pack with ReadPack.repository.
 Compare commits in a saved pack with pack-diff and Repository.diff.
+Use diff-trees or pack-diff-trees to compare directory tree IDs.
 Use pack-log with Repository.first_parent_log to read a commit-only pack.
 Use pack-ahead-behind and pack-range to compare histories in a saved pack
 with Repository.compare_history and Repository.commit_range.
 Read a bundled object with Repository.read_object.
 Count commits ahead and behind with OpenRepository.compare_history.
 Find all best common ancestors with OpenRepository.merge_bases.
-Compare two IDs with OpenRepository.diff.
+Compare commits with OpenRepository.diff. Pass commit IDs or annotated
+tags that lead to commits.
 Read commit metadata and parent IDs with OpenRepository.info.
 Use local-times or local-times-pin for author and committer dates.
 Use first-parent or first-parent-pin to list commits along the first parent.
