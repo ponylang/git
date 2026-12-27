@@ -88,6 +88,8 @@ actor \nodoc\ Main is TestList
     test(_TestTreeReads)
     test(_TestLiteralTrees)
     test(_TestDiffLines)
+    test(_TestMergeLines)
+    test(_TestMergeBytes)
     test(_TestUnified)
     test(_TestLineLimits)
     test(_TestLineMinimum)

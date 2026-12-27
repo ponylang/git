@@ -1,5 +1,6 @@
 """
 Compare raw file bodies with DiffLines. Render hunks with DiffLines.unified.
+Combine edits to one file with MergeLines.
 Compute an ID from raw bytes with ObjectId.from_body.
 Assemble a repository with OpenRepository.from_objects.
 Use Repository.with_refs to replace the names in a new view of the store.
