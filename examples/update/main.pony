@@ -16,6 +16,22 @@ actor Main
         | "want-all" | "bundle" | "want-refresh" => ""
         else args(2)?
         end
+      if op == "index" then
+        if (args(1)? != op) or (args.size() != 3) then error end
+        let source = _indexed_dir(env, name where seek = false)
+        match \exhaustive\ git.OpenRepository.index(source)
+        | let items: Array[git.IndexEntry] val =>
+          let output = recover iso String(items.size() * 51) end
+          for item in items.values() do
+            output.>append(item.mode).>push(' ').>append(item.id.hex)
+            output.>push(' ').>push('0' + item.stage).>push(9)
+            output.>append(item.path).>push(0)
+          end
+          env.out.write(consume output)
+        | let err: git.GitError => _fail(env, err)
+        end
+        return
+      end
       if op.at("bundle-") then
         _open_bundle(env, op, name)?
         return
@@ -655,14 +671,13 @@ actor Main
     env.err.print("Use dir=PATH with a relative directory or dir= for the root.")
     env.exitcode(1)
 
-  fun _indexed_dir(env: Env, path: String): FilePath =>
+  fun _indexed_dir(env: Env, path: String, seek: Bool = true): FilePath =>
     let rights =
       recover val
-        FileCaps
-          .> set(FileRead)
-          .> set(FileStat)
-          .> set(FileLookup)
-          .> set(FileSeek)
+        let caps: FileCaps = FileCaps
+        caps.>set(FileRead).>set(FileStat).>set(FileLookup)
+        if seek then caps.set(FileSeek) end
+        caps
       end
     FilePath(FileAuth(env.root), path, rights)
 

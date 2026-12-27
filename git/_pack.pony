@@ -63,13 +63,17 @@ class _Cursor
     end
     value
 
-  fun ref distance(): USize ? =>
+  fun ref ofs_number(): USize ? =>
     var b = byte()?
     var n = b and 127
     while b >= 128 do
       b = byte()?
       n = ((n +? 1) *? 128) +? (b and 127)
     end
+    n
+
+  fun ref distance(): USize ? =>
+    let n = ofs_number()?
     if n == 0 then error end
     n
 

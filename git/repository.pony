@@ -20,6 +20,24 @@ primitive OpenRepository
     | let err: GitError => err
     end
 
+  fun index(dir: FilePath): (Array[IndexEntry] val | GitError) =>
+    """
+    Read the staging index of a stable, trusted SHA-1 Git directory.
+    Grant FileRead, FileStat and FileLookup. Read only the file named
+    index in this directory. A missing index gives an empty array.
+    An incomplete directory listing can hide the index. Use a filesystem
+    that lists the directory reliably. Entries follow path and stage order.
+    This operation does not check objects, refs or the working tree.
+
+    Read versions 2 through 4 with a checksum. Split indexes, sparse
+    directory entries and omitted checksums give Unsupported. An empty
+    path also gives Unsupported because split indexes can omit paths.
+    Allow 4,096 bytes and 64 components per path. Allow
+    16 MiB each for input and expanded paths, 100,000 entries and
+    250,000 names in the directory. Exceeding a limit gives InvalidData.
+    """
+    _Local(dir).index()
+
   fun refs(dir: FilePath)
     : (Map[String, ObjectId] val | InvalidRequest | ReadFailed | InvalidData)
   =>
@@ -322,6 +340,20 @@ class _Local
       let objects: Map[String, _Object] = Map[String, _Object]
       _objects(_dir.join("objects")?, objects)?
       (names, objects)
+    else
+      _failure
+    end
+
+  fun ref index(): (Array[IndexEntry] val | GitError) =>
+    match _access()
+    | let err: (InvalidRequest | ReadFailed) => return err
+    end
+    try
+      if not _list(_dir)?.contains("index") then
+        return recover val Array[IndexEntry] end
+      end
+      let path = _dir.join("index")?
+      _StagingIndex(_read(path, _StagingIndex.limit())?)
     else
       _failure
     end

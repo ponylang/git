@@ -36,11 +36,33 @@ primitive _Path
     items
 
   fun check(name: String) ? =>
-    if (name.size() == 0) or (name == ".") or (name == "..") or
-      name.contains("/") or name.contains("\x00") or
-      ((name.size() == 4) and (name.lower() == ".git"))
-    then
-      error
+    if name.contains("/") or name.contains("\x00") then error end
+    _component(name, 0, name.size())?
+
+  fun validate(path: String) ? =>
+    // Avoid allocating strings for millions of index path components.
+    if path.size() > max_bytes() then error end
+    var start: USize = 0
+    var depth: USize = 1
+    for i in Range[USize].till(0, path.size()) do
+      let b = path(i)?
+      if b == 0 then error end
+      if b == '/' then
+        if depth >= max_depth() then error end
+        _component(path, start, i)?
+        depth = depth + 1
+        start = i + 1
+      end
+    end
+    _component(path, start, path.size())?
+
+  fun _component(path: String, start: USize, stop: USize) ? =>
+    if start == stop then error end
+    if path(start)? != '.' then return end
+    match stop - start
+    | 1 => error
+    | 2 => if path(start + 1)? == '.' then error end
+    | 4 => if path.trim(start, stop).lower() == ".git" then error end
     end
 
 primitive _Tree

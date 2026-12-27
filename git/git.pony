@@ -1,7 +1,8 @@
 """
+Use OpenRepository for a stable local Git directory.
 Use OpenRepository.entries to list one local directory.
-Use OpenRepository for a stable local Git directory. Use
-OpenRepository.refs for names and IDs alone. Use OpenRepository.file to
+Use OpenRepository.index to read the staging index without opening objects.
+Use OpenRepository.refs for names and IDs alone. Use OpenRepository.file to
 read a single path without loading the whole tree. On Linux use
 OpenRepository.export_directory to extract one directory. Use
 OpenRepository.snapshot or OpenRepository.at_id for a complete local tree
