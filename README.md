@@ -171,6 +171,18 @@ The reader expects a space after the first `>`, an unsigned decimal `U64` withou
 
 On Unix, run the [update example](examples/update/) with `local-times HEAD .git` or `local-times-pin ID .git`. It prints seconds and offset minutes on one line for the author, then one for the committer. It checks both dates before printing. Reject arguments that start with `-pony` or `--pony` before launch. Require exit 0 and exactly two newline-terminated lines. Each line must contain two decimal integers separated by one space.
 
+#### Selecting an ancestor
+
+Use `git.OpenRepository.resolve_ancestor(dir, "HEAD", "^2~1")` to select the first parent of a merge's second parent. Pass HEAD, a full ref name or an `ObjectId` as the target. The reader follows annotated tags at the start. Use the [directory rights and indexed read limits](#reading-one-local-snapshot). The walk shares one read budget and skips the whole-pack checksum.
+
+Use `snapshot.resolve_ancestor("^2~1")` to start at the snapshot commit. To start at another commit in the same store, pass its ID as the second argument. An explicit tag ID here gives `Unsupported`. Indexed snapshots from `OpenRepository.snapshot` and `at_id` omit parent history. Use `OpenRepository.resolve_ancestor` for local history.
+
+Supply a nonempty suffix separately from the target. Use `^N` to select parent N in commit order, starting at 1. Use `~N` to take N first-parent steps. Both operators default to 1. Zero keeps the current commit. You can chain operators and use leading zeros. Allow 4,096 bytes, decimal numbers up to 100,000 and at most 1,000 steps in total. An invalid suffix gives `InvalidRequest`.
+
+Both methods return an `ObjectId`, `None` or a `GitError`. A parent number beyond the parent list gives `None`. A recorded parent whose object is absent gives `MissingObject` if you select it. The reader [inspects each commit](#inspecting-a-commit), including the final one. It follows stored parents even at a shallow boundary. More than 500,000 parent IDs across visited commits gives `InvalidData`.
+
+On Unix, run `build/release/update ancestor HEAD .git 'suffix=^2~1'` or `build/release/update ancestor-pin "$ID" .git 'suffix=~3'` with a full lowercase ID. Reject arguments starting with `-pony` or `--pony` before launch. Check the exit status. Expect one commit ID and a newline, or a single newline for `None`.
+
 #### Following the first parent
 
 Use `snapshot.first_parent_log(limit)` to read the snapshot's commit and follow the first parent of each commit. A merge contributes one record with all its parent IDs. The walk skips the histories of the other parents. Commit dates do not affect the order.

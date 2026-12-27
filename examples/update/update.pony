@@ -1,4 +1,5 @@
 """
+Follow merge parents with OpenRepository.resolve_ancestor.
 List one local directory with OpenRepository.entries.
 List commits in a two-dot range with OpenRepository.commit_range.
 Read staging entries and conflict stages with OpenRepository.index.

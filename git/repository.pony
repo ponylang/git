@@ -74,6 +74,25 @@ primitive OpenRepository
     """
     try _select(dir, _Read.pin(hex)?) else InvalidRequest end
 
+  fun resolve_ancestor(
+    dir: FilePath,
+    target: (String | ObjectId),
+    suffix: String)
+    : (ObjectId | None | GitError)
+  =>
+    """
+    Follow ^N and ~N from HEAD, a full ref or an object ID. Use the
+    directory and rights required by info. Peel annotated tags only
+    at the start, including explicit tag IDs. Follow stored parents even
+    in shallow repositories.
+    See Snapshot.resolve_ancestor for syntax, parent selection and limits.
+    The walk shares one indexed read budget.
+    """
+    match \exhaustive\ _Ancestor.parse(suffix)
+    | let steps: Array[USize] val => _Local(dir).resolve_ancestor(target, steps)
+    | InvalidRequest => InvalidRequest
+    end
+
   fun first_parent_log(
     dir: FilePath,
     target: (String | ObjectId),
@@ -440,6 +459,15 @@ class _Local
         (tip, commit, root, objects)
       | let err: GitError => err
       end
+    | let err: GitError => err
+    end
+
+  fun ref resolve_ancestor(target: (String | ObjectId), steps: Array[USize] val)
+    : (ObjectId | None | GitError)
+  =>
+    match \exhaustive\ _indexed(target)
+    | (let tip: ObjectId, let store: _IndexedStore) =>
+      store.resolve_ancestor(tip, steps)
     | let err: GitError => err
     end
 
