@@ -503,6 +503,14 @@ The writer preserves the message bytes, including any final newline. It returns 
 
 On Unix, save the message in a stable regular file named `commit.message` in a fresh private directory. Run `"$UPDATE" commit-tree TREE [PARENT ...] >object.body` with full lowercase IDs. Before launch, check that each ID contains exactly 40 lowercase hexadecimal digits. The runtime can consume an option in place of a parent. The example uses `CI Bot <ci@example.org> 1700000000 +0000` for both identities. It writes the raw commit body. Require exit 0. A failed write can still truncate `object.body`. The expected length in bytes is 146 plus 48 per parent plus the message length. Verify the tree, ordered parents, identities, blank line and exact message bytes before you run `"$UPDATE" hash-object commit` to compute the ID.
 
+#### Reusing an identity header
+
+To keep the original author when you record a change with a different committer, call `git.Signature.from_header(tip.author)?`. Pass the result to [CommitTree](#building-a-commit) with an explicit committer. You can also supply `tip.committer` or the string from `TagInfo.tagger`. The constructor preserves the bytes, including `-0000`. It checks syntax only. Verify the source and your authority to use the identity before you attribute a change.
+
+Supply `Name <email> seconds ±HHMM` without a header name or final LF. The constructor raises an error for an invalid [date](#reading-commit-dates) or identity. Each of the name and email fields must contain 1 to 1,024 bytes. Exclude leading and trailing spaces, ASCII control bytes, DEL and angle brackets. The readers can return header values that the constructor rejects.
+
+On Unix, follow the [commit example](#building-a-commit) and save the author value in a second stable regular file named `commit.author`. Omit the final LF. Run `"$UPDATE" commit-tree-author TREE [PARENT ...] >object.body`. The example uses the supplied author and the same CI bot as committer. Expect 106 bytes plus the author length, 48 bytes per parent and the message length. Apply the same argument and output checks. Keep the files private. They can contain personal data.
+
 #### Inspecting a commit
 
 Use `OpenRepository.info(dir, "HEAD")` to read a commit from a stable local repository. Supply the same rights as for `OpenRepository.file`. A string selects HEAD or a full ref name. An `ObjectId` skips ref discovery. Both forms follow annotated tags. The reader uses pack indexes and skips tree and parent traversal. It can still need other objects as delta bases.
@@ -535,7 +543,7 @@ For either pinned command, supply a nonzero ID of 40 lowercase hexadecimal digit
 
 Use `git.Signature.with_offset_minutes(name, email, seconds, offset_minutes)?` for an author, committer or tagger. Supply the same Unix seconds as for `git.Signature(name, email, seconds)?`. The offset changes the local time shown for that instant. It leaves the seconds unchanged. Supply signed minutes east of UTC from -1,439 to 1,439. For example, -210 minutes gives `-0330` and -330 minutes gives `-0530`. The constructor rejects offsets outside this range.
 
-You can reuse `seconds` and `offset_minutes` from a [GitTime](#reading-commit-dates). Both constructors write zero as `+0000`. Rebuilding an identity that used `-0000` changes the bytes and can change the object ID. For the original spelling, read `CommitInfo.author`, `CommitInfo.committer` or `TagInfo.tagger` when present. Keep the original object for an exact copy.
+You can reuse `seconds` and `offset_minutes` from a [GitTime](#reading-commit-dates). Both constructors write zero as `+0000`. Rebuilding an identity that used `-0000` changes the bytes and can change the object ID. To preserve the original spelling, [reuse the header](#reusing-an-identity-header). Keep the original object for an exact copy.
 
 Try `commit-tree-offsets` in place of [commit-tree](#building-a-commit). The example uses -210 minutes for the author and 345 minutes for the committer. The headers contain `1700000000 -0330` and `1700000000 +0545`. The same input checks and body length calculation apply.
 

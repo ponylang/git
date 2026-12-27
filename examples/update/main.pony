@@ -25,11 +25,13 @@ actor Main
         _select_pack(env)
         return
       end
-      if (op == "commit-tree") or (op == "commit-tree-offsets") then
+      if (op == "commit-tree") or (op == "commit-tree-offsets") or
+        (op == "commit-tree-author")
+      then
         if (args(1)? != op) or (args.size() < 3) or (args.size() > 100_003) then
           error
         end
-        _commit_tree(env, op == "commit-tree-offsets")
+        _commit_tree(env, op)
         return
       end
       if op == "index-pack" then
@@ -963,7 +965,7 @@ actor Main
       env.exitcode(1)
     end
 
-  fun _commit_tree(env: Env, offsets: Bool) =>
+  fun _commit_tree(env: Env, op: String) =>
     let parents = Array[git.ObjectId](env.args.size() - 3)
     let tree =
       try
@@ -984,15 +986,26 @@ actor Main
         return
       end
     try
+      let offsets = op == "commit-tree-offsets"
+      let stored = op == "commit-tree-author"
       let author =
-        if offsets then
+        if stored then
+          try git.Signature.from_header(ReadInput(env, "commit.author", 2078)?)?
+          else
+            env.err.print("Cannot read or parse commit.author.")
+            env.exitcode(1)
+            return
+          end
+        elseif offsets then
           git.Signature.with_offset_minutes(
             "CI Bot", "ci@example.org", 1700000000, -210)?
         else
           git.Signature("CI Bot", "ci@example.org", 1700000000)?
         end
       let committer =
-        if offsets then
+        if stored then
+          git.Signature("CI Bot", "ci@example.org", 1700000000)?
+        elseif offsets then
           git.Signature.with_offset_minutes(
             "CI Bot", "ci@example.org", 1700000000, 345)?
         end
