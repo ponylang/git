@@ -255,6 +255,14 @@ primitive _Read
     | let err: GitError => err
     end
 
+  fun reachable_target(objects: (_Objects | _IndexedStore), id: ObjectId)
+    : (Array[ObjectId] val | GitError)
+  =>
+    match \exhaustive\ commit_target(id, objects, true)
+    | (let tip: ObjectId, _) => _HistoryWalk(objects, objects).range(None, tip)
+    | let err: GitError => err
+    end
+
   fun includes_target(
     objects: (_Objects | _IndexedStore),
     id: ObjectId,
@@ -719,6 +727,21 @@ class val Snapshot
     | let target: ObjectId => _Info(_objects, target, false)
     else _Info(_objects, commit, false)
     end
+
+  fun reachable_commits(): (Array[ObjectId] val | GitError) =>
+    """
+    List this commit and all its ancestors once each. Children precede
+    their parents. The order between independent commits can vary.
+
+    Follow all stored parent links. A missing parent gives MissingObject.
+    Local snapshots can omit parents. Use OpenRepository.reachable_commits
+    to read the history from disk.
+
+    Check the tree ID and consecutive parent headers of each commit.
+    Skip author fields, messages and tree contents. Invalid links, more
+    than 100,000 commits or more than 500,000 links give InvalidData.
+    """
+    _HistoryWalk(_objects, _objects).range(None, commit)
 
   fun includes(ancestor: ObjectId): (Bool | GitError) =>
     """

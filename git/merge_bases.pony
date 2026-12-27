@@ -68,15 +68,18 @@ class _HistoryWalk
       _failure
     end
 
-  fun ref range(base: ObjectId, tip: ObjectId)
+  fun ref range(base: (ObjectId | None), tip: ObjectId)
     : (Array[ObjectId] val | GitError)
   =>
     try
-      if base == tip then
-        _commit(_left, base._raw()?)?
-        return recover val Array[ObjectId] end
+      match base
+      | let start: ObjectId =>
+        if start == tip then
+          _commit(_left, start._raw()?)?
+          return recover val Array[ObjectId] end
+        end
+        _walk(_left, start._raw()?, _ancestors, false)?
       end
-      _walk(_left, base._raw()?, _ancestors, false)?
       let seen = Set[String]
       let todo = Array[(String, Bool)] .> push((tip._raw()?, false))
       let result = recover iso Array[ObjectId] end

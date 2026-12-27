@@ -306,6 +306,15 @@ class _IndexedStore
     end
     _Read.history_pair(this, left, right)
 
+  fun ref reachable_commits(id: ObjectId): (Array[ObjectId] val | GitError) =>
+    let result =
+      match \exhaustive\ _prepare(_Index.limit())
+      | None => _Read.reachable_target(this, id)
+      | let err: GitError => err
+      end
+    _close()
+    result
+
   fun ref includes(id: ObjectId, ancestor: ObjectId): (Bool | GitError) =>
     let result =
       match \exhaustive\ _prepare(_Index.limit())

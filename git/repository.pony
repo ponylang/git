@@ -441,6 +441,18 @@ primitive OpenRepository
     """
     _Local(dir).compare_history(local, upstream)
 
+  fun reachable_commits(dir: FilePath, target: (String | ObjectId))
+    : (Array[ObjectId] val | GitError)
+  =>
+    """
+    List the selected commit and its ancestors as in
+    Repository.reachable_commits.
+    Use a stable Git directory with the same rights as for file.
+    Follow stored parents regardless of shallow markers, replacement
+    refs or grafts. Tags, commits and delta bases share one indexed read budget.
+    """
+    _Local(dir).reachable_commits(target)
+
   fun includes(
     dir: FilePath,
     target: (String | ObjectId),
@@ -636,6 +648,21 @@ class val Repository
     | InvalidRequest => InvalidRequest
     end
 
+  fun reachable_commits(target: (String | ObjectId))
+    : (Array[ObjectId] val | GitError)
+  =>
+    """
+    List a commit and its ancestors as in Snapshot.reachable_commits.
+    Supply an exact ref name or object ID. Follow up to 32 tag object
+    headers regardless of the declared type. A tree or blob target
+    gives Unsupported. A missing name gives MissingRef. A missing
+    object gives MissingObject. The walk needs no trees or blobs.
+    """
+    match \exhaustive\ _target(target)
+    | let id: ObjectId => _Read.reachable_target(_objects, id)
+    | MissingRef => MissingRef
+    end
+
   fun includes(target: (String | ObjectId), ancestor: ObjectId)
     : (Bool | GitError)
   =>
@@ -645,7 +672,7 @@ class val Repository
     ancestor. The walk needs no trees. A missing parent without a match
     gives MissingObject. Other errors stop the search. The ancestry
     check accepts an all-zero tree ID. For the same ID, compare_history,
-    merge_bases and commit_range return InvalidData.
+    merge_bases, commit_range and reachable_commits return InvalidData.
     """
     match \exhaustive\ _target(target)
     | let id: ObjectId => _Read.includes_target(_objects, id, ancestor)
@@ -993,6 +1020,15 @@ class _Local
   =>
     match \exhaustive\ _indexed(left)
     | (_, let store: _IndexedStore) => store.compare_history(left, right)
+    | let err: GitError => err
+    end
+
+  fun ref reachable_commits(target: (String | ObjectId))
+    : (Array[ObjectId] val | GitError)
+  =>
+    match \exhaustive\ _indexed(target)
+    | (let tip: ObjectId, let store: _IndexedStore) =>
+      store.reachable_commits(tip)
     | let err: GitError => err
     end
 

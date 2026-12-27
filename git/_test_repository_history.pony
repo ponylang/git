@@ -171,6 +171,22 @@ class \nodoc\ iso _TestRepositoryHistoryPairs is UnitTest
     let old = ObjectId._create(before.id)
     let latest = ObjectId._create(after.id)
 
+    for target in [as (String | ObjectId): refname; latest; tip].values() do
+      let ids = repo.reachable_commits(target) as Array[ObjectId] val
+      h.assert_eq[USize](4, ids.size())
+      h.assert_true(ids(0)? == tip)
+      h.assert_true(
+        ((ids(1)? == base) and (ids(2)? == other)) or
+        ((ids(1)? == other) and (ids(2)? == base)))
+      h.assert_true(ids(3)? == ObjectId._create(root.id))
+    end
+    let single = repo.reachable_commits(unrelated) as Array[ObjectId] val
+    h.assert_eq[USize](1, single.size())
+    h.assert_true(single(0)? == unrelated)
+    h.assert_true(repo.reachable_commits("v2") is MissingRef)
+    h.assert_true(repo.reachable_commits(latest.hex) is MissingRef)
+    _reachable_errors(h, tree, root, side)?
+
     h.assert_true(repo.includes(refname, other) as Bool)
     h.assert_true(repo.includes(latest, base) as Bool)
     h.assert_true(repo.includes(tip, tip) as Bool)
@@ -258,3 +274,51 @@ class \nodoc\ iso _TestRepositoryHistoryPairs is UnitTest
     h.assert_true(saved.compare_history(base, invalid) is InvalidData)
     h.assert_true(saved.merge_bases(base, wrong) is Unsupported)
     h.assert_true(saved.commit_range(base, wrong) is Unsupported)
+    h.assert_true(saved.reachable_commits(tip) is MissingObject)
+    h.assert_true(saved.reachable_commits(other) is MissingObject)
+    h.assert_true(saved.reachable_commits(wrong) is Unsupported)
+    h.assert_true(saved.reachable_commits(malformed) is InvalidData)
+    h.assert_true(saved.reachable_commits(invalid) is InvalidData)
+
+  fun _reachable_errors(
+    h: TestHelper,
+    tree: _Object,
+    root: _Object,
+    absent: _Object)
+    ?
+  =>
+    let header: String = "tree " + _Hex(tree.id) + "\n"
+    let bad = _Object(4, "object bad\n")?
+    let missing = _Object(4, "object " + _Hex(absent.id) + "\n")?
+    let short = _Object(1, header + "parent bad\n")?
+    let zero = _Object(1, header + "parent " + _Names.zero() + "\n")?
+    let text = _Object(1, header + "author bad\n\nparent bad\n")?
+    let tags = recover iso Array[_Object] end
+    var annotation = root
+    while tags.size() < 32 do
+      annotation =
+        _Object(4, "object " + _Hex(annotation.id) + "\ntype blob\n\n")?
+      tags.push(annotation)
+    end
+    let extra = _Object(4, "object " + _Hex(annotation.id) + "\n")?
+    let wrong = _Fixture.commit(tree, [annotation], "annotation parent")?
+    let blob = _Object(3, root.body)?
+    let child = _Fixture.commit(tree, [blob], "blob parent")?
+    tags.push(blob)
+    tags.push(child)
+    for obj in [root; extra; wrong; bad; missing; short; zero; text].values() do
+      tags.push(obj)
+    end
+    let repo = ReadPack.repository(_WritePack(consume tags)?) as Repository
+    for obj in [extra; wrong; child; bad; short; zero].values() do
+      let key = ObjectId._create(obj.id)
+      h.assert_true(repo.reachable_commits(key) is InvalidData)
+    end
+    let dangling = ObjectId._create(missing.id)
+    h.assert_true(repo.reachable_commits(dangling) is MissingObject)
+    for (start, expected) in [(annotation, root); (text, text)].values() do
+      let id = ObjectId._create(start.id)
+      let ids = repo.reachable_commits(id) as Array[ObjectId] val
+      h.assert_eq[USize](1, ids.size())
+      h.assert_true(ids(0)? == ObjectId._create(expected.id))
+    end

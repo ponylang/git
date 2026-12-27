@@ -2014,7 +2014,11 @@ def staging_index(git, run, repo, env):
 
 
 def verify_range(git, local, upstream, output):
-    parents = git("rev-list", "--parents", local + b".." + upstream)
+    verify_walk(git, local + b".." + upstream, output)
+
+
+def verify_walk(git, revision, output):
+    parents = git("rev-list", "--parents", revision)
     rows = [line.split() for line in parents.splitlines()]
     ids = output.splitlines()
     assert output == b"".join(oid + b"\n" for oid in ids)
@@ -2052,6 +2056,10 @@ def merge_bases(git, run, repo, env):
     tag = git("rev-parse", "saved").strip()
 
     def verify():
+        for name in ("HEAD", "refs/tags/saved"):
+            verify_walk(git, name, run("reachable", name, repo))
+        for pin in (root, later, tag):
+            verify_walk(git, pin, run("reachable-pin", pin, repo))
         checked = set()
         for x, y in ((left, tag), (tag, left), (right, tag), (left, a),
                      (root, later), (a, b), (left, right), (later, left),
@@ -2077,6 +2085,13 @@ def merge_bases(git, run, repo, env):
     verify()
     git("repack", "-ad")
     verify()
+    for cmd, target in (("reachable", "HEAD"), ("reachable-pin", tag)):
+        for args in ((cmd, target), (cmd, target, repo, "extra"),
+                     ("check-" + cmd, target, repo), ("shallow-" + cmd, target, repo)):
+            assert not run(*args, failure=b"Check the operation")
+    assert not run("reachable", "refs/heads/absent", repo, failure=b"ref is missing")
+    assert not run("reachable-pin", "HEAD", repo, failure=b"40 lowercase")
+    print("Verified reachable commits and parent order against Git")
     for cmd in ("check-commit-range", "shallow-commit-range"):
         assert not run(cmd, left, right, repo, failure=b"Check")
     assert not run("commit-range", left, right, repo, "extra", failure=b"Check")
@@ -2757,6 +2772,19 @@ def additions(directory, git, run, repo, env):
     print("Verified first-parent pages from a commit-only pack against git rev-list")
 
     objects.unlink()
+    for args in (("pack-reachable",), ("pack-reachable", main, "extra"),
+                 ("check-pack-reachable", main), ("shallow-pack-reachable", main)):
+        assert not run(*args, cwd=history, failure=b"Check the operation")
+    assert not run("pack-reachable", "0" * 40, cwd=history, failure=b"40 lowercase")
+    assert not run("pack-reachable", main, cwd=history, failure=b"Cannot read objects.pack")
+    objects.write_bytes(b"bad")
+    assert not run("pack-reachable", main, cwd=history, failure=b"malformed")
+    partial = b"\n".join((merge, main, root)) + b"\n"
+    objects.write_bytes(git("pack-objects", "--stdout", data=partial))
+    verify_walk(git, main, run("pack-reachable", main, cwd=history))
+    assert not run("pack-reachable", merge, cwd=history, failure=b"object is missing")
+    objects.unlink()
+
     for cmd in ("pack-ahead-behind", "pack-range", "pack-diff"):
         for args in ((cmd, main), (cmd, main, merge, "extra"),
                      ("check-" + cmd, main, merge), ("shallow-" + cmd, main, merge)):
@@ -2773,6 +2801,9 @@ def additions(directory, git, run, repo, env):
 
     ids = (*commits, annotation, outer)
     objects.write_bytes(git("pack-objects", "--stdout", data=b"\n".join(ids) + b"\n"))
+    for pin in ids:
+        verify_walk(git, pin, run("pack-reachable", pin, cwd=history))
+    print("Verified reachable commits from a pack without trees against git rev-list")
     for a, b in ((merge, main), (main, merge), (main, side), (main, main),
                  (outer, annotation), (root, outer), (annotation, merge)):
         counts = git("rev-list", "--left-right", "--count", a + b"..." + b)
