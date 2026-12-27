@@ -335,6 +335,22 @@ actor Main
         env.out.write(fetch.body)
         return
       end
+      let guard =
+        if op == "fast-forward" then
+          let dest = args(3)?
+          if not dest.at("refs/heads/") then
+            _fail(env, git.InvalidRequest)
+            return
+          end
+          let observed =
+            try remote.refs(dest)?
+            else
+              _fail(env, git.MissingRef)
+              return
+            end
+          if not _matches_event(env, 4, observed, "branch") then return end
+          observed
+        end
       let result = fetch.finish(ReadInput(env, "response", 75_497_472)?)
       match result
       | let err: git.GitError =>
@@ -355,6 +371,14 @@ actor Main
         | let err: git.GitError => _fail(env, err)
         end
       | "commit" => env.out.print(snapshot.commit.hex)
+      | "fast-forward" =>
+        let proposal = snapshot.fast_forward(args(3)?, guard as git.ObjectId)
+        if proposal is git.Conflict then
+          env.err.print("The proposed update is not a fast-forward.")
+          env.exitcode(1)
+          return
+        end
+        _replacement(env, check, proposal)?
       | "branch" =>
         if args.size() != 4 then _fail(env, git.InvalidRequest); return end
         _replacement(env, check, snapshot.create_branch(args(3)?))?
@@ -497,7 +521,13 @@ actor Main
     else _fail(env, git.InvalidData)
     end
 
-  fun _matches_event(env: Env, index: USize, observed: git.ObjectId): Bool =>
+  fun _matches_event(
+    env: Env,
+    index: USize,
+    observed: git.ObjectId,
+    kind: String = "tag")
+    : Bool
+  =>
     if env.args.size() != (index + 1) then
       env.err.print("Supply id=HEX as the last argument.")
       env.exitcode(1)
@@ -509,7 +539,7 @@ actor Main
         if not arg.at("id=") then error end
         git.ObjectId.from_hex(arg.trim(3))?
       else
-        _invalid_id(env, "The direct tag ID (id=HEX)")
+        _invalid_id(env, "The direct " + kind + " ID (id=HEX)")
         return false
       end
     if expected == observed then return true end

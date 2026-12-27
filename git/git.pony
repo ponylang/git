@@ -41,6 +41,7 @@ Use Snapshot.additions to list paths added relative to the first parent.
 Use Snapshot.file to read one file or Snapshot.export_to to write a new
 directory on Linux. Use Snapshot.export_directory to write just one
 directory's contents. A snapshot from a branch also supports Snapshot.edit.
+Use Snapshot.fast_forward to advance a branch to the snapshot's commit.
 Use Snapshot.create_branch to branch from a commit. To include edits,
 use Snapshot.edit_new_branch. Use CreateBranch for a new history with
 the complete set of files. For later deployments

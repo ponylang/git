@@ -414,6 +414,27 @@ class val Snapshot
       name, commit, _objects, _root, changes.values(), author, message
       where complete = false, old_id = commit)
 
+  fun fast_forward(ref_name: String, observed: ObjectId): (Update | GitError) =>
+    """
+    Advance a branch from its observed direct ID to this snapshot's commit.
+    Supply a full refs/heads/ name for an ordinary, nonsymbolic branch.
+    Use a trusted repository that has this commit and its history.
+    The push checks the destination only. Verify the source yourself.
+
+    Return NoChanges if the observed ID already matches. This does not
+    check the current branch. A complete search without a path to the
+    observed commit gives Conflict. An incomplete search without a match
+    gives MissingObject. On servers with report-status, Update.push
+    returns StaleRef for a changed or absent destination in discovery.
+    """
+    if not _Names.branch_name(ref_name) then return InvalidRequest end
+    if observed == commit then return NoChanges end
+    match \exhaustive\ includes(observed)
+    | true => _point_at_commit(ref_name, observed)
+    | false => Conflict
+    | let err: GitError => err
+    end
+
   fun create_branch(ref_name: String): (Update | GitError) =>
     """
     Propose a new branch at this snapshot's commit. Supply a full
@@ -663,7 +684,8 @@ primitive ReadPack
     Fetch.finish for one ref or exact commit. Use FetchCommits.finish
     for several commit IDs or FetchAll.finish for HEAD, branches and tags.
     A snapshot from ReadPack has an empty name.
-    It cannot update an existing branch. It can supply the parent for
+    It cannot edit files on an existing branch. With sufficient history
+    it can fast-forward a branch. It can supply the parent for
     Snapshot.edit_new_branch if the server has that commit and its tree.
     """
     if hex.size() != 40 then return InvalidRequest end
