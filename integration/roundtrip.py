@@ -832,7 +832,8 @@ def exercise(directory, program):
     for op in ("shallow-remote-head", "check-remote-head"):
         assert not run(op, failure=b"Check")
     assert not run("remote-head", "extra", failure=b"Check")
-    entries(git, run, repo)
+    object_ids = entries(git, run, repo)
+    hash_object(directory, git, run, object_ids)
 
     git("update-ref", "refs/heads/alias", "HEAD")
     target = git("symbolic-ref", "HEAD")
@@ -1016,6 +1017,35 @@ def entries(git, run, repo):
     for cmd in ("check-entries", "shallow-entries-pin"):
         assert not run(cmd, tip, repo, "dir=", failure=b"Check")
     print("Verified local directory listings against Git")
+    return (("blob", blob), ("tree", tree), ("commit", tip), ("tag", tag))
+
+
+def hash_object(directory, git, run, object_ids):
+    path = directory / "object.body"
+    failed = b"Cannot read object.body. The limit is 64 MiB."
+    usage = b"hash-object with blob, tree, commit or tag"
+    assert not run("hash-object", "blob", failure=failed)
+    for kind, oid in object_ids:
+        path.write_bytes(git("cat-file", kind, oid))
+        assert run("hash-object", kind) == oid + b"\n"
+        for size in (0, 1, 9, 10, 47, 48, 55, 56, 99, 100, 256):
+            data = bytes(range(size))
+            path.write_bytes(data)
+            expected = git("hash-object", "-t", kind, "--literally", "--stdin", data=data)
+            assert run("hash-object", kind) == expected, (kind, size)
+    for op in ("check-hash-object", "shallow-hash-object"):
+        assert not run(op, "blob", failure=usage)
+    assert not run("hash-object", failure=usage)
+    assert not run("hash-object", "Blob", failure=usage)
+    assert not run("hash-object", "blob", "extra", failure=usage)
+    with path.open("wb") as body:
+        body.truncate(67_108_864)
+    assert run("hash-object", "blob") == git("hash-object", "--no-filters", path)
+    with path.open("ab") as body:
+        body.write(b"x")
+    assert not run("hash-object", "blob", failure=failed)
+    path.unlink()
+    print("Verified all four object kinds against git hash-object")
 
 
 def diff_fields(raw):
