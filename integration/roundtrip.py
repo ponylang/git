@@ -2646,6 +2646,22 @@ def additions(directory, git, run, repo, env):
     script = git("commit-tree", git("write-tree").strip(), "-p", root, data=b"mode").strip()
     git("update-ref", "refs/heads/script", script)
 
+    def pack_path(*args, **kwargs):
+        return run("pack-path-history", *args, cwd=history, **kwargs)
+
+    def check_paths(source=None):
+        for start, path in ((merge, b"dir/x"), (merge, b"file/x"), (merge, b"raw"),
+                            (merge, b"raw/*"), (merge, b"raw/\xff"), (merge, b"other"),
+                            (merge, b"shared/file"), (script, b"file"), (side, b"shared"),
+                            (side, b"shared/file")):
+            expected = git("--literal-pathspecs", "log", "--first-parent", "--format=%H",
+                           "--no-renames", start, "--", path)
+            if source is None:
+                actual = pack_path(start, "1000", path)
+            else:
+                actual = run("path-history-pin", start, source, "1000", path)
+            assert actual == expected, (start, path, expected, actual)
+
     def check_info(source):
         tree = git("rev-parse", merge + b"^{tree}").strip()
         blob = git("rev-parse", merge + b":shared/file").strip()
@@ -2697,14 +2713,7 @@ def additions(directory, git, run, repo, env):
             side + b"\n" + root + b"\n")
         assert not run("first-parent-pin", annotation, source, "1", failure=b"Unsupported")
 
-        for start, path in ((merge, b"dir/x"), (merge, b"file/x"), (merge, b"raw"),
-                            (merge, b"raw/*"), (merge, b"raw/\xff"), (merge, b"other"),
-                            (merge, b"shared/file"), (script, b"file"), (side, b"shared"),
-                            (side, b"shared/file")):
-            expected = git("--literal-pathspecs", "log", "--first-parent", "--format=%H",
-                           "--no-renames", start, "--", path)
-            actual = run("path-history-pin", start, source, "1000", path)
-            assert actual == expected, (start, path, expected, actual)
+        check_paths(source)
         assert run("path-history", "HEAD", source, "1", "other") == b"next=" + main + b"\n"
         assert run("path-history-pin", main, source, "2", "other") == main + b"\n"
         assert run("path-history", "refs/tags/event", source, "1", "shared/file") == (
@@ -2726,12 +2735,32 @@ def additions(directory, git, run, repo, env):
     # Equal roots need no trees. Changed paths need trees but no blobs.
     assert not run("pack-diff", outer, side, cwd=history)
     assert not run("pack-diff", root, side, cwd=history, failure=b"object is missing")
+    assert not pack_path(merge, "1", "file", failure=b"object is missing")
+    objects.unlink()
+    for args in ((merge, "1"), (merge, "1", "file", "extra")):
+        assert not pack_path(*args, failure=b"Check the operation")
+    for prefix in ("check-", "shallow-"):
+        assert not run(prefix + "pack-path-history", merge, "1", "file",
+                       cwd=history, failure=b"Check the operation")
+    assert not pack_path("HEAD", "1", "file", failure=b"40 lowercase")
+    assert not pack_path(merge, "0", "file", failure=b"limit from 1 to 1000")
+    assert not pack_path(merge, "1", "file", failure=b"Cannot read objects.pack")
+    objects.write_bytes(b"bad")
+    assert not pack_path(merge, "1", "file", failure=b"malformed")
+
     trees = set()
     for start in commits:
         trees.add(git("rev-parse", start + b"^{tree}").strip())
         trees.update(git("ls-tree", "-rd", "--format=%(objectname)", start).splitlines())
-    selected = b"\n".join((*ids, *sorted(trees))) + b"\n"
+    script_tree = git("rev-parse", script + b"^{tree}").strip()
+    selected = b"\n".join((*ids, script, *sorted(trees | {script_tree}))) + b"\n"
     objects.write_bytes(git("pack-objects", "--stdout", data=selected))
+    check_paths()
+    assert pack_path(merge, "1", "other") == b"next=" + main + b"\n"
+    assert pack_path(main, "2", "other") == main + b"\n"
+    assert not pack_path(merge, "1", "../x", failure=b"repository-relative")
+    assert not pack_path(annotation, "1", "dir", failure=b"Unsupported")
+    print("Verified path history from a pack without blobs against git log")
     check_diff()
     print("Verified changes from a pack without blobs against git diff-tree")
 

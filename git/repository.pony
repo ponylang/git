@@ -579,6 +579,26 @@ class val Repository
     | MissingRef => MissingRef
     end
 
+  fun path_history(target: (String | ObjectId), path: String, limit: USize)
+    : (PathHistory | GitError)
+  =>
+    """
+    Find first-parent changes to one literal path. Use the targets
+    from first_parent_log. Only ref names can lead through tags.
+    Resume at next_commit even when the page has no changes.
+
+    Supply the commits and trees along the path, including those for
+    the extra parent at the page boundary. The walk skips file bodies.
+    See Snapshot.path_history for comparison rules, errors and limits.
+    """
+    if not _FirstParent.valid(limit) then return InvalidRequest end
+    let parts = try _Path.parts(path)? else return InvalidRequest end
+    match \exhaustive\ _target(target)
+    | let id: ObjectId =>
+      _PathHistory(_objects, id, _FirstParent.peel_start(target), parts, limit)
+    | MissingRef => MissingRef
+    end
+
   fun first_parent_log(target: (String | ObjectId), limit: USize)
     : (Array[CommitInfo] val | GitError)
   =>
