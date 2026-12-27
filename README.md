@@ -623,13 +623,17 @@ Pass one complete [tree comparison](#comparing-two-commits) or [staged compariso
 
 The result is an immutable `Array[(git.TreeChange | git.ExactRename)] val` or `InvalidRequest`. Each `ExactRename` holds two original changes. Read the old path from `deletion.path` and the new path from `addition.path`. The pair takes the position of the addition. The deletion no longer appears separately. All other changes stay in order. The input stays unchanged.
 
-A match requires exactly one deletion and one addition with the same nonzero object ID and file type. A regular file can gain or lose the executable bit. Links match links and submodules match submodules. A change at a single path stays intact even when the file type changes. No file contents are necessary.
+By default, a match requires exactly one deletion and one addition with the same nonzero object ID and file type. A regular file can gain or lose the executable bit. Links match links and submodules match submodules. A change at a single path stays intact even when the file type changes. No file contents are necessary.
 
-A pair indicates a possible file move within the compared roots. It does not establish that a whole directory moved. Git can choose among duplicate sources and use similarity to find edited moves with `git diff -M`. `git.ExactRenames` leaves ambiguous groups and edited moves unpaired. Account for that difference when a CI rule makes exceptions for renamed files.
+Use `git.ExactRenames.prefer_basename(changes)` if you want to pair ambiguous matches. For each addition in path byte order, the method considers the first 100 unused deletions with the same nonzero object ID and file type in path byte order. It selects the first whose final path component matches byte for byte. If none has that name, it selects the first candidate.
+
+For example, delete `a/x` and `b/y` and add `c/z` and `d/x`, all with the same ID and type. The first addition, `c/z`, takes `a/x`. This leaves `b/y` for `d/x`. Reverse the comparison and `a/x` takes `d/x` because their names match. To trace a new path to its source, find the pair by `addition.path` in the original comparison and read `deletion.path`.
+
+A pair indicates a possible file move within the compared roots. It does not establish that a whole directory moved. Both methods leave edited moves unpaired. Git can use similarity to find these moves with `git diff -M`. Account for that difference when a CI rule makes exceptions for renamed files.
 
 Supply up to 200,000 changes in strictly increasing path byte order with at most 32 MiB of paths. Duplicate paths, out-of-order paths and excess input give `InvalidRequest`.
 
-On Unix, run `build/release/update exact-renames "$BASE_ID" "$TIP_ID" .git >changes` with the same inputs as `diff-pins`. Use a new private file and check the exit status. A failed write can truncate the listing even at exit 0. Use the library when you need every change. Each field ends with a NUL byte. A rename has three fields in order, `R100`, old path and new path. Other records contain a status and one path. The status is `A` for addition, `D` for deletion, `M` for modification or `T` for type change. Paths can contain control bytes. Keep the file out of logs.
+On Unix, run `build/release/update exact-renames "$BASE_ID" "$TIP_ID" .git >changes` with the same inputs as `diff-pins`. Substitute `match-renames` for `exact-renames` to use the basename preference. Both commands report pairs as `R100`. The output of `match-renames` does not distinguish ambiguous pairs from unique pairs. Use a new private file and check the exit status. A failed write can truncate the listing even at exit 0. Use the library when you need every change. Each field ends with a NUL byte. A rename has three fields in order, `R100`, old path and new path. Other records contain a status and one path. The status is `A` for addition, `D` for deletion, `M` for modification or `T` for type change. Paths can contain control bytes. Keep the file out of logs.
 
 #### Scoring file similarity
 
