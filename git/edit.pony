@@ -7,9 +7,9 @@ type Edit is (Put | Remove)
 
 class val Put
   """
-  Insert or replace a regular file. Snapshot.edit and Snapshot.replay
-  keep the executable bit on existing files. New files and all files
-  in a complete replacement have mode 100644.
+  Insert or replace a regular file. Snapshot.edit, Snapshot.edit_new_branch
+  and Snapshot.replay keep the executable bit on existing files. New files
+  and all files in a complete replacement have mode 100644.
   """
   let path: String
   let data: String
@@ -78,13 +78,11 @@ primitive CreateBranch
     InvalidRequest for invalid input. On servers with report-status,
     Update.push returns StaleRef if the branch already appears in discovery.
     """
-    if not name.at("refs/heads/") or not _Names.valid(name) then
-      return InvalidRequest
-    end
+    if not _Names.branch_name(name) then return InvalidRequest end
     let empty: _Objects = recover val Map[String, _Object] end
     _Commit(
       name, None, empty, "", files.values(), author, message
-      where complete = true)
+      where complete = true, old_id = None)
 
 primitive _Commit
   fun limit(): USize => 67_108_864
@@ -105,7 +103,8 @@ primitive _Commit
     changes: Iterator[Edit],
     author: Signature,
     message: String,
-    complete: Bool)
+    complete: Bool,
+    old_id: (ObjectId | None))
     : (Update | GitError)
   =>
     if not valid(message) then return InvalidRequest end
@@ -120,7 +119,7 @@ primitive _Commit
       if (parent isnt None) and (tree == root) then return NoChanges end
       let reuse_from =
         if complete and (batch.nodes.size() > 0) then root else "" end
-      builder.build(name, parent, tree, message, author, reuse_from)?
+      builder.build(name, parent, tree, message, author, reuse_from, old_id)?
     else
       reader.failure
     end
@@ -262,7 +261,8 @@ class _Builder
     root: String,
     message: String,
     author: Signature,
-    reuse_from: String)
+    reuse_from: String,
+    old_id: (ObjectId | None))
     : Update ?
   =>
     let who = author._format()
@@ -285,7 +285,7 @@ class _Builder
         list.push(obj)
       end
     end
-    Update._create(branch, parent, next, _WritePack(consume list)?)
+    Update._create(branch, old_id, next, _WritePack(consume list)?)
 
 class _ParentBlobs
   // A local store can contain blobs absent from the server. Reuse only

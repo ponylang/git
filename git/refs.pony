@@ -39,6 +39,8 @@ primitive _Names
 
   fun max_length(): USize => 1024
 
+  fun branch_name(name: String): Bool => name.at("refs/heads/") and valid(name)
+
   fun tag_name(name: String): Bool => name.at("refs/tags/") and valid(name)
 
   fun valid(name: String): Bool =>

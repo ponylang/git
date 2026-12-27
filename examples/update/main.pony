@@ -355,6 +355,19 @@ actor Main
         | let err: git.GitError => _fail(env, err)
         end
       | "commit" => env.out.print(snapshot.commit.hex)
+      | "branch" =>
+        if args.size() != 4 then _fail(env, git.InvalidRequest); return end
+        _replacement(env, check, snapshot.create_branch(args(3)?))?
+      | "edit-new-branch" =>
+        if (args.size() < 6) or ((args.size() % 2) != 0) then
+          _fail(env, git.InvalidRequest)
+          return
+        end
+        let edits = Array[git.Edit]
+        for file in _files(env, 4)?.values() do edits.push(file) end
+        let proposal =
+          snapshot.edit_new_branch(args(3)?, edits, who, "Update files\n")
+        _replacement(env, check, proposal)?
       | "replace-tag-if" =>
         let observed =
           match \exhaustive\ remote.tag_ref(args(3)?)
@@ -684,11 +697,14 @@ actor Main
     | let err: git.GitError => _fail(env, err)
     end
 
-  fun _files(env: Env): Array[git.Put] ? =>
+  fun _files(env: Env, start: USize = 3): Array[git.Put] ? =>
     let files: Array[git.Put] = []
-    var i: USize = 3
+    var remaining: USize = 67_108_864
+    var i = start
     while i < env.args.size() do
-      files.push(git.Put(env.args(i)?, ReadInput(env, env.args(i + 1)?)?))
+      let data = ReadInput(env, env.args(i + 1)?, remaining)?
+      remaining = remaining - data.size()
+      files.push(git.Put(env.args(i)?, data))
       i = i + 2
     end
     files
