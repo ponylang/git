@@ -73,6 +73,10 @@ def test(root, program, retry_program):
             opts = ["-c", "uploadpack.allowReachableSHA1InWant=true"]
         if case == "no-atomic" and service == "git-receive-pack":
             opts = ["-c", "receive.advertiseAtomic=false"]
+        if case == "hidden-target":
+            opts = ["-c", "uploadpack.hideRefs=refs/heads/trunk"]
+        if case == "hidden-head":
+            opts = ["-c", "uploadpack.hideRefs=HEAD"]
         return git(*opts, service[4:], "--stateless-rpc", *args, ".", data=data)
 
     def advance():
@@ -110,7 +114,16 @@ def test(root, program, retry_program):
             if case == "empty":
                 data += b"0000"
             else:
-                data += rpc(service, "--advertise-refs")
+                ad = rpc(service, "--advertise-refs")
+                if case == "conflicting-head":
+                    size = int(ad[:4], 16)
+                    extra = b" symref=HEAD:refs/heads/main"
+                    ad = (b"%04x" % (size + len(extra)) + ad[4:size-1] +
+                          extra + ad[size-1:])
+                if case == "wrong-head":
+                    assert ad[4:44] != pin and ad[44:49] == b" HEAD"
+                    ad = ad[:4] + pin + ad[44:]
+                data += ad
                 if case in moving:
                     # A second discovery would now return a different ID.
                     git("update-ref", selected_tag, "HEAD")
@@ -486,9 +499,37 @@ def test(root, program, retry_program):
                                       ("bad-pack", invalid), ("post-type", error),
                                       ("post-status", b"HTTP 503")):
                 choose(options, scenario=scenario, failure=failure)
-            for args in ([], [b"tag="], [b"ref=main"], [first, b"id=bad"]):
+            default = [b"default-branch"]
+            for args in ([], [b"tag="], [b"ref=main"], [first, b"id=bad"],
+                         default + [first], [first] + default):
                 choose(args, want=None, discover=False,
-                       failure=b"Supply one or more tag=NAME arguments after --select.")
+                       failure=b"Use --select with default-branch or one or more tag=NAME values.")
+
+            git("update-ref", "refs/heads/trunk", head)
+            git("symbolic-ref", "HEAD", "refs/heads/trunk")
+            refs = git("show-ref")
+            for scenario in ("normal", "hidden-target", "hidden-head"):
+                listing("target", scenario, [], [b"refs/heads/trunk"])
+            listing("target", "conflicting-head", [], [b"invalid"])
+            choose(default, want=single_want(head, 1), oid=head)
+            for scenario, message in (("hidden-target", no_ref), ("hidden-head", no_ref),
+                                      ("conflicting-head", invalid), ("wrong-head", invalid),
+                                      ("no-shallow", missing)):
+                choose(default, scenario=scenario, want=None, failure=message)
+            git("update-ref", "refs/heads/trunk", pin, head)
+            refs = git("show-ref")
+            choose(default, want=single_want(pin, 1), oid=pin)
+            no_branch = b"HEAD does not identify an advertised branch."
+            git("symbolic-ref", "HEAD", "refs/tags/0.7.0")
+            listing("target", "normal", [], [b"refs/tags/0.7.0"])
+            choose(default, want=None, failure=no_branch)
+            git("update-ref", "--no-deref", "HEAD", head)
+            listing("target", "normal", [], [b"absent"])
+            choose(default, want=None, failure=no_branch)
+            git("symbolic-ref", "HEAD", "refs/heads/main")
+            git("update-ref", "-d", "refs/heads/trunk")
+            refs = git("show-ref")
+
             def packed(*ids):
                 return git("pack-objects", "--stdout", data=b"".join(oid + b"\n" for oid in ids))
 

@@ -20,6 +20,12 @@ actor \nodoc\ _Listing
       let tagname = "refs/tags/0.8.0"
       let branch = "refs/heads/main"
       match mode
+      | "target" =>
+        match \exhaustive\ ad.head_target()
+        | let name: String => _env.out.print(name)
+        | None => _env.out.print("absent")
+        | git.InvalidData => _env.out.print("invalid")
+        end
       | "local" =>
         ad.fetch_pack("refs/tags/absent", _done("absent"))
         ad.fetch_pack(tagname, _done("shallow"))
