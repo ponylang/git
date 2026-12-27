@@ -11,6 +11,11 @@ actor Main
       let command = if check then args(1)?.trim(6) else args(1)? end
       let shallow = command.at("shallow-")
       let op = if shallow then command.trim(8) else command end
+      if op == "pick-commit" then
+        if (args(1)? != op) or (args.size() != 5) then error end
+        _pick_commit(env, args(2)?, args(3)?, _indexed_dir(env, args(4)?))
+        return
+      end
       if op == "objects-pin" then
         if (args(1)? != op) or (args.size() < 4) or (args.size() > 1003) then
           error
@@ -958,11 +963,32 @@ actor Main
     match \exhaustive\ git.WritePack(objects)
     | let pack: String => env.out.write(pack)
     | git.InvalidRequest =>
-      env.err.print("Supply distinct object IDs.")
+      env.err.print("Supply distinct object IDs. The limit is 100,000 objects.")
       env.exitcode(1)
     | git.InvalidData =>
       env.err.print("The selected objects exceed a pack limit.")
       env.exitcode(1)
+    end
+
+  fun _pick_commit(env: Env, source: String, onto: String, dir: FilePath) =>
+    try
+      let picked = git.ObjectId.from_hex(source)?
+      let parent = git.ObjectId.from_hex(onto)?
+      match \exhaustive\ _PickCommit(dir, picked, parent)
+      | let objects: Array[git.GitObject] val => _write_pack(env, objects)
+      | let conflict: git.PathConflict =>
+        env.err.print(conflict.string())
+        env.exitcode(2)
+      | None =>
+        env.err.print("The pick would leave the tree unchanged.")
+        env.exitcode(3)
+      | let err: git.GitError => _fail(env, err)
+      | let reason: String =>
+        env.err.print(reason)
+        env.exitcode(1)
+      end
+    else
+      _invalid_id(env, "Each commit ID")
     end
 
   fun _commit_tree(env: Env, op: String) =>

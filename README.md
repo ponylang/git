@@ -257,6 +257,27 @@ On Unix, set `UPDATE` to the absolute path of the example executable. Prepare th
 
 Use `merge-modes` in place of `merge-leaves` to merge executable bits separately. Both commands use the same files and exit codes.
 
+#### Picking independent changes
+
+The [update example](examples/update/) can apply one commit to a different parent in the same stable local repository. It prepares a pack for review. It leaves the refs, index and working tree alone.
+
+On Unix, run `"$UPDATE" pick-commit SOURCE ONTO "$SOURCE_GIT_DIR" >pick.pack` in a fresh private directory. Supply two nonzero commit IDs of 40 lowercase hexadecimal digits. Reject runtime options before launch. Use a trusted repository. Check the source author and your authority to reuse that identity. Inspect the message, encoding, file modes and changes before you publish the result. The pack can contain personal data and untrusted bytes.
+
+The source must have one parent. The example reads that parent, the source and the destination with `OpenRepository.info` and `OpenRepository.tree_leaves`. The [local read limits](#reading-one-local-snapshot) apply to each call. The example rebuilds each tree with `WriteTree.from_paths` and checks its ID. This rejects empty subdirectories that would disappear from the leaf lists.
+
+The example uses [MergeLeaves](#merging-tree-changes) with the source parent as the base. It compares the mode and object ID together. It treats a move as a removal and an addition. It does not merge file contents, follow renames or consult attributes or merge drivers. Check the result for changes that depend on other paths.
+
+On success, `CommitTree` records the destination as the only parent. It keeps the source message bytes and [author header](#reusing-an-identity-header). The committer is `CI Bot <ci@example.org> 1700000000 +0000`. The example omits optional headers, including signatures and encoding declarations. It does not run hooks.
+
+| Exit | Meaning |
+| --- | --- |
+| 0 | A pack with the commit and each distinct result tree |
+| 1 | Invalid arguments, unsupported data, missing objects or a limit failure |
+| 2 | The leaf changes conflict |
+| 3 | The result tree matches the destination |
+
+The example checks for conflicts before it validates the author and message for writing. It checks for an unchanged tree after that validation. Discard output on any failure. Even at exit 0 a failed write can truncate the pack. Clear inherited Git settings before you verify the pack in an isolated repository. Verify its checksum, objects, expected commit and complete tree before use. The [pack limits](#writing-a-pack-of-selected-objects) include a maximum of 100,000 objects. Allow one for the commit and up to 99,999 distinct trees. The pack omits the parent, blobs and submodule commits. The example does not check that leaf objects exist.
+
 #### Listing one local directory
 
 Call `git.OpenRepository.entries(dir, "HEAD", "docs")` to list the immediate children of `docs`. Omit the path to list the root. The [local file rules](#reading-one-local-file) apply to targets, permissions, path syntax and indexed reads. The limit of 100,000 entries includes the selected listing and all its ancestor listings.
