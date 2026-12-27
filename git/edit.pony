@@ -105,10 +105,6 @@ primitive CreateBranch
 primitive _Commit
   fun limit(): USize => 67_108_864
 
-  fun entry_size(mode: String, name: String): USize =>
-    // The space, NUL and raw object ID take another 22 bytes.
-    mode.size() + name.size() + 22
-
   fun valid(message: String): Bool =>
     (message.size() > 0) and (message.size() <= _Commit.limit()) and
       not message.contains("\x00")
@@ -162,7 +158,7 @@ class _Changes
       if complete and not exists then
         if dir.nodes.size() >= _Tree.limit() then error end
         let mode = if leaf then (edit as Put)._mode("100644") else "40000" end
-        _remaining = _remaining -? _Commit.entry_size(mode, part)
+        _remaining = _remaining -? _Tree.entry_size(mode, part)?
         if leaf then _remaining = _remaining -? (edit as Put).data.size() end
       end
       if leaf then
@@ -253,22 +249,7 @@ class _Builder
     end
     if entries.size() > _Tree.limit() then error end
     if entries.size() == 0 then return "" end
-    // Git compares directory names as if they ended in a slash.
-    let keys = Array[String](entries.size())
-    var bytes: USize = 0
-    for e in entries.values() do
-      bytes = bytes +? _Commit.entry_size(e.mode, e.name)
-      if bytes > _budget then error end
-      keys.push(e._key())
-    end
-    var body = recover iso String(bytes) end
-    for key in Sort[Array[String], String](keys).values() do
-      let name =
-        if _Suffix(key, "/") then key.trim(0, key.size() - 1) else key end
-      let e = entries(name)?
-      body = _Tree.append(consume body, e.mode, name, e.id._raw()?)
-    end
-    _save(2, consume body)?
+    _save(2, _Tree.encode(entries, _budget)?)?
 
   fun ref build(
     branch: String,

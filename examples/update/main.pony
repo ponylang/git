@@ -35,6 +35,11 @@ actor Main
         _diff_lines(env, op)
         return
       end
+      if op == "make-tree" then
+        if (args(1)? != op) or (args.size() != 2) then error end
+        _make_tree(env)
+        return
+      end
       if op == "pack-ids" then
         if (args.size() != 2) or (args(1)? != op) then error end
         match \exhaustive\ _pack_repository(env)
@@ -998,6 +1003,37 @@ actor Main
       else
         _export(env, saved, last.trim(4), true, directory)
       end
+    end
+
+  fun _make_tree(env: Env) =>
+    let data =
+      try ReadInput(env, "tree.entries", 67_108_864)?
+      else
+        env.err.print("Cannot read tree.entries. The limit is 64 MiB.")
+        env.exitcode(1)
+        return
+      end
+    let entries = Array[git.Entry]
+    var pos: USize = 0
+    try
+      while pos < data.size() do
+        if entries.size() >= 100_000 then
+          env.err.print("Supply at most 100,000 entries.")
+          env.exitcode(1)
+          return
+        end
+        if (data(pos + 6)? != ' ') or (data(pos + 47)? != 9) then error end
+        let field = data.trim(pos, pos + 6)
+        let mode: String = if field == "040000" then "40000" else field end
+        let id = git.ObjectId.from_hex(data.trim(pos + 7, pos + 47))?
+        let stop = data.find("\x00", (pos + 48).isize())?.usize()
+        entries.push(git.Entry(data.trim(pos + 48, stop), id, mode)?)
+        pos = stop + 1
+      end
+      env.out.write((git.WriteTree(entries) as git.GitObject).body)
+    else
+      env.err.print("Invalid tree entries. Check names, modes and IDs.")
+      env.exitcode(1)
     end
 
   fun _print_ids(env: Env, ids: Array[git.ObjectId] val) =>

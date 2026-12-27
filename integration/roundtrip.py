@@ -922,6 +922,7 @@ def exercise(directory, program):
     for op in ("shallow-remote-head", "check-remote-head"):
         assert not run(op, failure=b"Check")
     assert not run("remote-head", "extra", failure=b"Check")
+    make_tree(directory, git, run)
     object_ids = entries(git, run, repo)
     hash_object(directory, git, run, object_ids)
     loose_objects(directory, git, run, object_ids)
@@ -1063,6 +1064,57 @@ def saved_objects(directory, git, run, env):
     print("Verified saved pack objects and IDs against Git")
 
 
+def make_tree(directory, git, run):
+    command = "make-tree"
+    path = directory / "tree.entries"
+    unreadable = b"Cannot read tree.entries"
+    invalid = b"Invalid tree entries"
+    for args in (("check-" + command,), ("shallow-" + command,), (command, "extra")):
+        assert not run(*args, failure=b"Check the operation")
+    assert not run(command, failure=unreadable)
+
+    def compare(rows):
+        records = bytearray()
+        oracle = bytearray()
+        for i, (mode, name) in enumerate(rows):
+            kind = {b"040000": b"tree", b"160000": b"commit"}.get(mode, b"blob")
+            oid = b"%040x" % (i + 1)
+            suffix = b" " + oid + b"\t" + name + b"\0"
+            records.extend(mode + suffix)
+            oracle.extend(mode + b" " + kind + suffix)
+        tree = git("mktree", "-z", "--missing", data=oracle).strip()
+        path.write_bytes(records)
+        assert run(command, timeout=60) == git("cat-file", "tree", tree)
+
+    compare([])
+    compare([(b"100644", b"\tfirst\n"), (b"100755", b"a."), (b"120000", b"b."),
+             (b"160000", b"commit"), (b"040000", b"a"), (b"100644", b"a0"),
+             (b"100644", b" \xff")])
+    oid = b"1" * 40
+    valid = b"100644 " + oid + b"\ta\0"
+    prefix = valid.replace(b"a", b"first")
+    for bad in (b"\0", b"short\0", prefix, valid[:-1], valid.replace(b" ", b"-"),
+                valid.replace(b"\t", b" "), valid.replace(b"a", b"a/b"),
+                valid.replace(b"a", b""), valid.replace(b"100644", b"40000"),
+                valid.replace(b"100644", b"100664"), valid.replace(oid, oid[1:]),
+                valid.replace(oid, oid + b"1"), valid.replace(oid, b"A" * 40),
+                valid.replace(oid, b"0" * 40)):
+        path.write_bytes(prefix + bad)
+        assert not run(command, failure=invalid)
+    compare((b"100644", str(i).encode()) for i in range(100_000))
+    with path.open("ab") as stream:
+        stream.write(valid)
+    assert not run(command, failure=b"100,000 entries", timeout=60)
+    with path.open("wb") as stream:
+        stream.write(valid[:-1])
+        stream.write(b"x" * (67_108_864 - stream.tell()))
+    assert not run(command, failure=invalid, timeout=60)
+    with path.open("ab") as stream:
+        stream.write(b"\0")
+    assert not run(command, failure=unreadable)
+    print("Verified tree construction against Git")
+
+
 def entries(git, run, repo):
     empty = git("mktree").strip()
     previous = git("commit-tree", empty, data=b"initial").strip()
@@ -1187,6 +1239,8 @@ def entries(git, run, repo):
             for name in ("HEAD", "refs/tags/saved"):
                 actual = run("entries", name, repo, b"dir=" + path)
                 assert actual == expected, (name, path, actual, expected)
+                (repo.parent / "tree.entries").write_bytes(actual)
+                assert run("make-tree") == git("cat-file", "tree", directory)
             for oid in (tip, tag):
                 assert run("entries-pin", oid, repo, b"dir=" + path) == expected
 

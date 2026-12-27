@@ -31,7 +31,7 @@ class _StagedTree
       let name = path.trim(prefix.size(), slash)
       if slash == path.size() then
         files.set(name)
-        body = _Tree.append(consume body, item.mode, name, item.id._raw()?)
+        body = _Tree.append(consume body, item.mode, name, item.id)?
         _next = _next + 1
       else
         // A conflicting file sorts before the directory. Other names
@@ -39,7 +39,7 @@ class _StagedTree
         if files.contains(name) then error end
         // The slash sorts this entire subtree at its Git tree position.
         let sub = _tree(path.trim(0, slash + 1))?
-        body = _Tree.append(consume body, "40000", name, sub)
+        body = _Tree.append(consume body, "40000", name, sub)?
       end
     end
     _Object(2, consume body)?.id

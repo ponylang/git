@@ -57,6 +57,7 @@ actor \nodoc\ Main is TestList
     test(_TestObjectId)
     test(_TestListDirectory)
     test(_TestGitObject)
+    test(_TestWriteTree)
     test(_TestLooseObject)
     test(_TestParseObject)
     test(_TestPeelObject)

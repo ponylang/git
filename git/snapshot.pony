@@ -10,6 +10,24 @@ class val Entry
   let mode: String
   let id: ObjectId
 
+  new val create(name': String, id': ObjectId, mode': String) ? =>
+    """
+    Supply one name, a nonzero ID and a canonical mode. Use 100644
+    for a regular file, 100755 for an executable, 40000 for a directory,
+    120000 for a symbolic link or 160000 for a submodule.
+    Reject empty names, slash, NUL, dot, dot-dot and any ASCII case
+    of .git.
+    The constructor does not check that the object exists or that its
+    kind matches the mode. An entry does not prove membership
+    in a snapshot, even if Snapshot.blob succeeds.
+    """
+    _Path.check(name')?
+    _Tree.check_mode(mode')?
+    if id'.hex == _Names.zero() then error end
+    name = name'
+    mode = mode'
+    id = id'
+
   new val _create(n: String, m: String, raw: String) =>
     name = n
     mode = m
@@ -72,11 +90,50 @@ primitive _Path
     end
 
 primitive _Tree
-  fun append(body: String iso, mode: String, name: String, raw: String)
-    : String iso^
-  =>
-    body .> append(mode) .> push(' ') .> append(name) .> push(0) .> append(raw)
+  fun check_mode(mode: String) ? =>
+    match mode
+    | "100644" | "100755" | "40000" | "120000" | "160000" => None
+    else error
+    end
+
+  fun entry_size(mode: String, name: String): USize ? =>
+    // The space, NUL and raw object ID take another 22 bytes.
+    (mode.size() +? name.size()) +? 22
+
+  fun encode(entries: Map[String, Entry] box, budget: USize): String ? =>
+    // Git compares directory names as if they ended in a slash.
+    let keys = Array[String](entries.size())
+    var bytes: USize = 0
+    for e in entries.values() do
+      bytes = bytes +? entry_size(e.mode, e.name)?
+      if bytes > budget then error end
+      keys.push(e._key())
+    end
+    var body = recover iso String(bytes) end
+    for key in Sort[Array[String], String](keys).values() do
+      let name =
+        if _Suffix(key, "/") then key.trim(0, key.size() - 1) else key end
+      let e = entries(name)?
+      body = _Tree.append(consume body, e.mode, name, e.id)?
+    end
     consume body
+
+  fun append(
+    body: String iso,
+    mode: String,
+    name: String,
+    id: (ObjectId | String))
+    : String iso^ ?
+  =>
+    recover iso
+      let out: String ref = consume body
+      out .> append(mode) .> push(' ') .> append(name) .> push(0)
+      match \exhaustive\ id
+      | let oid: ObjectId => _Hex.decode_into(oid.hex, out)?
+      | let raw: String => out.append(raw)
+      end
+      out
+    end
 
   fun limit(): USize => 100_000
 
@@ -94,10 +151,7 @@ primitive _Tree
     while pos < data.size() do
       let space = data.find(" ", pos.isize())?.usize()
       let mode = data.trim(pos, space)
-      match mode
-      | "100644" | "100755" | "40000" | "120000" | "160000" => None
-      else error
-      end
+      check_mode(mode)?
       let stop = data.find("\x00", space.isize())?.usize()
       let name = data.trim(space + 1, stop)
       _Path.check(name)?
