@@ -383,12 +383,28 @@ def check_single(repo, env):
     repo.select(b"40000 a\0" + child + b"bad")
     repo.file(failure=BAD, name=path)
 
+    def listing(**kwargs):
+        return repo.run("entries", "HEAD", repo.path, "dir=a", **kwargs)
+
+    assert not listing(failure=BAD)
+    missing = b"\x11" * 20
+    repo.select(b"40000 a\0" + missing)
+    assert not listing(failure=MISSING)
+    repo.select(b"40000 a\0" + child + b"40000 other\0" + missing)
+    line = b"100755 " + oid.hex().encode() + b"\trun\0"
+    with as_link(repo.loose_path(oid)):
+        assert listing() == line
+    with as_link(repo.path):
+        assert not listing(failure=IO)
+
     # The child's one entry counts toward the 100,000-entry limit.
     prefix = b"40000 a\0" + child
     rows = b"".join(b"100644 b%05d\0" % n + oid for n in range(99_998))
     repo.select(prefix + rows)
+    assert listing() == line
     repo.file(value, name=path)
     repo.select(prefix + rows + b"100644 c\0" + oid)
+    assert not listing(failure=BAD)
     repo.file(failure=BAD, name=path)
     assert repo.run("local", "HEAD", repo.path, path) == value
 

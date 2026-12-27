@@ -112,6 +112,24 @@ primitive OpenRepository
     """
     _Local(dir).read_info(target)
 
+  fun entries(dir: FilePath, target: (String | ObjectId), path: String = "")
+    : (Array[Entry] val | GitError)
+  =>
+    """
+    List the immediate entries of a directory in Git order. Omit the
+    path for the root. Use the same repository, rights and target rules
+    as for file. The reader needs the trees along the path, including
+    the selected tree. It does not follow the entries in that tree.
+    Objects named by those entries can be missing unless needed as delta bases.
+
+    A missing component gives MissingPath. An invalid path or a path
+    through or to a file, link or submodule gives InvalidRequest.
+    A missing commit, tag in the chain or tree on the path gives
+    MissingObject. A missing pack delta base gives InvalidData. The
+    reader accepts up to 100,000 entries across all listings on the path.
+    """
+    _Local(dir).read_entries(target, path)
+
   fun file(dir: FilePath, target: (String | ObjectId), path: String)
     : (String | GitError)
   =>
@@ -380,6 +398,15 @@ class _Local
   fun ref read_info(target: (String | ObjectId)): (CommitInfo | GitError) =>
     match \exhaustive\ _indexed(target)
     | (let tip: ObjectId, let store: _IndexedStore) => store.info(tip)
+    | let err: GitError => err
+    end
+
+  fun ref read_entries(target: (String | ObjectId), path: String)
+    : (Array[Entry] val | GitError)
+  =>
+    match \exhaustive\ _indexed(target)
+    | (let tip: ObjectId, let store: _IndexedStore) =>
+      store.read_entries(tip, path)
     | let err: GitError => err
     end
 

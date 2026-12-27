@@ -8,7 +8,7 @@ Reads one file over HTTPS at depth one with `Server.fetch` for a ref or `Server.
 
 ## [update](update/)
 
-Reads [local repositories](../README.md#local-repositories) with `OpenRepository` and exports [saved data](../README.md#exporting-one-directory). Lists [commits in a range](../README.md#listing-commits-in-a-range), finds [merge bases](../README.md#finding-merge-bases) and compares [trees](../README.md#comparing-two-commits). Prepares [branch](../README.md#creating-a-branch-from-a-snapshot) and [tag](../README.md#publishing-a-version-tag) updates for a [separate HTTP client](../README.md#using-another-http-client). During preparation, exit 2 means matching commit IDs for [`Snapshot.fast_forward`](../README.md#advancing-a-branch) or an unchanged tree for an edit.
+Reads [local repositories](../README.md#local-repositories) with `OpenRepository`, lists [directory entries](../README.md#listing-one-local-directory) and exports [saved data](../README.md#exporting-one-directory). Lists [commits in a range](../README.md#listing-commits-in-a-range), finds [merge bases](../README.md#finding-merge-bases) and compares [trees](../README.md#comparing-two-commits). Prepares [branch](../README.md#creating-a-branch-from-a-snapshot) and [tag](../README.md#publishing-a-version-tag) updates for a [separate HTTP client](../README.md#using-another-http-client). During preparation, exit 2 means matching commit IDs for [`Snapshot.fast_forward`](../README.md#advancing-a-branch) or an unchanged tree for an edit.
 
 ## [retry](retry/)
 

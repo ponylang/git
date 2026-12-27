@@ -56,6 +56,21 @@ build/release/update indexed HEAD .git README.md
 build/release/update indexed-pin "$COMMIT_ID" .git README.md
 ```
 
+#### Listing one local directory
+
+Call `git.OpenRepository.entries(dir, "HEAD", "docs")` to list the immediate children of `docs`. Omit the path to list the root. The [local file rules](#reading-one-local-file) apply to targets, permissions, path syntax and indexed reads. The limit of 100,000 entries includes the selected listing and all its ancestor listings.
+
+The result is an immutable array of `Entry` values in Git order or a `GitError`. Each entry has a raw byte name, a mode and an object ID. The directory mode is `"40000"`. A listing can include symlinks and submodules. The reader does not follow them. It checks the trees along the path. It can list an entry even when the object it names is missing, unless the reader needs that object as a delta base.
+
+On Unix, run the [update example](examples/update/) with `dir=` for the root or `dir=PATH` for a directory. Use a full lowercase ID for `entries-pin`. Reject arguments starting with `-pony` or `--pony` before launch.
+
+```sh
+build/release/update entries HEAD .git dir= >root.bin
+build/release/update entries-pin "$COMMIT_ID" .git dir=docs >docs.bin
+```
+
+Each record contains a six-digit octal mode, a space, the 40-digit lowercase ID, a tab, the raw name and a NUL byte. The example pads the directory mode to `040000`. Capture the output as bytes and keep it out of CI logs. Names can include tabs and newlines. Check the exit status. A failed write can truncate the output even at exit 0. Use the library directly when you need the complete listing.
+
 #### Reading one local file
 
 Call `git.OpenRepository.file(dir, "HEAD", "VERSION")` when you need only one file. For a branch or tag, use its full ref name. For a pin, pass `git.ObjectId.from_hex(hex)?` as the second argument. A string always means a ref name. An ID skips ref discovery. The reader peels annotated tags to commits.

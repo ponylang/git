@@ -202,6 +202,18 @@ primitive _Read
     | let err: GitError => err
     end
 
+  fun list_directory(
+    objects: (_Objects | _IndexedStore),
+    root: String,
+    path: String,
+    budget: USize)
+    : (Array[Entry] val | GitError)
+  =>
+    match \exhaustive\ _directory(objects, root, path, budget)
+    | (let id: String, let remaining: USize) => entries(objects, id, remaining)
+    | let err: GitError => err
+    end
+
   fun directory(
     objects: (_Objects | _IndexedStore),
     root: String,
@@ -209,11 +221,23 @@ primitive _Read
     budget: USize)
     : (String | GitError)
   =>
-    if path == "" then return root end
-    match \exhaustive\ _Read.lookup(objects, root, path, budget)
-    | let e: Entry =>
+    match \exhaustive\ _directory(objects, root, path, budget)
+    | (let id: String, _) => id
+    | let err: GitError => err
+    end
+
+  fun _directory(
+    objects: (_Objects | _IndexedStore),
+    root: String,
+    path: String,
+    budget: USize)
+    : ((String, USize) | GitError)
+  =>
+    if path == "" then return (root, budget) end
+    match \exhaustive\ lookup(objects, root, path, budget)
+    | (let e: Entry, let remaining: USize) =>
       if e.mode != "40000" then return InvalidRequest end
-      try e.id._raw()? else InvalidData end
+      try (e.id._raw()?, remaining) else InvalidData end
     | let err: GitError => err
     end
 
@@ -222,7 +246,7 @@ primitive _Read
     root: String,
     path: String,
     budget: USize)
-    : (Entry | GitError)
+    : ((Entry, USize) | GitError)
   =>
     var remaining = budget
     let parts = try _Path.parts(path)? else return InvalidRequest end
@@ -234,7 +258,7 @@ primitive _Read
         var found = false
         for e in list.values() do
           if e.name == part then
-            if (i + 1) == parts.size() then return e end
+            if (i + 1) == parts.size() then return (e, remaining) end
             if e.mode != "40000" then return InvalidRequest end
             tree = try e.id._raw()? else return InvalidData end
             found = true
@@ -255,7 +279,7 @@ primitive _Read
     : (String | GitError)
   =>
     match \exhaustive\ lookup(objects, root, path, budget)
-    | let e: Entry => blob(objects, e)
+    | (let e: Entry, _) => blob(objects, e)
     | let err: GitError => err
     end
 
