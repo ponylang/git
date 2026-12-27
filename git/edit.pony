@@ -7,12 +7,13 @@ type Edit is (Put | Remove)
 
 class val Put
   """
-  Insert or replace a regular file. Snapshot.edit, Snapshot.edit_new_branch
-  and Snapshot.replay keep the executable bit on existing files. New files
-  and all files in a complete replacement have mode 100644.
+  Insert or replace a regular file. By default, edits keep the executable
+  bit on existing files. New files and complete replacements default to
+  mode 100644. Use with_executable to set or clear the bit explicitly.
   """
   let path: String
   let data: String
+  let _executable: (Bool | None)
 
   new val create(path': String, data': String) =>
     """
@@ -20,6 +21,23 @@ class val Put
     """
     path = path'
     data = data'
+    _executable = None
+
+  new val with_executable(path': String, data': String, executable': Bool) =>
+    """
+    Supply the full file contents even for a mode-only change. Use true for
+    mode 100755 and false for mode 100644. Only mark trusted files executable.
+    """
+    path = path'
+    data = data'
+    _executable = executable'
+
+  fun _mode(previous: String): String =>
+    match _executable
+    | true => "100755"
+    | false => "100644"
+    else previous
+    end
 
 class val Remove
   """
@@ -143,7 +161,7 @@ class _Changes
       let exists = dir.nodes.contains(part)
       if complete and not exists then
         if dir.nodes.size() >= _Tree.limit() then error end
-        let mode = if leaf then "100644" else "40000" end
+        let mode = if leaf then (edit as Put)._mode("100644") else "40000" end
         _remaining = _remaining -? _Commit.entry_size(mode, part)
         if leaf then _remaining = _remaining -? (edit as Put).data.size() end
       end
@@ -227,7 +245,8 @@ class _Builder
         end
         match \exhaustive\ edit
         | let put: Put =>
-          entries(name) = Entry._create(name, mode, _save(3, put.data)?)
+          entries(name) =
+            Entry._create(name, put._mode(mode), _save(3, put.data)?)
         | let remove: Remove => entries.remove(name)?
         end
       end

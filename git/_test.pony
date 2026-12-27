@@ -38,6 +38,7 @@ actor \nodoc\ Main is TestList
     test(_TestReplaceFiles)
     test(_TestParentBlobs)
     test(_TestEditBlobs)
+    test(_TestExecutable)
     test(_TestParentBounds)
     test(_TestPush)
     test(_TestTagRef)

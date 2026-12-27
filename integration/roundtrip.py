@@ -1396,6 +1396,11 @@ def new_branch(directory, git, run, advertise, fetch, push):
     git("update-ref", branch, base)
     git("tag", "-a", "-m", "Source", "start", base)
     fetch(source)
+    assert not run("edit-mode", source, "keep", "120000", failure=b"invalid")
+    empty = directory / "no-messages"
+    empty.mkdir()
+    assert not run("edit-mode", branch, "keep", "120000", cwd=empty,
+                   failure=b"100644 or 100755")
     first = "refs/heads/from-tag"
     request = push("branch", source, first)
     assert request[4:44] == b"0" * 40 and request[45:85] == base
@@ -1440,6 +1445,32 @@ def new_branch(directory, git, run, advertise, fetch, push):
     assert git("rev-parse", branch).strip() == base
     git("fsck", "--strict", "--no-dangling")
     print("Verified branch creation from a snapshot and competing creators")
+
+    fetch(branch)
+    op = ("edit-mode", branch, "keep")
+    with (directory / "value").open("wb") as stream:
+        stream.truncate((64 * 1024 * 1024) + 1)
+    assert not run(*op, "100755", failure=b"Cannot read value")
+    assert not run("edit", branch, "keep", failure=b"Cannot read value")
+    (directory / "value").write_bytes(b"unchanged")
+    assert not run(*op, failure=b"invalid")
+    assert not run(*op, "100755", "extra", failure=b"invalid")
+    assert not run(*op, "120000", failure=b"100644 or 100755")
+    assert not run(*op, "100644", status=2, diagnostic=b"unchanged")
+    for mode in ("100755", "100644"):
+        request = push(*op, mode)
+        assert not packed_blobs(request)
+        line = git("ls-tree", branch, "keep")
+        assert line == mode.encode() + b" blob " + blob + b"\tkeep\n"
+        fetch(branch)
+        assert not run(*op, mode, status=2, diagnostic=b"unchanged")
+    fetch(branch, shallow=True)
+    (directory / "value").write_bytes(b"new file\n")
+    push("shallow-edit-mode", branch, "bin/run", "100755")
+    assert git("ls-tree", branch, "bin/run").startswith(b"100755 blob ")
+    assert git("show", branch + ":bin/run") == b"new file\n"
+    git("fsck", "--strict", "--no-dangling")
+    print("Verified executable files and mode-only changes")
 
 
 def replace_tag(directory, git, run, advertise, fetch, push):

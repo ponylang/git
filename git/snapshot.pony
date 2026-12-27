@@ -590,7 +590,7 @@ class val Snapshot
   =>
     """
     Propose a commit with the complete file set for an explicit branch.
-    Use this for generated output. Each file has mode 100644. The commit
+    Use this for generated output. Files default to mode 100644. The commit
     drops all other paths, including links and submodules. An empty array
     clears the branch contents. Use distinct paths without file and
     directory conflicts. Supply a nonempty message without NUL bytes and
