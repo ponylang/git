@@ -241,6 +241,18 @@ On Unix, set `UPDATE` and `GIT_DIR` to the absolute paths of the executable and 
 
 For a saved bundle, put `repo.bundle` in the private directory. Run `"$UPDATE" bundle-object "$ID" >object.bin` with the same precautions and output format. The ID can name any object in the bundle.
 
+#### Assembling a repository in memory
+
+Call `git.OpenRepository.from_objects([blob; tree; commit; annotation])` with an array of [GitObject](#reading-an-object-by-id) values. You can mix objects you built, decoded from [loose bytes](#converting-loose-objects) or read from different repositories. The result is a `Repository` with no refs. You can clear or reuse the input array. The repository shares the immutable bodies. A string slice can retain a larger allocation.
+
+Supply each object once. An empty selection is valid. Duplicate IDs or more than 100,000 objects give `InvalidRequest`. More than 128 MiB of body bytes gives `InvalidData`. Assembly skips compression, body parsing and link traversal. Treat the bytes as untrusted. Share the repository and its snapshots only with callers who can read all selected objects, including unrelated objects.
+
+For example, `repo.at_id(annotation.id.hex)` can open a snapshot through an annotated tag. A missing commit or root tree gives `MissingObject` here. If the file's blob is missing, the snapshot can open and `view.file("VERSION")` gives `MissingObject` later. You can [compare two snapshots](#comparing-two-commits) that share objects.
+
+On Unix, save each loose object in a stable regular file named with its full lowercase ID followed by `.zlib` in a private directory. Run `"$UPDATE" loose-file TIP path=PATH [OTHER_ID ...] >file.bin`. Supply the commit or tag ID once as `TIP`. List each other required object, including any intervening tags, the commit if needed, the trees on the path and the blob. Before launch, validate each ID as 40 lowercase hexadecimal digits and prefix the repository path with `path=`. Use `path=--ponyhelp` for a file named `--ponyhelp`. Reject arguments starting with `-pony` or `--pony` because the runtime can remove them before `Main` reads the arguments. Use a fresh output file. The example checks each ID against the decoded object and writes the raw file bytes. Require exit 0 and verify the output against the expected blob ID. A failed write can truncate the output.
+
+Use this example for small selections. It decodes all files in one actor message, so temporary storage can accumulate. The example accepts up to 1,024 objects including the tip and 64 MiB of compressed input in total. The [loose object limits](#converting-loose-objects) apply to each file. The example checks the total body size after each decode. It can inflate another 128 MiB before rejecting a selection over the limit.
+
 #### Reading several objects from a saved pack
 
 Use `git.ReadPack.repository(pack)` to decode a self-contained pack once. The result is a `Repository` with no refs or `InvalidData`. Empty packs and packs without commits are valid. The [pack limits](#limits) apply. Only share the repository with callers who can read every object in the pack.

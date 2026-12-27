@@ -16,6 +16,12 @@ class val _Object
     depth = level
     id = _Sha1(data, _ObjectHeader(k, data.size())?)?
 
+  new val from_git_object(obj: GitObject) ? =>
+    id = obj.id._raw()?
+    kind = _KindCode(obj.kind)
+    body = obj.body
+    depth = 0
+
   fun matches(that: _Object): Bool =>
     (kind == that.kind) and (body == that.body)
 

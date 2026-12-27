@@ -260,6 +260,10 @@ def exercise(directory, program):
     git("init", "-q", "--bare", "--object-format=sha1", "--initial-branch=main")
     make_tag(directory, git, run)
 
+    repo = directory / "loose.git"
+    repo.mkdir()
+    git("init", "-q", "--bare", "--object-format=sha1", "--initial-branch=main")
+    loose_file(directory, git, run)
 
     repo = directory / "commits.git"
     repo.mkdir()
@@ -1288,6 +1292,77 @@ def entries(git, run, repo):
     assert not run("peel-pin", bad, repo, failure=b"malformed")
     print("Verified parsed and peeled objects and immediate and recursive listings against Git")
     return (("blob", blob), ("tree", tree), ("commit", tip), ("tag", tag))
+
+
+def loose_file(directory, git, run):
+    work = directory / "loose-input"
+    work.mkdir()
+    store = Path(os.fsdecode(git("rev-parse", "--absolute-git-dir").strip()))
+    blob = git("hash-object", "-w", "--stdin", data=b"\0\xffhi").strip()
+    other = git("hash-object", "-w", "--stdin", data=b"other").strip()
+    child = git("mktree", data=b"100755 blob " + blob + b"\tf\n").strip()
+    root = git("mktree", data=b"100644 blob " + blob + b"\t--ponyhelp\n"
+               + b"040000 tree " + child + b"\td\n"
+               + b"100644 blob " + other + b"\tg\n").strip()
+    parent = git("commit-tree", root, data=b"base").strip()
+    tip = git("commit-tree", root, "-p", parent, data=b"tip").strip()
+    git("tag", "-a", "-m", "note", "v1", tip)
+    note = git("rev-parse", "refs/tags/v1").strip()
+
+    def source(oid):
+        text = oid.decode()
+        return (store / "objects" / text[:2] / text[2:]).read_bytes()
+
+    def dest(oid):
+        return work / (oid.decode() + ".zlib")
+
+    for oid in (note, tip, root, child, blob):
+        dest(oid).write_bytes(source(oid))
+    op = "loose-file"
+    path = "path=d/f"
+    args = (tip, path, root, child, blob)
+    expected = git("cat-file", "blob", tip + b":d/f")
+    assert run(op, *args, cwd=work) == expected
+    assert run(op, tip, "path=--ponyhelp", root, blob, cwd=work) == expected
+    for bad in ("d/f", "path="):
+        assert not run(op, tip, bad, root, child, blob, cwd=work, failure=b"path=PATH")
+    assert run(op, note, path, blob, child, root, tip, cwd=work) == expected
+    for bad in ((op,), (op, tip), ("check-" + op, *args), ("shallow-" + op, *args)):
+        assert not run(*bad, cwd=work, failure=b"Check the operation")
+    for bad in (b"0" * 40, b"A" * 40, tip[:-1], tip + b"1"):
+        assert not run(op, bad, path, cwd=work, failure=b"40 lowercase")
+        assert not run(op, *args, bad, cwd=work, failure=b"40 lowercase")
+    for missing in ((tip, path), (note, path, root), args[:-1], (tip, path, root, blob)):
+        assert not run(op, *missing, cwd=work, failure=b"object is missing")
+    assert not run(op, tip, "path=missing", root, cwd=work, failure=b"path does not exist")
+    extras = []
+    for i in range(1021):
+        payload = str(i).encode()
+        raw = b"blob %d" % len(payload) + b"\0" + payload
+        oid = hashlib.sha1(raw).hexdigest().encode()
+        dest(oid).write_bytes(zlib.compress(raw))
+        extras.append(oid)
+    assert run(op, *args, *extras[:-1], cwd=work) == expected
+    dest(extras[-1]).unlink()
+    assert not run(op, *args, *extras, cwd=work, failure=b"Check the operation")
+    assert not run(op, tip, "path=d", root, child, cwd=work,
+                   failure=b"regular or executable")
+    for repeated in (tip, child):
+        assert not run(op, *args, repeated, cwd=work, failure=b"distinct")
+    unreadable = b"Cannot read a loose object"
+    malformed = b"Cannot decode a loose object"
+    assert not run(op, *args, other, cwd=work, failure=unreadable)
+    dest(other).write_bytes(source(blob))
+    assert not run(op, *args, other, cwd=work, failure=b"does not match")
+    dest(other).write_bytes(source(other)[:-1])
+    assert not run(op, *args, other, cwd=work, failure=malformed)
+    with dest(other).open("wb") as stream:
+        stream.truncate(67_108_864 - len(source(tip)))
+    assert not run(op, tip, path, other, cwd=work, failure=malformed, timeout=60)
+    with dest(other).open("ab") as stream:
+        stream.write(b"x")
+    assert not run(op, tip, path, other, cwd=work, failure=unreadable)
+    print("Verified an in-memory selection of loose objects against Git")
 
 
 def loose_objects(directory, git, run, object_ids):
