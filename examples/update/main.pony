@@ -21,7 +21,7 @@ actor Main
         return
       end
       if (op == "diff-pins") or (op == "merge-bases") or
-        (op == "ahead-behind")
+        (op == "ahead-behind") or (op == "commit-range")
       then
         if (args(1)? != op) or (args.size() != 5) then error end
         let dir = _indexed_dir(env, args(4)?)
@@ -37,7 +37,13 @@ actor Main
             | let err: git.GitError => _fail(env, err)
             end
           else
-            match \exhaustive\ git.OpenRepository.merge_bases(dir, base, tip)
+            let result =
+              if op == "commit-range" then
+                git.OpenRepository.commit_range(dir, base, tip)
+              else
+                git.OpenRepository.merge_bases(dir, base, tip)
+              end
+            match \exhaustive\ result
             | let ids: Array[git.ObjectId] val =>
               let lines = recover iso String(ids.size() * 41) end
               for id in ids.values() do lines .> append(id.hex) .> push(10) end

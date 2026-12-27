@@ -68,6 +68,50 @@ class _HistoryWalk
       _failure
     end
 
+  fun ref range(base: ObjectId, tip: ObjectId)
+    : (Array[ObjectId] val | GitError)
+  =>
+    try
+      if base == tip then
+        _commit(_left, base._raw()?)?
+        return recover val Array[ObjectId] end
+      end
+      _walk(_left, base._raw()?, _ancestors, false)?
+      let seen = Set[String]
+      let todo = Array[(String, Bool)] .> push((tip._raw()?, false))
+      let result = recover iso Array[ObjectId] end
+      var remaining = _links
+      while todo.size() > 0 do
+        (let id, let finished) = todo.pop()?
+        if finished then
+          result.push(ObjectId._create(id))
+        elseif not (_ancestors.contains(id) or seen.contains(id)) then
+          if seen.size() >= _commits then error end
+          // Mark on entry. A parent already on the stack can also be
+          // an ancestor of another parent we visit first.
+          seen.set(id)
+          let data = _commit(_right, id)?
+          todo.push((id, true))
+          var pos: USize = 46
+          while data.at("parent ", pos.isize()) do
+            remaining = remaining -? 1
+            todo.push((_parent(data, pos)?, false))
+            pos = pos + 48
+          end
+        end
+      end
+      // Each parent finishes before its children.
+      result.reverse_in_place()
+      consume result
+    else
+      _failure
+    end
+
+  fun _parent(data: String, pos: USize): String ? =>
+    let id = _Read.header(data, "parent ", pos)?
+    if data.at(_Names.zero(), (pos + 7).isize()) then error end
+    id
+
   fun ref _commit(store: (_Objects | _IndexedStore), id: String): String ? =>
     match \exhaustive\ _Read._get(store, id)
     | let obj: _Object =>
@@ -102,8 +146,7 @@ class _HistoryWalk
       var pos: USize = 46
       while data.at("parent ", pos.isize()) do
         remaining = remaining -? 1
-        let parent = _Read.header(data, "parent ", pos)?
-        if data.at(_Names.zero(), (pos + 7).isize()) then error end
+        let parent = _parent(data, pos)?
         pos = pos + 48
         // Every parent of a common commit is also common. Marking
         // direct parents at each such commit excludes all older bases.

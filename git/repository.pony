@@ -172,6 +172,17 @@ primitive OpenRepository
     | let err: GitError => err
     end
 
+  fun commit_range(dir: FilePath, base: ObjectId, tip: ObjectId)
+    : (Array[ObjectId] val | GitError)
+  =>
+    """
+    List the IDs in base..tip as in CommitRange. Use the same stable
+    directory, rights and indexed read limits as merge_bases. Peel
+    annotated tags. Follow stored parent links and ignore shallow
+    markers, grafts and replacement refs.
+    """
+    _Local(dir).commit_range(base, tip)
+
   fun compare_history(dir: FilePath, local: ObjectId, upstream: ObjectId)
     : (HistoryComparison | GitError)
   =>
@@ -390,6 +401,14 @@ class _Local
     match \exhaustive\ _indexed(target)
     | (let tip: ObjectId, let store: _IndexedStore) =>
       store.export_directory(tip, path, destination)
+    | let err: GitError => err
+    end
+
+  fun ref commit_range(base: ObjectId, tip: ObjectId)
+    : (Array[ObjectId] val | GitError)
+  =>
+    match \exhaustive\ _indexed(base)
+    | (_, let store: _IndexedStore) => store.commit_range(base, tip)
     | let err: GitError => err
     end
 

@@ -1,4 +1,5 @@
 """
+List commits in a two-dot range with OpenRepository.commit_range.
 Count commits ahead and behind with OpenRepository.compare_history.
 Find all best common ancestors with OpenRepository.merge_bases.
 Compare two IDs with OpenRepository.diff.
