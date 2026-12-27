@@ -120,6 +120,16 @@ Each side can visit up to 100,000 entries and 128 MiB of tree data. Each visit c
 
 On Unix, run `build/release/update diff-pins "$BASE_ID" "$TIP_ID" .git` with full lowercase IDs. Reject arguments starting with `-pony` or `--pony` before launch. The example writes three NUL-terminated fields per change. The first two give the old and new entries. Each contains the mode, a space and the ID, or an empty field for an absent entry. The third contains the raw path. Keep these bytes out of CI logs. Check the exit status and verify the output. A failed write can truncate the output even at exit 0. Use the library when you need every change.
 
+#### Finding merge bases
+
+Use `git.MergeBases(left, right)` for two snapshots or `git.OpenRepository.merge_bases(dir, left_id, right_id)` for two local IDs. The local reader uses the same [directory rights and indexed read limits](#reading-one-local-snapshot) as `OpenRepository.diff`. It skips ref discovery and peels annotated tags.
+
+The result is an immutable array of commit IDs or a `GitError`. A commit counts as its own ancestor. A common ancestor is best if no other common ancestor descends from it. The result contains each best ancestor once in unspecified order. Unrelated histories give an empty array. After a criss-cross merge, several bases can qualify. To compare a branch against its common history, pass a base ID and the branch commit ID to `OpenRepository.diff`. If several bases qualify, decide how to handle them before computing the comparison.
+
+The reader compares commit IDs after peeling tags. Equal commit IDs give one ID without a parent walk. For different commit IDs, supply the complete history on each side. The reader follows stored parent links and ignores shallow markers, grafts and replacement refs. A missing commit gives `MissingObject`, even above a common ancestor. A snapshot from `OpenRepository.snapshot` can lack parent commits. Use the indexed merge-base operation for local history. Each side can visit up to 100,000 commits and follow up to 500,000 parent links. Repeated links count toward this limit. Exceeding a limit gives `InvalidData`.
+
+On Unix, run `build/release/update merge-bases "$LEFT_ID" "$RIGHT_ID" .git` with full lowercase IDs. Reject arguments starting with `-pony` or `--pony` before launch. The example prints one ID per line. Check the exit status. A failed write can truncate the output even at exit 0. Use the library directly when you need the complete set.
+
 #### Checking local history
 
 Use `OpenRepository.includes(dir, "HEAD", proposal)` to check a saved commit ID against a local tip. Pass a commit `ObjectId` for `proposal`. The search follows every parent until it finds the commit or exhausts the available history. It checks the matching commit itself. A parent ID alone does not establish a match. The search can succeed without the trees. It returns `false` only after a complete search. If the search finishes without a match and any parent is missing, it returns `MissingObject`. Other read errors stop the search.

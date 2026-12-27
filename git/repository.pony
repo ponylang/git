@@ -117,6 +117,18 @@ primitive OpenRepository
       Unsupported
     end
 
+  fun merge_bases(dir: FilePath, left: ObjectId, right: ObjectId)
+    : (Array[ObjectId] val | GitError)
+  =>
+    """
+    Find all best common ancestors as in MergeBases. Use a stable Git
+    directory with the same rights as for file. Skip ref discovery and
+    peel annotated tags. Both walks share one indexed read budget.
+    Follow stored parents regardless of shallow markers, replacement
+    refs or grafts. The reader needs no trees or file contents.
+    """
+    recover val _Local(dir).merge_bases(left, right) end
+
   fun includes(
     dir: FilePath,
     target: (String | ObjectId),
@@ -304,6 +316,14 @@ class _Local
     match \exhaustive\ _indexed(target)
     | (let tip: ObjectId, let store: _IndexedStore) =>
       store.export_directory(tip, path, destination)
+    | let err: GitError => err
+    end
+
+  fun ref merge_bases(left: ObjectId, right: ObjectId)
+    : (Array[ObjectId] | GitError)
+  =>
+    match \exhaustive\ _indexed(left)
+    | (_, let store: _IndexedStore) => store.merge_bases(left, right)
     | let err: GitError => err
     end
 

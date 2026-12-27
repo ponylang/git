@@ -20,15 +20,25 @@ actor Main
         _open_bundle(env, op, name)?
         return
       end
-      if op == "diff-pins" then
+      if (op == "diff-pins") or (op == "merge-bases") then
         if (args(1)? != op) or (args.size() != 5) then error end
         let dir = _indexed_dir(env, args(4)?)
         try
           let base = git.ObjectId.from_hex(name)?
           let tip = git.ObjectId.from_hex(args(3)?)?
-          _diff(env, git.OpenRepository.diff(dir, base, tip))
+          if op == "diff-pins" then
+            _diff(env, git.OpenRepository.diff(dir, base, tip))
+          else
+            match \exhaustive\ git.OpenRepository.merge_bases(dir, base, tip)
+            | let ids: Array[git.ObjectId] val =>
+              let lines = recover iso String(ids.size() * 41) end
+              for id in ids.values() do lines .> append(id.hex) .> push(10) end
+              env.out.write(consume lines)
+            | let err: git.GitError => _fail(env, err)
+            end
+          end
         else
-          _invalid_id(env, "Each diff-pins ID")
+          _invalid_id(env, "Each " + op + " ID")
         end
         return
       end
