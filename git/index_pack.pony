@@ -23,7 +23,7 @@ primitive IndexPack
   fun apply(pack: String): (PackIndex | InvalidData) =>
     """
     Decode a self-contained version 2 SHA-1 pack with unique object IDs.
-    See the Limits section of the README for the pack limits.
+    See [Limits](git-guide-limits.md) for the pack limits.
     Check the pack checksum and resolve all deltas. Return InvalidData for
     a malformed, unsupported or oversized pack. Do not check the contents
     of commits, tags or trees or require every referenced object.

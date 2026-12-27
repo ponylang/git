@@ -1,0 +1,18 @@
+  - Guides:
+    - Local repositories: git-guide-local.md
+    - Staging indexes: git-guide-indexing.md
+    - Snapshots and trees: git-guide-trees.md
+    - Merging trees and picking commits: git-guide-merging.md
+    - Files and directories: git-guide-files.md
+    - Objects and packs: git-guide-objects.md
+    - Commits and tags: git-guide-commits.md
+    - Commit history: git-guide-history.md
+    - Tree changes and renames: git-guide-changes.md
+    - Line changes and patches: git-guide-lines.md
+    - Ancestry and commit ranges: git-guide-ancestry.md
+    - HTTPS: git-guide-https.md
+    - Offline snapshots and bundles: git-guide-offline.md
+    - Branch updates: git-guide-branches.md
+    - HTTP requests and release tags: git-guide-publishing.md
+    - Retries and concurrent edits: git-guide-retries.md
+    - Limits: git-guide-limits.md

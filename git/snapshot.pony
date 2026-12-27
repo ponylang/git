@@ -1254,7 +1254,7 @@ primitive ReadPack
     refs. Use read_object for an exact ID or at_id to open a snapshot.
     Give access only to callers who can read every object in the pack.
 
-    The input limit is 64 MiB. See Limits in the README for other
+    The input limit is 64 MiB. See [Limits](git-guide-limits.md) for other
     bounds. Return InvalidData for malformed, unsupported or oversized
     packs. Require all delta bases. A later query can still report a
     missing object or malformed body.
