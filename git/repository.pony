@@ -228,17 +228,20 @@ primitive OpenRepository
     let parts = try _Path.parts(path)? else return InvalidRequest end
     _Local(dir).path_history(target, parts, limit)
 
-  fun nearest_first_parent_tags(dir: FilePath, target: (String | ObjectId))
+  fun nearest_first_parent_tags(
+    dir: FilePath,
+    target: (String | ObjectId),
+    tag_prefix: String box = "")
     : (TaggedCommit | None | GitError)
   =>
     """
-    Find the nearest tagged commit on the first-parent line. Use the
-    directory and rights from first_parent_log. Read resolved refs
+    Find the nearest commit with a matching tag on the first-parent
+    line. Use the directory and rights from first_parent_log. Read refs
     on every call, even for a pinned commit. All objects share one
-    indexed read budget. Even an exact match requires checking all
-    tags. See Repository.nearest_first_parent_tags for the rules.
+    indexed read budget. Match tag_prefix against short tag names.
+    See Repository.nearest_first_parent_tags for the rules.
     """
-    _Local(dir).nearest_first_parent_tags(target)
+    _Local(dir).nearest_first_parent_tags(target, tag_prefix)
 
   fun first_parent_log(
     dir: FilePath,
@@ -716,28 +719,39 @@ class val Repository
     | MissingRef => MissingRef
     end
 
-  fun nearest_first_parent_tags(target: (String | ObjectId))
+  fun nearest_first_parent_tags(
+    target: (String | ObjectId),
+    tag_prefix: String box = "")
     : (TaggedCommit | None | GitError)
   =>
     """
-    Return the first commit with tags and all its tag names. Use an
-    exact ref name or a commit ID. A missing name gives MissingRef.
-    Follow tags for names only. A noncommit start gives Unsupported.
+    Return the first commit with matching tags and all matching names.
+    Match tag_prefix literally by bytes after refs/tags/ in each ref
+    name. The empty prefix selects all tags. Use an exact ref name or
+    a commit ID to start. The prefix does not restrict the start.
+    A missing name gives MissingRef. Follow tags for names only.
+    A noncommit start gives Unsupported.
 
     Check each annotation and declared target kind as in peel_object,
-    including for the starting name. Check all resolved tag refs even
+    including for the starting name. Check all selected tag refs even
     on an exact match. Ignore tags that lead to blobs or trees.
     Missing objects give MissingObject. Malformed tags give InvalidData.
 
     Check visited commits as in first_parent_log. Allow 100,000 commits
     and 500,000 parent links. Count every parent of each visited commit.
     Excess gives InvalidData. Stop before following a match's parents.
-    Return None if no available tag matches. If no tags lead to commits,
-    check only the starting commit. A pack by itself has no refs.
+    Return None if no selected tag leads to a commit on this line.
+    If no selected tag leads to any commit, check only the start.
+    A pack by itself has no refs.
     """
     match \exhaustive\ _target(target)
     | let id: ObjectId =>
-      _NearTags(_objects, refs, id, _FirstParent.peel_start(target))
+      _NearTags(
+        _objects,
+        refs,
+        id,
+        _FirstParent.peel_start(target)
+        where tag_prefix = tag_prefix)
     | MissingRef => MissingRef
     end
 
@@ -1115,7 +1129,9 @@ class _Local
     | let err: GitError => err
     end
 
-  fun ref nearest_first_parent_tags(target: (String | ObjectId))
+  fun ref nearest_first_parent_tags(
+    target: (String | ObjectId),
+    tag_prefix: String box)
     : (TaggedCommit | None | GitError)
   =>
     match _index_access()
@@ -1134,7 +1150,7 @@ class _Local
     match \exhaustive\ _store()
     | let store: _IndexedStore =>
       let peel = _FirstParent.peel_start(target)
-      store.nearest_first_parent_tags(names, tip, peel)
+      store.nearest_first_parent_tags(names, tip, peel, tag_prefix)
     | let err: GitError => err
     end
 

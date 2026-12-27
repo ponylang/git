@@ -188,12 +188,13 @@ class _IndexedStore
   fun ref nearest_first_parent_tags(
     refs: Map[String, ObjectId] val,
     start: ObjectId,
-    peel: Bool)
+    peel: Bool,
+    tag_prefix: String box = "")
     : (TaggedCommit | None | GitError)
   =>
     let result =
       match \exhaustive\ _prepare(_Index.limit())
-      | None => _NearTags(this, refs, start, peel)
+      | None => _NearTags(this, refs, start, peel where tag_prefix = tag_prefix)
       | let err: GitError => err
       end
     _close()

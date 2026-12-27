@@ -69,11 +69,17 @@ actor Main
         _make_tree(env)
         return
       end
+      let prefix_option = "prefix="
       if op == "pack-nearest-tags" then
-        if (args(1)? != op) or (args.size() < 4) or (args.size() > 100_004) then
+        if args(1)? != op then error end
+        let filtered_tags = args(3)?.at(prefix_option)
+        let first: USize = if filtered_tags then 4 else 3 end
+        if (args.size() <= first) or ((args.size() - first) > 100_001) then
           error
         end
-        _pack_tags(env, args(2)?)
+        let prefix =
+          if filtered_tags then args(3)?.trim(prefix_option.size()) else "" end
+        _pack_tags(env, args(2)?, first, prefix)
         return
       end
       if (op == "pack-log") or (op == "pack-path-history") then
@@ -341,7 +347,13 @@ actor Main
         (op == "added") or (op == "added-pin")
       then
         let count: USize =
-          if inspecting then 4 elseif exporting or filtered then 6 else 5 end
+          if nearest and (args.size() == 5) and args(4)?.at(prefix_option)
+          then
+            5
+          elseif inspecting then 4
+          elseif exporting or filtered then 6
+          else 5
+          end
         if (args(1)? != op) or (args.size() != count) then error end
         let dir = _indexed_dir(env, args(3)?)
         let tip: (String | git.ObjectId) =
@@ -360,7 +372,10 @@ actor Main
           else name
           end
         if nearest then
-          _tags(env, git.OpenRepository.nearest_first_parent_tags(dir, tip))
+          let prefix =
+            if count == 5 then args(4)?.trim(prefix_option.size()) else "" end
+          _tags(env,
+            git.OpenRepository.nearest_first_parent_tags(dir, tip, prefix))
           return
         end
         if reachable then
@@ -1168,10 +1183,10 @@ actor Main
     | let err: git.GitError => _fail(env, err)
     end
 
-  fun _pack_tags(env: Env, start: String) =>
-    let names = Map[String, git.ObjectId](env.args.size() - 3)
+  fun _pack_tags(env: Env, start: String, first: USize, prefix: String) =>
+    let names = Map[String, git.ObjectId](env.args.size() - first)
     for (i, arg) in env.args.pairs() do
-      if i < 3 then continue end
+      if i < first then continue end
       try
         // A ref name can contain an equals sign.
         let split = arg.rfind("=")?.usize()
@@ -1188,7 +1203,7 @@ actor Main
     | let repo: git.Repository =>
       match \exhaustive\ repo.with_refs(names)
       | let named: git.Repository =>
-        _tags(env, named.nearest_first_parent_tags(start))
+        _tags(env, named.nearest_first_parent_tags(start, prefix))
       | git.InvalidRequest => _fail(env, git.InvalidRequest)
       end
     | let err: git.GitError => _fail(env, err)
