@@ -36,7 +36,7 @@ from a tip that are absent from the base history.
 Use MergeBases to find all best common ancestors of two snapshots.
 Use OpenRepository.merge_bases for two local object IDs.
 Use DiffTrees to compare two snapshots. Use OpenRepository.diff to
-compare two local IDs.
+compare two local IDs. Use Repository.diff for two IDs in one store.
 Use matching_ids on Repository, Snapshot or OpenRepository to list
 all names in that store that start with a given ID prefix.
 List all nonzero object IDs in a decoded store with Repository.object_ids.

@@ -28,6 +28,7 @@ Build one tree with WriteTree.
 Build an annotated tag with WriteTag.
 List saved object IDs with Repository.object_ids.
 Read an object from a saved pack with ReadPack.repository.
+Compare commits in a saved pack with pack-diff and Repository.diff.
 Use pack-log with Repository.first_parent_log to read a commit-only pack.
 Use pack-ahead-behind and pack-range to compare histories in a saved pack
 with Repository.compare_history and Repository.commit_range.

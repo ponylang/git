@@ -301,6 +301,21 @@ primitive _Read
       InvalidData
     end
 
+  fun diff(
+    objects: (_Objects | _IndexedStore),
+    base: ObjectId,
+    tip: ObjectId)
+    : (Array[TreeChange] | GitError)
+  =>
+    match \exhaustive\ commit_target(base, objects, true)
+    | (_, let old: String) =>
+      match \exhaustive\ commit_target(tip, objects, true)
+      | (_, let fresh: String) => _TreeDiff(objects, objects)(old, fresh)
+      | let err: GitError => err
+      end
+    | let err: GitError => err
+    end
+
   fun history_pair(
     objects: (_Objects | _IndexedStore),
     left: ObjectId,
