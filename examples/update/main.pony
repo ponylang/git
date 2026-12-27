@@ -51,6 +51,16 @@ actor Main
         end
         return
       end
+      if op == "local-head" then
+        if (args(1)? != op) or (args.size() != 3) then error end
+        let source = _indexed_dir(env, name where seek = false)
+        match \exhaustive\ git.OpenRepository.head(source)
+        | let ref_name: String => env.out.print(ref_name)
+        | let detached: git.ObjectId => env.out.print(detached.hex)
+        | let err: git.GitError => _fail(env, err)
+        end
+        return
+      end
       if op == "index" then
         if (args(1)? != op) or (args.size() != 3) then error end
         let source = _indexed_dir(env, name where seek = false)

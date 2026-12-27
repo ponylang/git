@@ -39,6 +39,16 @@ A direct ID can name a missing object. For an annotated tag, it names the tag ob
 
 Use a trusted, stable Git directory with loose or packed refs. `OpenRepository(dir)` scans loose objects and self-contained packs with matching index filenames. It does not use the index contents or run hooks. All object files share the pack limits below. You can still use `OpenRepository.refs(dir)` when the objects exceed these limits. Both methods reject misplaced headers in `packed-refs`. Each peeled ID must immediately follow a ref record. The reader limits metadata to 8 MiB and checks the total of 250,000 directory entries after each directory listing. Linked worktrees, alternates, reftable and concurrent changes are outside this contract. Reopen the directory after changes.
 
+#### Reading HEAD
+
+Use `git.OpenRepository.head(dir)` to find out which ref a checkout selected. A `String` gives the immediate full ref name. A detached HEAD gives an `ObjectId`. Check for a `GitError` before using either value. Two branches can share a commit, so the resolved ID alone cannot tell you which branch is current.
+
+The reader does not follow symbolic refs. For an unborn branch it returns the name even though the branch has no commit yet. An alias or a cycle can also give a name. Use `OpenRepository.refs(dir)` to resolve HEAD. The two reads need a stable directory.
+
+Use a trusted SHA-1 Git directory with reliable listings, at most 250,000 directory entries and the rights `FileRead`, `FileStat` and `FileLookup`. Only the HEAD file supplies data. Use a full ref name of up to 1,024 bytes after `ref:` and one space, or a full lowercase ID, with at most one trailing LF. A missing or malformed HEAD gives `InvalidData`. If the Git directory or its HEAD file is a symlink, the reader returns `ReadFailed`.
+
+Run the [update example](examples/update/) with `local-head .git`. Reject arguments starting with `-pony` or `--pony` before launch. Require exit 0 and a complete line. The output starts with `refs/` for a symbolic name. Otherwise expect a 40-digit lowercase hexadecimal ID. Treat ref names as untrusted bytes.
+
 #### Building an index from a commit
 
 Call `snapshot.index_bytes()` to build a fresh version 2 SHA-1 staging index in memory. For a stable local repository, use `git.OpenRepository.index_bytes(dir, target)`. A `String` selects `HEAD` or a full ref name. For a pin, pass an `ObjectId` such as `snapshot.commit` or `git.ObjectId.from_hex(hex)?`. The reader follows annotated tags to a commit. A raw tree ID gives `Unsupported`. The [local snapshot rules](#reading-one-local-snapshot) apply to directory rights and indexed reads.
