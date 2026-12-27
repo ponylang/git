@@ -97,6 +97,9 @@ class \nodoc\ iso _TestLineLimits is UnitTest
     h.assert_eq[USize](limit, changes(0)?.before.bytes.size())
     h.assert_true(DiffLines(over, "") is InvalidData)
     h.assert_true(DiffLines("", over) is InvalidData)
+    h.assert_true(DiffLines.unified(over, "") is InvalidData)
+    h.assert_true(DiffLines.unified("", over) is InvalidData)
+    h.assert_true(DiffLines.unified(over, over) is InvalidData)
 
   fun _over(h: TestHelper, a: String, bytes: USize, lines: USize) =>
     h.assert_error({()? => _LineDiff(a, a, bytes, lines)?()? })
@@ -175,3 +178,50 @@ class \nodoc\ iso _TestLineMinimum is UnitTest
       row = next
     end
     row(b.size())?
+
+class \nodoc\ iso _TestUnified is UnitTest
+  fun name(): String => "git/diff-lines/unified"
+
+  fun apply(h: TestHelper) ? =>
+    let missing = "\\ No newline at end of file\n"
+    _check(h, "", "", "")?
+    _check(h, "same", "same", "")?
+    _check(h, "", "x\n", "@@ -0,0 +1 @@\n+x\n")?
+    _check(h, "x\n", "", "@@ -1 +0,0 @@\n-x\n")?
+    _check(h, "a\nc\n", "a\nb\nc\n", "@@ -1,0 +2 @@\n+b\n", 0)?
+    _check(h, "a\nb\nc\n", "a\nc\n", "@@ -2 +1,0 @@\n-b\n", 0)?
+    _check(h, "x\n", "x", "@@ -1 +1 @@\n-x\n+x\n" + missing)?
+    let replaced: String = "@@ -1 +1 @@\n-x\n" + missing + "+y\n" + missing
+    _check(h, "x", "y", replaced)?
+    let tail: String = "@@ -1,2 +1,2 @@\n-x\n+y\n tail\n" + missing
+    _check(h, "x\ntail", "y\ntail", tail)?
+    let raw = String.from_array([255; 0; 13; 10])
+    _check(h, "x\n", raw, "@@ -1 +1 @@\n-x\n+" + raw)?
+    let gap = "1\n2\n3\n4\n5\n6\n"
+    let old: String = "a\n" + gap + "b\n"
+    let fresh: String = "x\ny\n" + gap + "z\n"
+    let joined = "@@ -1,8 +1,9 @@\n-a\n+x\n+y\n 1\n 2\n 3\n 4\n 5\n 6\n-b\n+z\n"
+    _check(h, old, fresh, joined)?
+    let seven: String = gap + "7\n"
+    let a: String = "a\n" + seven + "b\n"
+    let b: String = "x\ny\n" + seven + "z\n"
+    let separate: String =
+      "@@ -1,4 +1,5 @@\n-a\n+x\n+y\n 1\n 2\n 3\n" +
+      "@@ -6,4 +7,4 @@\n 5\n 6\n 7\n-b\n+z\n"
+    _check(h, a, b, separate)?
+    let all =
+      "@@ -1,9 +1,10 @@\n-a\n+x\n+y\n 1\n 2\n 3\n 4\n 5\n 6\n 7\n-b\n+z\n"
+    _check(h, a, b, all, USize.max_value())?
+    _check(h, a, b, all, (USize.max_value() / 2) + 1)?
+    let apart = "@@ -1 +1 @@\n-a\n+b\n@@ -3 +3 @@\n-c\n+d\n"
+    _check(h, "a\nx\nc\n", "b\nx\nd\n", apart, 0)?
+
+  fun _check(
+    h: TestHelper,
+    a: String,
+    b: String,
+    expected: String,
+    context: USize = 3)
+    ?
+  =>
+    h.assert_eq[String](expected, DiffLines.unified(a, b, context) as String)

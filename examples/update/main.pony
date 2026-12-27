@@ -15,8 +15,8 @@ actor Main
         _hash_object(env)?
         return
       end
-      if op == "diff-lines" then
-        _diff_lines(env)
+      if (op == "diff-lines") or (op == "diff-hunks") then
+        _diff_lines(env, op)
         return
       end
       let name =
@@ -731,16 +731,21 @@ actor Main
       end
     env.out.print(git.ObjectId.from_body(kind, body)?.hex)
 
-  fun _diff_lines(env: Env) =>
+  fun _diff_lines(env: Env, op: String) =>
     try
-      if (env.args(1)? != "diff-lines") or (env.args.size() != 2) then
-        env.err.print("Use diff-lines with no arguments.")
+      if (env.args(1)? != op) or (env.args.size() != 2) then
+        env.err.print("Use " + op + " with no arguments.")
         env.exitcode(1)
         return
       end
       let before = ReadInput(env, "before", 16_777_216)?
       let after = ReadInput(env, "after", 16_777_216)?
-      match \exhaustive\ git.DiffLines(before, after)
+      let result =
+        if op == "diff-hunks" then git.DiffLines.unified(before, after)
+        else git.DiffLines(before, after)
+        end
+      match \exhaustive\ result
+      | let data: String => env.out.write(data)
       | git.InvalidData =>
         env.err.print("Line comparison exceeded a limit.")
         env.exitcode(1)
