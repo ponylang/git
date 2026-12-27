@@ -220,6 +220,112 @@ def export_pack(directory, git, run, objects, pin):
     print("Verified offline export from a single commit pack")
 
 
+def pick_commit(git, run, repo, env):
+    op = "pick-commit"
+    dot = repo / ".git"
+
+    def leaf(name, content, mode=b"100644"):
+        blob = git("hash-object", "-w", "--stdin", data=content).strip()
+        return mode + b" blob " + blob + b"\t" + name + b"\0"
+
+    def tree(*entries):
+        return git("mktree", "-z", data=b"".join(entries)).strip()
+
+    def commit(root, *parents, picked=False):
+        args = [item for parent in parents for item in ("-p", parent)]
+        if not picked:
+            return git("commit-tree", root, *args, data=b"other commit\n").strip()
+        return git("commit-tree", root, *args, data=b"picked\n\nbody\n",
+                   dates={"GIT_AUTHOR_NAME": "Original Author",
+                          "GIT_AUTHOR_EMAIL": "author@example.org",
+                          "GIT_AUTHOR_DATE": "1600000000 -0330",
+                          "GIT_COMMITTER_NAME": "Original Committer",
+                          "GIT_COMMITTER_EMAIL": "original@example.org",
+                          "GIT_COMMITTER_DATE": "1650000000 +0200"}).strip()
+
+    def folder(name, root):
+        return b"040000 tree " + root + b"\t" + name + b"\0"
+
+    def malformed(value, message, root=None):
+        root = root or changed
+        raw = (b"tree " + root + b"\nparent " + base + b"\nauthor " + value +
+               b"\ncommitter Bot <ci@example.org> 1 +0000\n\n" + message)
+        return git("hash-object", "--literally", "-w", "--stdin", "-t", "commit",
+                   data=raw).strip()
+
+    common = leaf(b"script", b"hi\n")
+    old = leaf(b"old", b"remove\n")
+    base = commit(tree(common, old))
+    extra = leaf(b"other", b"keep\n")
+    onto = commit(tree(common, old, extra), base)
+    raw = leaf(b"name-\xff", b"payload\0")
+    child = tree(raw, leaf(b"link", b"../script", b"120000"))
+    executable = leaf(b"script", b"hi\n", b"100755")
+    changed = tree(executable, folder(b"a", child), folder(b"b", child))
+    source = commit(changed, base, picked=True)
+    git("update-ref", "refs/heads/source", source)
+    git("update-ref", "refs/heads/main", onto)
+    git("reset", "--hard", "-q", onto)
+    git("tag", "-a", "-m", "release", "v", source)
+    tag = git("rev-parse", "refs/tags/v").strip()
+    edited = leaf(b"script", b"other\n")
+    rivals = [commit(tree(edited, old), base),
+              commit(tree(common, leaf(b"old", b"edited\n")), base),
+              commit(tree(common, old, leaf(b"a", b"file")), base)]
+    merge = commit(changed, source, onto)
+    empty_dir = commit(tree(folder(b"empty", tree())), base)
+    absent = b"1" * 40
+    for args in ((op, source, onto), (op, source, onto, dot, "extra"),
+                 ("check-" + op, source, onto, dot), ("shallow-" + op, source, onto, dot)):
+        assert not run(*args, failure=b"Check the operation")
+    for a, b in ((b"HEAD", onto), (source, b"0" * 40)):
+        assert not run(op, a, b, dot, failure=b"40 lowercase")
+    for a in (base, merge):
+        assert not run(op, a, onto, dot, failure=b"must have one parent")
+    for a, b in ((tag, onto), (source, tag)):
+        assert not run(op, a, b, dot, failure=b"invalid")
+    missing_tree = malformed(b"A <b> 1 +0000", b"missing", absent)
+    for a, b in ((source, absent), (absent, onto), (missing_tree, onto)):
+        assert not run(op, a, b, dot, failure=b"object is missing")
+    for a, b in ((empty_dir, onto), (source, empty_dir), (commit(changed, empty_dir), onto)):
+        assert not run(op, a, b, dot, failure=b"malformed")
+    for rival in rivals:
+        assert not run(op, source, rival, dot, status=2, stderr=b"The tree changes conflict.\n")
+    for bad, reason in ((malformed(b"Bad <> 1 +0000", b"message"), b"source author"),
+                        (malformed(b"A <b> 1 +0000", b""), b"message and size")):
+        for dest in (onto, source):
+            assert not run(op, bad, dest, dot, failure=reason)
+        assert not run(op, bad, rivals[0], dot, status=2, diagnostic=b"conflict")
+
+    def state():
+        return (git("show-ref", "--head"), (dot / "index").read_bytes(),
+                git("status", "--porcelain", "-z", dates={"GIT_OPTIONAL_LOCKS": "0"}),
+                sorted(git("cat-file", "--batch-all-objects",
+                           "--batch-check=%(objectname)").splitlines()))
+
+    def propose():
+        before = state()
+        assert not run(op, source, source, dot, status=3, diagnostic=b"unchanged")
+        result = run(op, source, onto, dot, stderr=b"")
+        assert result.startswith(b"PACK")
+        assert before == state()
+        return result
+
+    loose = propose()
+    git("repack", "-ad")
+    packed = propose()
+    objects = state()[-1]
+    git("cherry-pick", source)
+    picked = git("rev-parse", "HEAD").strip()
+    root = git("rev-parse", "HEAD^{tree}").strip()
+    assert picked not in objects
+    assert root == tree(executable, extra, folder(b"a", child), folder(b"b", child))
+    for pack in (loose, packed):
+        verify_snapshot_pack(pack, [picked, root, child], env)
+    assert not run(op, source, picked, dot, status=3, diagnostic=b"unchanged")
+    print("Verified independent changes against git cherry-pick before and after repacking")
+
+
 def exercise(directory, program):
     env = {
         "PATH": os.environ["PATH"],
@@ -300,6 +406,11 @@ def exercise(directory, program):
             assert b"unpack ok" in status
         print("Verified", *args, "(race)" if race else "")
         return request
+
+    repo = directory / "pick"
+    repo.mkdir()
+    git("init", "-q", "--object-format=sha1", "--initial-branch=main")
+    pick_commit(git, run, repo, env)
 
     repo = directory / "tar.git"
     repo.mkdir()
@@ -1688,6 +1799,13 @@ def make_trees(directory, git, run, local):
     path.write_bytes(b"".join(head + name for name in names))
     root = git("mktree", "--missing", "-z", data=b"".join(item + name for name in names)).strip()
     check_tree_pack(git, run(command, timeout=90), root)
+    # Both trees fit separately. The extra path costs one byte in the result.
+    base = git("commit-tree", git("mktree").strip(), data=b"base").strip()
+    source = git("commit-tree", root, "-p", base, data=b"full").strip()
+    extra = git("mktree", "--missing", "-z", data=item + b"z\0").strip()
+    onto = git("commit-tree", extra, "-p", base, data=b"extra").strip()
+    assert not run("pick-commit", source, onto, local, status=1, timeout=90,
+                   stderr=b"Cannot build the result tree.\n")
     with path.open("ab") as stream:
         stream.write(head + b"z\0")
     assert not run(command, status=1, stderr=invalid, timeout=60)

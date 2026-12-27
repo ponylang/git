@@ -11,6 +11,8 @@ Use apply-hunks to apply hunks to the original file in before.
 Use reverse-hunks with the patched file in after and the same hunks.
 Use merge-leaves to combine complete leaf lists relative to a common base.
 Use merge-modes to merge executable bits separately.
+Use pick-commit to apply independent changes to a different parent.
+It writes a pack with one commit and the result trees.
 Use merge-lines to combine changes in left and right relative to base.
 Use objects-pin to read several local objects with OpenRepository.read_objects.
 Compute an ID from raw bytes with ObjectId.from_body.
