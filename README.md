@@ -83,6 +83,19 @@ Empty directories have no index entries. Git can preserve their IDs through the 
 
 Run the [update example](examples/update/) with `staged-tree-id .git`. Reject arguments starting with `-pony` or `--pony` before launch. Require exit 0 and one 40-digit lowercase hexadecimal ID followed by a newline.
 
+#### Building the staged trees
+
+Use `git.OpenRepository.staged_tree(dir)` when you need the actual trees for a commit, comparison or pack. The method reads the index once. It returns a `StagedTree` or a `GitError`. The [staged tree ID rules](#computing-the-staged-tree-id) apply. A missing index gives one empty tree. The method leaves the index and object store unchanged.
+
+- `staged.root` is the root tree object. Pass `staged.root.id` to [CommitTree](#building-a-commit).
+- `staged.objects` contains the root and all nested trees. It contains one object per distinct tree ID in unspecified order. Two directories with identical contents share a tree. Both count toward the limit of 100,000 trees, which includes the root.
+
+Call `git.WritePack(staged.objects)` to [build a pack](#writing-a-pack-of-selected-objects) or `git.OpenRepository.from_objects(staged.objects)` to [assemble a repository](#assembling-a-repository-in-memory). The trees include names, modes and IDs. They omit file contents and submodule commits. Share them only with callers who can read the staged names and IDs.
+
+In the resulting repository, use `repo.diff_trees(None, staged.root.id)` to list the staged leaves as additions. The [comparison limits](#comparing-two-directories-by-tree-id) apply separately. A comparison counts directory entries and file entries on each visit, even for shared trees. To compare two staged results, combine their objects by ID before calling `from_objects`. It rejects duplicate IDs.
+
+On Unix, set `UPDATE` and `GIT_DIR` to absolute paths for the executable and Git directory. Run `"$UPDATE" staged-tree-pack "$GIT_DIR" >staged.pack` in a fresh private directory outside the worktree. Reject arguments starting with `-pony` or `--pony` before launch. Check the exit status and verify the pack before use. A failed write can truncate the output even at exit 0. The pack does not identify the root. A separate `staged-tree-id` command can read a changed index. Use one `StagedTree` when you need a matching ID and pack.
+
 #### Comparing staged changes
 
 Use `git.OpenRepository.diff_staged(dir, base)` to compare a commit with the saved index. Pass an `ObjectId` for a commit or an annotated tag that leads to a commit. Pass `None` to compare with an empty tree before the first commit. The reader skips refs and the working tree. A missing index means every base file appears as a deletion.
@@ -335,7 +348,7 @@ On Unix, use `"$UPDATE" peel-pin "$ID" "$GIT_DIR"` with the same precautions as 
 
 Call `git.CommitTree(tree, parents, author, message)` to create one [GitObject](#reading-an-object-by-id) of kind `CommitKind`. Supply the ID of the result tree. Use `[]` for a root or an array of parent IDs in the order you want. For a merge, compute the result tree first. This call records the parents and tree you supply. It does not merge files, write a ref or check the linked objects.
 
-For example, with a [CommitInfo](#inspecting-a-commit) named `tip`, call `git.CommitTree(tip.tree, [tip.id], author, message where committer = bot)` to record a child with the same tree. Use a `git.Signature` for each identity. The committer defaults to the author. If you [write a pack](#writing-a-pack-of-selected-objects), include any linked objects the recipient needs. A staged tree ID alone gives you no tree bytes.
+For example, with a [CommitInfo](#inspecting-a-commit) named `tip`, call `git.CommitTree(tip.tree, [tip.id], author, message where committer = bot)` to record a child with the same tree. Use a `git.Signature` for each identity. The committer defaults to the author. If you [write a pack](#writing-a-pack-of-selected-objects), include any linked objects the recipient needs. To include the [staged trees](#building-the-staged-trees), use `staged.root.id` for the commit and add `staged.objects` to the pack selection.
 
 The writer preserves the message bytes, including any final newline. It returns `InvalidRequest` for a zero ID, duplicate parents, more than 100,000 parents, an empty message, a NUL byte in the message or a commit body over 64 MiB. Git's `commit-tree` can drop duplicate parents, accept empty messages or recode invalid UTF-8. Loose objects and packs have separate size limits.
 
@@ -463,7 +476,7 @@ Both methods use the same [change format, order and traversal limits](#comparing
 
 The reader checks each supplied root, base first. An absent tree gives `MissingObject`. A commit, blob or tag gives `Unsupported`, even for a tag that points to a tree. A malformed tree or a directory entry (mode `40000`) that points to a non-tree object gives `InvalidData` when visited. Equal root IDs require one valid root. Equal subtrees can be absent. An empty result means the leaves match. Adding an empty directory can change the root ID without changing any leaves.
 
-Only `None` selects an empty side. Even Git's empty tree ID needs a stored tree. The reader also looks up an all-zero ID from a parsed entry. Include the result of `WriteTree` in the store before comparing it. Computing `staged_tree_id` leaves the store unchanged. Use [diff_staged](#comparing-staged-changes) if the staged tree has no stored object.
+Only `None` selects an empty side. Even Git's empty tree ID needs a stored tree. The reader also looks up an all-zero ID from a parsed entry. Include the result of `WriteTree` in the store before comparing it. Computing `staged_tree_id` leaves the store unchanged. Use [staged_tree](#building-the-staged-trees) to get the objects in memory. Use [diff_staged](#comparing-staged-changes) if the staged tree has no stored object.
 
 On Unix, run `build/release/update diff-trees "$BASE" "$TIP" .git >changes.bin` for a local repository. For a saved pack, set `UPDATE` to the absolute path of the executable. Put `objects.pack` in a fresh private directory and run `"$UPDATE" pack-diff-trees empty "$TIP" >changes.bin` there. Before launch, check that each operand is `empty` or a nonzero ID of 40 lowercase hexadecimal digits. Follow the [binary output precautions](#comparing-two-commits).
 

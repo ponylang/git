@@ -80,6 +80,23 @@ primitive OpenRepository
     """
     recover val _Local(dir).index_bytes(target) end
 
+  fun staged_tree(dir: FilePath): (StagedTree | GitError) =>
+    """
+    Build the root and all nested tree objects from the staging index.
+    Use the same rights, index rules and limits as staged_tree_id.
+    Count each directory toward the tree limit even when several
+    directories have identical contents. A missing index gives one
+    empty tree. A conflict between bodies with the same tree ID gives
+    InvalidData.
+
+    Read only the index. The named objects can be absent. This call
+    does not write any objects or change the index.
+    """
+    match \exhaustive\ _Local(dir).merged_index()
+    | let items: Array[IndexEntry] val => _StagedTree(items).build()
+    | let err: GitError => err
+    end
+
   fun staged_tree_id(dir: FilePath): (ObjectId | GitError) =>
     """
     Compute the tree ID for the staging index. Use the rights and

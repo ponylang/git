@@ -10,6 +10,7 @@ List all leaf paths with OpenRepository.leaves.
 Look up a path with OpenRepository.lookup_entry.
 List matching names with OpenRepository.matching_ids.
 Compute a tree ID with OpenRepository.staged_tree_id.
+Use staged-tree-pack to pack the trees from OpenRepository.staged_tree.
 Find commits that change a path with OpenRepository.path_history.
 Prepare a temporary branch deletion with Remote.delete_branch.
 Follow merge parents with OpenRepository.resolve_ancestor.
