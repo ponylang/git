@@ -43,6 +43,9 @@ class \nodoc\ iso _TestDiffLines is UnitTest
     h.assert_eq[USize](1, changes.size())
     _range(h, changes(0)?.before, 0, n, a)
     _range(h, changes(0)?.after, 0, m, b)
+    let counts = DiffLines.stats(a, b) as LineStats
+    h.assert_eq[USize](m, counts.insertions)
+    h.assert_eq[USize](n, counts.deletions)
 
   fun _range(h: TestHelper, r: LineRange, i: USize, n: USize, data: String) =>
     h.assert_eq[USize](i, r.offset)
@@ -88,6 +91,17 @@ class \nodoc\ iso _TestLineLimits is UnitTest
     _LineDiff(a + "s\n", longer where work = 4)?()?
     h.assert_error({()? => _LineDiff(a + "s\n", longer where work = 3)?()? })
 
+    let only = _LineDiff(pair, extra where edits = 2)?.stats()?
+    h.assert_eq[USize](3, only.insertions)
+    h.assert_eq[USize](0, only.deletions)
+    let swap = _LineDiff("a\n", "b\n" where edits = 2)?.stats()?
+    h.assert_eq[USize](1, swap.insertions)
+    h.assert_eq[USize](1, swap.deletions)
+    h.assert_error({()? => _LineDiff(a, "b\nc\n" where edits = 2)?.stats()? })
+    h.assert_error({()? => _LineDiff(pair, pair where checks = 1)?.stats()? })
+    h.assert_error({()? => _LineDiff(pair, pair where work = 3)?.stats()? })
+    _LineDiff(pair, pair where checks = 2, work = 4)?.stats()?
+
   fun _boundary(h: TestHelper, byte: U8, limit: USize) ? =>
     let over =
       String.from_array(recover val Array[U8].init(byte, limit + 1) end)
@@ -100,6 +114,16 @@ class \nodoc\ iso _TestLineLimits is UnitTest
     h.assert_true(DiffLines.unified(over, "") is InvalidData)
     h.assert_true(DiffLines.unified("", over) is InvalidData)
     h.assert_true(DiffLines.unified(over, over) is InvalidData)
+    let counts = DiffLines.stats(exact, "") as LineStats
+    let expected: USize = if byte == 10 then 100_000 else 1 end
+    let added = DiffLines.stats("", exact) as LineStats
+    h.assert_eq[USize](expected, added.insertions)
+    h.assert_eq[USize](0, added.deletions)
+    h.assert_eq[USize](expected, counts.deletions)
+    h.assert_eq[USize](0, counts.insertions)
+    h.assert_true(DiffLines.stats(over, "") is InvalidData)
+    h.assert_true(DiffLines.stats("", over) is InvalidData)
+    h.assert_true(DiffLines.stats(over, over) is InvalidData)
 
   fun _over(h: TestHelper, a: String, bytes: USize, lines: USize) =>
     h.assert_error({()? => _LineDiff(a, a, bytes, lines)?()? })
@@ -154,7 +178,11 @@ class \nodoc\ iso _TestLineMinimum is UnitTest
     end
     replay.append("".join(a.trim(x).values()))
     if replay != after then error end
-    if cost != ((a.size() + b.size()) - (2 * _lcs(a, b)?)) then error end
+    let kept = _lcs(a, b)?
+    if cost != ((a.size() + b.size()) - (2 * kept)) then error end
+    let counts = DiffLines.stats(before, after) as LineStats
+    if counts.insertions != (b.size() - kept) then error end
+    if counts.deletions != (a.size() - kept) then error end
 
   fun _gap(tokens: Array[String] val, start: USize, span: LineRange)
     : String ?

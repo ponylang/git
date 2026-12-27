@@ -1,5 +1,6 @@
 """
 Compare raw file bodies with DiffLines. Render hunks with DiffLines.unified.
+Use diff-stat to count insertions and deletions in before and after.
 Use similarity to score the file bodies in before and after.
 Use exact-renames to pair unique moves in a local comparison.
 Use match-renames to also pair ambiguous moves by basename and path order.
