@@ -844,6 +844,7 @@ def merge_bases(git, run, repo, env):
     tag = git("rev-parse", "saved").strip()
 
     def verify():
+        checked = set()
         for x, y in ((left, tag), (tag, left), (right, tag), (left, a),
                      (root, later), (a, b), (left, right), (later, left),
                      (later, orphan)):
@@ -855,9 +856,23 @@ def merge_bases(git, run, repo, env):
             actual = run("merge-bases", x, y, repo)
             assert sorted(actual.splitlines(keepends=True)) == expected, (x, y, actual)
 
+            for local, upstream in ((x, y), (y, x)):
+                if (local, upstream) in checked:
+                    continue
+                checked.add((local, upstream))
+                counts = git("rev-list", "--left-right", "--count",
+                             local + b"..." + upstream)
+                assert run("ahead-behind", local, upstream, repo) == counts.replace(b"\t", b" ")
+
     verify()
     git("repack", "-ad")
     verify()
+    for cmd in ("check-ahead-behind", "shallow-ahead-behind"):
+        assert not run(cmd, left, right, repo, failure=b"Check")
+    assert not run("ahead-behind", left, right, repo, "extra", failure=b"Check")
+    for x, y in ((left, b"0" * 40), (b"not-an-id", right)):
+        assert not run("ahead-behind", x, y, repo, failure=b"40 lowercase")
+    print("Verified ahead and behind counts against Git")
     for cmd in ("check-merge-bases", "shallow-merge-bases"):
         assert not run(cmd, left, right, repo, failure=b"Check")
     assert not run("merge-bases", left, right, repo, "extra", failure=b"Check")

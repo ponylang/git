@@ -130,6 +130,14 @@ The reader compares commit IDs after peeling tags. Equal commit IDs give one ID 
 
 On Unix, run `build/release/update merge-bases "$LEFT_ID" "$RIGHT_ID" .git` with full lowercase IDs. Reject arguments starting with `-pony` or `--pony` before launch. The example prints one ID per line. Check the exit status. A failed write can truncate the output even at exit 0. Use the library directly when you need the complete set.
 
+#### Counting commits ahead and behind
+
+Use `git.CompareHistory(local, upstream)` for two snapshots. For two local IDs, use `git.OpenRepository.compare_history(dir, local_id, upstream_id)`. Both return a `HistoryComparison` or a `GitError`. The [merge-base rules](#finding-merge-bases) apply to history, tags and read limits.
+
+The `ahead` field counts commits reachable only from the first commit. The `behind` field counts commits reachable only from the second. Each side includes its starting commit. Each commit counts at most once, even when several paths lead to it. The `bases` field contains all best common ancestors. For example, if each branch has one new commit since a shared base, the result has one commit ahead and one behind.
+
+On Unix, run `build/release/update ahead-behind "$LOCAL_ID" "$UPSTREAM_ID" .git` with full lowercase IDs. Reject arguments starting with `-pony` or `--pony` before launch. Require exit 0 and exactly two decimal counts separated by one space and followed by a newline. The first count is ahead. The second is behind.
+
 #### Checking local history
 
 Use `OpenRepository.includes(dir, "HEAD", proposal)` to check a saved commit ID against a local tip. Pass a commit `ObjectId` for `proposal`. The search follows every parent until it finds the commit or exhausts the available history. It checks the matching commit itself. A parent ID alone does not establish a match. The search can succeed without the trees. It returns `false` only after a complete search. If the search finishes without a match and any parent is missing, it returns `MissingObject`. Other read errors stop the search.

@@ -294,12 +294,15 @@ class \nodoc\ iso _TestIndexedTree is UnitTest
     let one = _store(dir, _Budget(where count = 1))?
     h.assert_true(one.includes(id, old) is InvalidData)
     let enough = _store(dir, _Budget(where count = 2))?
-    let bases = enough.merge_bases(old, id) as Array[ObjectId]
+    let counts = enough.compare_history(old, id) as HistoryComparison
+    let bases = counts.bases
+    h.assert_eq[USize](0, counts.ahead)
+    h.assert_eq[USize](1, counts.behind)
     h.assert_eq[USize](1, bases.size())
     h.assert_true(old == bases(0)?)
     _closed(h, dir)?
     let short_bases = _store(dir, _Budget(where count = 1))?
-    h.assert_true(short_bases.merge_bases(id, old) is InvalidData)
+    h.assert_true(short_bases.compare_history(id, old) is InvalidData)
     _closed(h, dir)?
     // Each root fits a one-object budget when read alone.
     let unrelated = _Fixture.commit(child, [], "unrelated")?
@@ -312,10 +315,13 @@ class \nodoc\ iso _TestIndexedTree is UnitTest
     _IndexFixture.write(dir, object_path, _Zlib.store(raw))?
     let other_id = ObjectId._create(unrelated.id)
     let roots = _store(dir, _Budget(where count = 2))?
-    let empty = roots.merge_bases(old, other_id) as Array[ObjectId]
+    let distinct = roots.compare_history(old, other_id) as HistoryComparison
+    let empty = distinct.bases
+    h.assert_eq[USize](1, distinct.ahead)
+    h.assert_eq[USize](1, distinct.behind)
     h.assert_eq[USize](0, empty.size())
     let single = _store(dir, _Budget(where count = 1))?
-    h.assert_true(single.merge_bases(old, other_id) is InvalidData)
+    h.assert_true(single.compare_history(old, other_id) is InvalidData)
     _closed(h, dir)?
     // The comparison also needs both loose trees.
     let four = _store(dir, _Budget(where count = 4))?

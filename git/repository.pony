@@ -127,7 +127,20 @@ primitive OpenRepository
     Follow stored parents regardless of shallow markers, replacement
     refs or grafts. The reader needs no trees or file contents.
     """
-    recover val _Local(dir).merge_bases(left, right) end
+    match \exhaustive\ compare_history(dir, left, right)
+    | let result: HistoryComparison => result.bases
+    | let err: GitError => err
+    end
+
+  fun compare_history(dir: FilePath, local: ObjectId, upstream: ObjectId)
+    : (HistoryComparison | GitError)
+  =>
+    """
+    Count how many commits local is ahead of and behind upstream.
+    Return the merge bases too. Use the same stable Git directory,
+    rights, tag handling and history limits as merge_bases.
+    """
+    _Local(dir).compare_history(local, upstream)
 
   fun includes(
     dir: FilePath,
@@ -319,11 +332,11 @@ class _Local
     | let err: GitError => err
     end
 
-  fun ref merge_bases(left: ObjectId, right: ObjectId)
-    : (Array[ObjectId] | GitError)
+  fun ref compare_history(left: ObjectId, right: ObjectId)
+    : (HistoryComparison | GitError)
   =>
     match \exhaustive\ _indexed(left)
-    | (_, let store: _IndexedStore) => store.merge_bases(left, right)
+    | (_, let store: _IndexedStore) => store.compare_history(left, right)
     | let err: GitError => err
     end
 

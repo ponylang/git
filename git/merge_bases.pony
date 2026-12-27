@@ -19,11 +19,12 @@ primitive MergeBases
     allows 100,000 commits and 500,000 parent links. Exceeding a limit
     gives InvalidData.
     """
-    recover val
-      _MergeBases(left._store(), right._store())(left.commit, right.commit)
+    match \exhaustive\ CompareHistory(left, right)
+    | let result: HistoryComparison => result.bases
+    | let err: GitError => err
     end
 
-class _MergeBases
+class _HistoryWalk
   let _left: (_Objects | _IndexedStore)
   let _right: (_Objects | _IndexedStore)
   let _commits: USize
@@ -45,20 +46,24 @@ class _MergeBases
     _links = links
 
   fun ref apply(left: ObjectId, right: ObjectId)
-    : (Array[ObjectId] | GitError)
+    : (HistoryComparison | GitError)
   =>
     try
       if left == right then
         _commit(_left, left._raw()?)?
-        return [left]
+        return HistoryComparison._create(0, 0, recover val [left] end)
       end
       _walk(_left, left._raw()?, _ancestors, false)?
-      _walk(_right, right._raw()?, Set[String], true)?
-      let bases = Array[ObjectId]
+      let upstream = Set[String]
+      _walk(_right, right._raw()?, upstream, true)?
+      let bases = recover iso Array[ObjectId] end
       for id in _common.values() do
         if not _older.contains(id) then bases.push(ObjectId._create(id)) end
       end
-      bases
+      // Older common ancestors also contribute to the intersection.
+      let shared = _common.size()
+      HistoryComparison._create(
+        _ancestors.size() - shared, upstream.size() - shared, consume bases)
     else
       _failure
     end
