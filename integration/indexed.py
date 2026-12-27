@@ -2,6 +2,9 @@
 
 from contextlib import contextmanager
 from hashlib import sha1
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import re
 import struct
 import sys
 import subprocess
@@ -319,6 +322,25 @@ def check_empty_result(repo, env, data, index, accepted):
         path.unlink()
 
 
+def verify_selection(run, cwd, env, ids):
+    source = cwd / "objects.pack"
+    original = source.read_bytes()
+    data = run("select-pack", *ids, cwd=cwd)
+    assert source.read_bytes() == original
+    assert data[:12] == b"PACK" + word(2) + word(len(ids))
+    with TemporaryDirectory() as tmp:
+        path = Path(tmp) / "selected.pack"
+        path.write_bytes(data)
+        subprocess.check_output(["git", "index-pack", path], cwd=tmp, env=env, timeout=15)
+        report = subprocess.check_output(
+            ["git", "verify-pack", "-v", "selected.idx"],
+            cwd=tmp, env=env, timeout=15)
+        rows = [line.split() for line in report.splitlines()]
+        objects = [row for row in rows if row and re.fullmatch(rb"[0-9a-f]{40}", row[0])]
+        assert all(len(row) == 5 for row in objects), report
+        assert [row[0] for row in sorted(objects, key=lambda r: int(r[4]))] == list(ids)
+
+
 def check_deltas(repo, env):
     # A forward REF delta points to an OFS delta with a two-byte distance.
     base = bytes(range(160))
@@ -338,6 +360,7 @@ def check_deltas(repo, env):
     data, index = pack(rows)
     repo.select(b"100644 a\0" + blob(final))
     path = generated_index(repo, env, data, index)
+    verify_selection(repo.run, repo.path, env, [blob(final).hex().encode()])
     idx = path.with_suffix(".idx")
     repo.check(final)
     repo.file(final)

@@ -11,6 +11,13 @@ actor Main
       let command = if check then args(1)?.trim(6) else args(1)? end
       let shallow = command.at("shallow-")
       let op = if shallow then command.trim(8) else command end
+      if op == "select-pack" then
+        if (args(1)? != op) or (args.size() < 3) or (args.size() > 100_002) then
+          error
+        end
+        _select_pack(env)
+        return
+      end
       if op == "index-pack" then
         if (args(1)? != op) or (args.size() != 2) then error end
         _index_pack(env)
@@ -718,6 +725,39 @@ actor Main
       end
     else
       env.err.print("Check the operation, ref, path and input files.")
+      env.exitcode(1)
+    end
+
+  fun _select_pack(env: Env) =>
+    let ids = Array[git.ObjectId](env.args.size() - 2)
+    for (i, text) in env.args.pairs() do
+      if i < 2 then continue end
+      try ids.push(git.ObjectId.from_hex(text)?)
+      else
+        _invalid_id(env, "Each object ID")
+        return
+      end
+    end
+    let source =
+      match \exhaustive\ _pack_repository(env)
+      | let repo: git.Repository => repo
+      | let err: git.GitError => return _fail(env, err)
+      | None => return
+      end
+    let objects = Array[git.GitObject](ids.size())
+    for id in ids.values() do
+      match \exhaustive\ source.read_object(id)
+      | let obj: git.GitObject => objects.push(obj)
+      | let err: git.GitError => return _fail(env, err)
+      end
+    end
+    match \exhaustive\ git.WritePack(objects)
+    | let pack: String => env.out.write(pack)
+    | git.InvalidRequest =>
+      env.err.print("Supply distinct object IDs.")
+      env.exitcode(1)
+    | git.InvalidData =>
+      env.err.print("The selected objects exceed a pack limit.")
       env.exitcode(1)
     end
 

@@ -132,10 +132,14 @@ class val _Pending
     base = key
     code = data
 
-primitive _ByteLimits
+primitive _ObjectLimits
   fun decoded(): USize => 134_217_728
 
   fun encoded(): USize => 67_108_864
+
+  fun objects(): USize => 100_000
+
+  fun blocks(): USize => 200_000
 
 class _Budget
   embed streams: _Inflate
@@ -144,10 +148,10 @@ class _Budget
   var objects: USize
 
   new create(
-    bytes: USize = _ByteLimits.decoded(),
-    compressed: USize = _ByteLimits.encoded(),
-    count: USize = 100_000,
-    blocks: USize = 200_000)
+    bytes: USize = _ObjectLimits.decoded(),
+    compressed: USize = _ObjectLimits.encoded(),
+    count: USize = _ObjectLimits.objects(),
+    blocks: USize = _ObjectLimits.blocks())
   =>
     streams = _Inflate(blocks)
     encoded = compressed
@@ -273,8 +277,18 @@ primitive _WritePack
     max_end: USize = -1)
     : USize ?
   =>
-    var n = obj.body.size()
-    var b = (obj.kind << 4) or (n.u8() and 15)
+    record(out, encoder, obj.kind, obj.body, max_end)?
+
+  fun record(
+    out: String ref,
+    encoder: _Deflate,
+    kind: U8,
+    body: String,
+    max_end: USize)
+    : USize ?
+  =>
+    var n = body.size()
+    var b = (kind << 4) or (n.u8() and 15)
     n = n >> 4
     while n > 0 do
       out.push(b or 128)
@@ -282,4 +296,4 @@ primitive _WritePack
       n = n >> 7
     end
     out.push(b)
-    encoder.append(out, obj.body, max_end)?
+    encoder.append(out, body, max_end)?

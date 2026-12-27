@@ -239,6 +239,16 @@ Call `repo.object_ids()` to list every nonzero ID in the store in ascending hexa
 
 To inspect one object, put `objects.pack` in the private directory. Run `"$UPDATE" pack-object "$ID" >object.bin` with the [same precautions and output format](#reading-an-object-by-id) as `object-pin`.
 
+#### Writing a pack of selected objects
+
+Call `git.WritePack(objects)` with an array of [GitObject](#reading-an-object-by-id) values to keep only the objects you choose. For example, a build can save two blobs for an offline comparison. The writer preserves order and writes a full record for each object. An empty array gives a 32-byte pack.
+
+The result is a binary `String`, `InvalidRequest` for repeated IDs or more than 100,000 objects, or `InvalidData` for a size or block limit. The [pack limits](#limits) apply. Compression runs synchronously. A selection can produce a larger pack than the original because the writer does not use deltas.
+
+The writer copies raw bodies without parsing them or following links. Use [ReadPack.repository](#reading-several-objects-from-a-saved-pack) to reopen the pack. Selecting a commit and its root tree can let you open a snapshot even when a later file lookup gives `MissingObject`. Keep this pack separate from the [refresh cache](#refreshing-one-saved-pack). Share the new pack only with callers who can read every selected object.
+
+On Unix, put `objects.pack` in a private directory. Run `"$UPDATE" select-pack "$ID1" "$ID2" >selected.pack` with one or more distinct full lowercase IDs. Use a fresh output file. Redirecting to `objects.pack` would truncate the input. Validate each ID before launch so the runtime cannot consume an argument as an option. Check for exit 0. Reopen the result and compare its IDs with the requested selection. A failed write can truncate output even at exit 0.
+
 #### Parsing one object
 
 Call `item.parse()` on a [GitObject](#reading-an-object-by-id) to inspect the body you already have. The call needs no access to the repository. For example, you can read the tree ID from a commit even when the tree is missing.
