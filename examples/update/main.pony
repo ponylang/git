@@ -74,7 +74,7 @@ actor Main
         return
       end
       if (op == "diff-lines") or (op == "diff-hunks") or
-        (op == "diff-stat") or (op == "similarity")
+        (op == "diff-stat") or (op == "diff-check") or (op == "similarity")
       then
         _compare_files(env, op)
         return
@@ -1192,6 +1192,25 @@ actor Main
       end
       let before = ReadInput(env, "before", 16_777_216)?
       let after = ReadInput(env, "after", 16_777_216)?
+      if op == "diff-check" then
+        match \exhaustive\ git.DiffLines.check(before, after)
+        | let issues: Array[git.LineIssue] val =>
+          let out = recover iso String end
+          for issue in issues.values() do
+            out.append(issue.offset.string())
+            if issue.trailing_whitespace then out.append(" trailing") end
+            if issue.space_before_tab then out.append(" indent") end
+            if issue.conflict_marker then out.append(" marker") end
+            if issue.new_blank_at_end then out.append(" blank") end
+            out.push(10)
+          end
+          env.out.write(consume out)
+        | git.InvalidData =>
+          env.err.print("Line comparison exceeded a limit.")
+          env.exitcode(1)
+        end
+        return
+      end
       if op == "similarity" then
         match \exhaustive\ git.BlobSimilarity(before, after)
         | let score: git.SimilarityScore =>

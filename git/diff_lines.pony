@@ -60,6 +60,28 @@ primitive DiffLines
     """
     try _LineDiff(before, after)?()? else InvalidData end
 
+  fun check(before: String, after: String)
+    : (Array[LineIssue] val | InvalidData)
+  =>
+    """
+    Report whitespace and conflict markers in file order. Use the line
+    alignment and limits of apply. Check inserted lines for trailing
+    spaces, tabs and CR, including CR in CRLF. Check indentation for a
+    space before a tab in the initial run of spaces and tabs on a
+    nonblank line.
+
+    Check only the start of an inserted line for conflict markers.
+    Flag seven identical < or > bytes followed by a space. Flag seven
+    identical = or | bytes followed by space, tab, CR or the end of
+    the line.
+
+    If the number of trailing blank lines grows, flag the first line
+    of that run even if unchanged. A blank line contains only spaces,
+    tabs or CR, or no content before LF. Use these fixed rules for
+    all files. Ignore Git configuration and attributes.
+    """
+    try _LineDiff(before, after)?.check()? else InvalidData end
+
   fun stats(before: String, after: String): (LineStats | InvalidData) =>
     """
     Count inserted and deleted lines using the rules and limits of apply.
@@ -171,6 +193,10 @@ class _LineDiff
       error
     end
     (first, n, m)
+
+  fun ref check(): Array[LineIssue] val ? =>
+    let changes = apply()?
+    _CheckLines(_a, _b, changes)?
 
   fun ref stats(): LineStats ? =>
     (let first, let n, let m) = _bounds()?

@@ -730,6 +730,22 @@ The [line comparison rules and limits](#comparing-lines) apply. The search count
 
 Save the two bodies as `before` and `after` in a private directory. Run the [update example](examples/update/) with `diff-stat` and check the exit status. Require one complete line with two decimal counts separated by a tab, insertions first. Check for the final newline. A failed write can truncate the output even at exit 0.
 
+#### Checking line changes
+
+Use `git.DiffLines.check(before, after)` to check a proposed change in CI. The result is an immutable array of `LineIssue` values or `InvalidData`. The [line comparison rules and limits](#comparing-lines) apply. Each affected line appears once in file order. Its `offset` counts the lines before it in `after`. A line can have several findings. The result retains no file contents.
+
+Three checks apply to inserted lines only.
+
+- `trailing_whitespace` flags a space, tab or CR immediately before LF or the end of the file. This includes the CR in CRLF.
+- `space_before_tab` flags a space before a tab in the initial run of spaces and tabs on a nonblank line.
+- `conflict_marker` checks the start of the line. It flags seven identical `<` or `>` bytes followed by a space. It also flags seven identical `=` or `|` bytes followed by a space, tab, CR or the end of the line.
+
+The fourth check compares the number of trailing blank lines. A blank line has no content or contains only spaces, tabs and CR before its optional LF. If the count grows, `new_blank_at_end` flags the first line of the trailing run. This can be an unchanged line. For example, deleting the last line of `one\n\ntwo\n` exposes the blank line at offset 1.
+
+The rules apply to all bytes, including NUL. They ignore Git configuration and attributes. Results can differ from `git diff --check` for binary data, files containing only blank lines, unlabeled conflict markers or different alignments.
+
+Save the inputs as `before` and `after` in a private directory. Run the [update example](examples/update/) with `diff-check`. Each output line gives the offset followed by the applicable words `trailing`, `indent`, `marker` and `blank` in that order, separated by spaces. Exit 0 means the check ran, even when it found issues. A failed write can truncate the output. Use the library for a CI decision.
+
 #### Rendering unified diff hunks
 
 Use `git.DiffLines.unified(old, fresh)` to show edits with three unchanged lines on each side where available. To show only the edits, use `git.DiffLines.unified(old, fresh where context = 0)`. The method joins hunks when the context overlaps or touches. It uses the [same comparison and limits](#comparing-lines) and holds the output in memory.
