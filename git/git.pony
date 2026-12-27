@@ -1,4 +1,5 @@
 """
+Compare raw file bodies with DiffLines.
 Compute an ID from raw bytes with ObjectId.from_body.
 Set or clear the executable bit on a file with Put.with_executable.
 Use Remote.head_target to read the advertised name of HEAD.

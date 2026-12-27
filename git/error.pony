@@ -19,13 +19,13 @@ type GitError is
 
 primitive InvalidData
   """
-  The Git data is malformed or exceeds a decoding limit.
+  The data is malformed or exceeds a processing limit.
   """
   fun string(): String =>
     """
     A diagnostic without server data.
     """
-    "The Git data is malformed or exceeds a decoding limit."
+    "The data is malformed or exceeds a processing limit."
 
 primitive InvalidRequest
   """

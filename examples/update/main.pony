@@ -15,6 +15,10 @@ actor Main
         _hash_object(env)?
         return
       end
+      if op == "diff-lines" then
+        _diff_lines(env)
+        return
+      end
       let name =
         match op
         | "want-all" | "bundle" | "want-refresh" | "remote-head" => ""
@@ -685,6 +689,36 @@ actor Main
         return
       end
     env.out.print(git.ObjectId.from_body(kind, body)?.hex)
+
+  fun _diff_lines(env: Env) =>
+    try
+      if (env.args(1)? != "diff-lines") or (env.args.size() != 2) then
+        env.err.print("Use diff-lines with no arguments.")
+        env.exitcode(1)
+        return
+      end
+      let before = ReadInput(env, "before", 16_777_216)?
+      let after = ReadInput(env, "after", 16_777_216)?
+      match \exhaustive\ git.DiffLines(before, after)
+      | git.InvalidData =>
+        env.err.print("Line comparison exceeded a limit.")
+        env.exitcode(1)
+      | let changes: Array[git.LineChange] val =>
+        let output = recover iso String end
+        for change in changes.values() do
+          let a = change.before
+          let b = change.after
+          output .> append(a.offset.string()) .> push(' ')
+            .> append(a.count.string()) .> push(' ')
+            .> append(b.offset.string()) .> push(' ')
+            .> append(b.count.string()) .> push(10)
+        end
+        env.out.write(consume output)
+      end
+    else
+      env.err.print("Cannot read before or after. The limit is 16 MiB each.")
+      env.exitcode(1)
+    end
 
   fun _invalid_limit(env: Env) =>
     env.err.print("Use a limit from 1 to 1000 in decimal without leading zeros.")
