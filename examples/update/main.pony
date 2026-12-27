@@ -50,6 +50,11 @@ actor Main
         _decode_loose(env)
         return
       end
+      if op == "merge-leaves" then
+        if (args(1)? != op) or (args.size() != 2) then error end
+        _merge_leaves(env)
+        return
+      end
       if op == "merge-lines" then
         if (args(1)? != op) or (args.size() != 2) then
           env.err.print("Use merge-lines with no arguments.")
@@ -1411,6 +1416,48 @@ actor Main
     let stop = data.find("\x00", (pos + 48).isize())?.usize()
     (mode, id, data.trim(pos + 48, stop), stop + 1)
 
+  fun _parse_leaves(data: String): (Array[git.TreeLeaf] | None) ? =>
+    let leaves = Array[git.TreeLeaf]
+    var pos: USize = 0
+    while pos < data.size() do
+      if leaves.size() >= 100_000 then return None end
+      (let mode, let id, let path, let after) = _tree_record(data, pos)?
+      leaves.push(git.TreeLeaf(path, id, mode)?)
+      pos = after
+    end
+    leaves
+
+  fun _merge_leaves(env: Env) =>
+    let inputs = Array[Array[git.TreeLeaf]]
+    for name in ["base.leaves"; "left.leaves"; "right.leaves"].values() do
+      let data =
+        try ReadInput(env, name, 25_165_824)?
+        else
+          env.err.print("Cannot read " + name + ". The limit is 24 MiB.")
+          env.exitcode(1)
+          return
+        end
+      try
+        inputs.push(_parse_leaves(data)? as Array[git.TreeLeaf])
+      else
+        env.err.print("Invalid leaf listing in " + name + ".")
+        env.exitcode(1)
+        return
+      end
+    end
+    try
+      match \exhaustive\ git.MergeLeaves(inputs(0)?, inputs(1)?, inputs(2)?)
+      | let result: Array[git.TreeLeaf] val => _leaves(env, result)
+      | let conflict: git.PathConflict =>
+        env.err.print(conflict.string())
+        env.exitcode(2)
+      | git.InvalidRequest => error
+      end
+    else
+      env.err.print("Invalid leaf listing.")
+      env.exitcode(1)
+    end
+
   fun _from_paths(env: Env, index: Bool) =>
     let data =
       try ReadInput(env, "tree.paths", 25_165_824)?
@@ -1419,19 +1466,15 @@ actor Main
         env.exitcode(1)
         return
       end
-    let leaves = Array[git.TreeLeaf]
-    var pos: USize = 0
     try
-      while pos < data.size() do
-        if leaves.size() >= 100_000 then
+      let leaves =
+        match _parse_leaves(data)?
+        | let items: Array[git.TreeLeaf] => items
+        else
           env.err.print("Supply at most 100,000 leaves.")
           env.exitcode(1)
           return
         end
-        (let mode, let id, let path, let after) = _tree_record(data, pos)?
-        leaves.push(git.TreeLeaf(path, id, mode)?)
-        pos = after
-      end
       if index then
         env.out.write(git.WriteIndex.from_paths(leaves) as String)
       else
