@@ -939,6 +939,7 @@ def exercise(directory, program):
     assert not run("remote-head", "extra", failure=b"Check")
     make_tree(directory, git, run)
     make_trees(directory, git, run)
+    make_index(directory, git, run)
     object_ids = entries(git, run, repo)
     hash_object(directory, git, run, object_ids)
     loose_objects(directory, git, run, object_ids)
@@ -1726,6 +1727,56 @@ def diff_fields(raw):
     return expected
 
 
+def git_index(git, scratch, manifest):
+    target = Path(scratch) / "expected.index"
+    assert not target.exists()
+    git("update-index", "-z", "--index-info", data=manifest,
+        dates={"GIT_INDEX_FILE": str(target), "GIT_INDEX_VERSION": "2"})
+    return target.read_bytes()
+
+
+def make_index(directory, git, run):
+    work = directory / "manifest-index"
+    work.mkdir()
+    path = work / "tree.paths"
+    unreadable = b"Cannot read tree.paths. The limit is 24 MiB.\n"
+    invalid = b"Invalid tree paths. Check paths, modes, IDs and limits.\n"
+    for args in (("check-make-index",), ("shallow-make-index",), ("make-index", "extra")):
+        assert not run(*args, cwd=work, failure=b"Check the operation")
+
+    def encode(**kwargs):
+        return run("make-index", cwd=work, timeout=90, **kwargs)
+
+    assert not encode(status=1, stderr=unreadable)
+    path.write_bytes(b"")
+    header = b"DIRC\0\0\0\2\0\0\0\0"
+    assert encode() == header + hashlib.sha1(header).digest()
+    head = b"100644 " + b"1" * 40 + b"\t"
+    first = head + b"private\0"
+    for tail in (head + b"private.\0" + head + b"private/file\0", first, head + b"unfinished",
+                 head + b"../bad\0", head.replace(b"100644", b"040000") + b"a\0",
+                 head.replace(b"1" * 40, b"0" * 40) + b"a\0"):
+        path.write_bytes(first + tail)
+        assert not encode(status=1, stderr=invalid)
+    path.write_bytes(b"".join(head + b"%06d\0" % i for i in range(100_001)))
+    assert not encode(status=1, stderr=b"Supply at most 100,000 leaves.\n")
+    with path.open("wb") as stream:
+        stream.truncate(24 * 1024 * 1024 + 1)
+    assert not encode(status=1, stderr=unreadable)
+
+    # Header and checksum plus 4,032 padded records of 4,160 bytes
+    # and one of 4,064 bytes fill the index exactly.
+    manifest = b"".join(head + b"%04d" % i + b"x" * 4092 + b"\0" for i in range(4032))
+    manifest += head + b"z" * 4001 + b"\0"
+    path.write_bytes(manifest)
+    expected = git_index(git, work, manifest)
+    assert len(expected) == 16 * 1024 * 1024
+    assert encode() == expected
+    path.write_bytes(manifest[:-1] + b"z\0")
+    assert not encode(status=1, stderr=invalid)
+    print("Verified the manifest index size limit and compared index bytes with Git")
+
+
 def build_index(git, run, repo, env, tip, tag, tree):
     dot = repo / ".git"
     prior = (dot / "index").read_bytes()
@@ -1748,13 +1799,20 @@ def build_index(git, run, repo, env, tip, tag, tree):
     assert run("build-index-pin", tip, dot) == data
     (dot / "index").write_bytes(prior)
     expected = bytearray()
+    records = []
     for line in git("ls-tree", "-rz", tip).split(b"\0")[:-1]:
         info, path = line.split(b"\t", 1)
         mode, _, oid = info.split()
+        records.append(mode + b" " + oid + b"\t" + path + b"\0")
         expected.extend(mode + b" " + oid + b" 0\t" + path + b"\0")
     with tempfile.TemporaryDirectory(dir=repo.parent) as tmp:
         path = Path(tmp) / "index"
-        path.write_bytes(data)
+        manifest = b"".join(reversed(records))
+        (Path(tmp) / "tree.paths").write_bytes(manifest)
+        fresh = run("make-index", cwd=tmp)
+        assert fresh == data == git_index(git, tmp, b"".join(records))
+        assert (dot / "index").read_bytes() == prior
+        path.write_bytes(fresh)
         assert run("index", tmp) == expected
         assert run("staged-tree-id", tmp) == tree + b"\n"
         def scratch(*args):
