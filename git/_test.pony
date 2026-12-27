@@ -43,6 +43,7 @@ actor \nodoc\ Main is TestList
     test(_TestAtomicStatus)
     test(_TestObjectId)
     test(_TestHistory)
+    test(_TestMergeBases)
     test(_TestCommitInfo)
     test(_TestCommitHeaders)
     test(_TestAdditions)

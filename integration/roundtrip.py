@@ -802,6 +802,11 @@ def exercise(directory, program):
     if sys.platform == "linux":
         selection_limit(directory, git, run, repo)
 
+    repo = directory / "bases.git"
+    repo.mkdir()
+    git("init", "-q", "--bare", "--object-format=sha1", "--initial-branch=main")
+    merge_bases(git, run, repo, env)
+
     repo = directory / "release.git"
     repo.mkdir()
     git("init", "-q", "--bare", "--object-format=sha1", "--initial-branch=main")
@@ -811,6 +816,54 @@ def exercise(directory, program):
     repo.mkdir()
     git("init", "-q", "--bare", "--object-format=sha1", "--initial-branch=main")
     atomic_tags(directory, git, run, advertise, fetch)
+
+
+def merge_bases(git, run, repo, env):
+    tree = git("mktree").strip()
+
+    def commit(label, *parents, timestamp=1700000000):
+        args = [arg for parent in parents for arg in ("-p", parent)]
+        dates = dict(env, GIT_COMMITTER_DATE=f"{timestamp} +0000")
+        return subprocess.check_output(
+            ["git", "commit-tree", tree, *args], input=label, cwd=repo,
+            env=dates, timeout=15).strip()
+
+    # The newest timestamp belongs to the oldest common ancestor.
+    root = commit(b"root", timestamp=1700000040)
+    a = commit(b"a", root, timestamp=1700000030)
+    b = commit(b"b", root, timestamp=1700000020)
+    c = commit(b"c", root, timestamp=1700000010)
+    intermediate = commit(b"intermediate", b)
+    left = commit(b"left", a, intermediate, c)
+    right = commit(b"right", c, a, b)
+    later = commit(b"later", left, right)
+    orphan = commit(b"orphan")
+    git("update-ref", "refs/heads/main", later)
+    git("update-ref", "refs/heads/other", orphan)
+    git("tag", "-a", "saved", "-m", "saved", right)
+    tag = git("rev-parse", "saved").strip()
+
+    def verify():
+        for x, y in ((left, tag), (tag, left), (right, tag), (left, a),
+                     (root, later), (a, b), (left, right), (later, left),
+                     (later, orphan)):
+            reference = subprocess.run(
+                ["git", "merge-base", "--all", x, y], cwd=repo, env=env,
+                capture_output=True, timeout=15)
+            assert reference.returncode == (1 if y == orphan else 0)
+            expected = sorted(reference.stdout.splitlines(keepends=True))
+            actual = run("merge-bases", x, y, repo)
+            assert sorted(actual.splitlines(keepends=True)) == expected, (x, y, actual)
+
+    verify()
+    git("repack", "-ad")
+    verify()
+    for cmd in ("check-merge-bases", "shallow-merge-bases"):
+        assert not run(cmd, left, right, repo, failure=b"Check")
+    assert not run("merge-bases", left, right, repo, "extra", failure=b"Check")
+    for x, y in ((left, b"0" * 40), (b"not-an-id", right)):
+        assert not run("merge-bases", x, y, repo, failure=b"40 lowercase")
+    print("Verified all best common ancestors against Git")
 
 
 def selection_limit(directory, git, run, repo):

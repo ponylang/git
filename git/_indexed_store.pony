@@ -158,6 +158,29 @@ class _IndexedStore
     if result isnt None then return result end
     plan.write(destination)
 
+  fun ref merge_bases(left: ObjectId, right: ObjectId)
+    : (Array[ObjectId] | GitError)
+  =>
+    let result =
+      match \exhaustive\ _prepare(_Index.limit())
+      | None => _bases(left, right)
+      | let err: GitError => err
+      end
+    _close()
+    result
+
+  fun ref _bases(left: ObjectId, right: ObjectId)
+    : (Array[ObjectId] | GitError)
+  =>
+    match \exhaustive\ _Read.commit_target(left, this, true)
+    | (let a: ObjectId, _) =>
+      match \exhaustive\ _Read.commit_target(right, this, true)
+      | (let b: ObjectId, _) => _MergeBases(this, this)(a, b)
+      | let err: GitError => err
+      end
+    | let err: GitError => err
+    end
+
   fun ref includes(id: ObjectId, ancestor: ObjectId): (Bool | GitError) =>
     let result =
       match \exhaustive\ _prepare(_Index.limit())

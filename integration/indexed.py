@@ -168,6 +168,8 @@ def check_index(repo, env):
     assert not repo.run("local-info-pin", commit.hex(), repo.path, failure=UNSUPPORTED)
     assert not repo.run("diff-pins", commit.hex(), commit.hex(), repo.path,
                         failure=UNSUPPORTED)
+    assert not repo.run("merge-bases", commit.hex(), commit.hex(), repo.path,
+                        failure=UNSUPPORTED)
     large = change(index, offsets, word(1 << 31))
     idx.write_bytes(signed(large[:-40] + struct.pack(">Q", 1 << 31) + large[-40:]))
     repo.check(failure=UNSUPPORTED)
@@ -536,6 +538,21 @@ def check_history(repo, env):
     for a, b in ((root, bytes(20)), (bytes(20), tip)):
         assert not diff(a, b, failure=b"40 lowercase")
 
+    def bases(x, y, **kwargs):
+        return repo.run("merge-bases", x.hex(), y.hex(), repo.path, **kwargs)
+
+    assert bases(root, no_tree) == root.hex().encode() + b"\n"
+    assert bases(tip, tip) == tip.hex().encode() + b"\n"
+    zero_tree = commit(bytes(20))
+    assert not bases(zero_tree, zero_tree, failure=BAD)
+    short = repo.loose(b"commit", b"tree " + absent + b"\nparent bad\n\n")
+    for bad, reason in ((missing, MISSING), (invalid, BAD), (tip, MISSING),
+                        (short, BAD), (commit(tree, invalid), BAD),
+                        (commit(tree, tree), BAD), (commit(tree, bytes(20)), BAD)):
+        assert not bases(root, bad, failure=reason)
+        assert not bases(bad, root, failure=reason)
+    with as_link(repo.path):
+        assert not bases(root, no_tree, failure=IO)
     for oid, failure in ((no_tree, MISSING), (commit(tree, no_tree), MISSING),
                          (commit(tree, missing, root), MISSING), (invalid, BAD),
                          (commit(tree, tree), BAD)):
@@ -561,6 +578,7 @@ def check_history(repo, env):
     idx.write_bytes(signed(change(data, 1052, bytes([data[1052] ^ 1]))))
     assert not diff(root, tip, failure=BAD)
     assert not diff(tip, root, failure=BAD)
+    assert not bases(root, no_tree, failure=BAD)
     assert not repo.run("includes-pin", tip.hex(), repo.path, root.hex(), failure=BAD)
     assert not repo.run("added-pin", tip.hex(), repo.path, "dir=", failure=BAD)
 

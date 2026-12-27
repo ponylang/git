@@ -1,4 +1,5 @@
 """
+Find all best common ancestors with OpenRepository.merge_bases.
 Compare two IDs with OpenRepository.diff.
 Read commit metadata and parent IDs with OpenRepository.info.
 Read a local file with OpenRepository.file and a ref or an object ID.

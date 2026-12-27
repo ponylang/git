@@ -150,6 +150,7 @@ class \nodoc\ iso _TestIndexedAccess is UnitTest
         h.assert_true(OpenRepository.file(dir, id, "a") is ReadFailed)
         h.assert_true(OpenRepository.includes(dir, id, id) is ReadFailed)
         h.assert_true(OpenRepository.diff(dir, id, id) is ReadFailed)
+        h.assert_true(OpenRepository.merge_bases(dir, id, id) is ReadFailed)
         h.assert_true(OpenRepository.additions(dir, "HEAD") is ReadFailed)
         let out = temp.join("never")?
         let result = OpenRepository.export_directory(dir, id, "a", out)
@@ -292,6 +293,30 @@ class \nodoc\ iso _TestIndexedTree is UnitTest
     h.assert_true(two.includes(id, old) as Bool)
     let one = _store(dir, _Budget(where count = 1))?
     h.assert_true(one.includes(id, old) is InvalidData)
+    let enough = _store(dir, _Budget(where count = 2))?
+    let bases = enough.merge_bases(old, id) as Array[ObjectId]
+    h.assert_eq[USize](1, bases.size())
+    h.assert_true(old == bases(0)?)
+    _closed(h, dir)?
+    let short_bases = _store(dir, _Budget(where count = 1))?
+    h.assert_true(short_bases.merge_bases(id, old) is InvalidData)
+    _closed(h, dir)?
+    // Each root fits a one-object budget when read alone.
+    let unrelated = _Fixture.commit(child, [], "unrelated")?
+    let raw: String =
+      "commit " + unrelated.body.size().string() + "\x00" + unrelated.body
+    let root_key = _Hex(unrelated.id)
+    let prefix_dir: String = "objects/" + root_key.trim(0, 2)
+    h.assert_true(dir.join(prefix_dir)?.mkdir())
+    let object_path: String = prefix_dir + "/" + root_key.trim(2)
+    _IndexFixture.write(dir, object_path, _Zlib.store(raw))?
+    let other_id = ObjectId._create(unrelated.id)
+    let roots = _store(dir, _Budget(where count = 2))?
+    let empty = roots.merge_bases(old, other_id) as Array[ObjectId]
+    h.assert_eq[USize](0, empty.size())
+    let single = _store(dir, _Budget(where count = 1))?
+    h.assert_true(single.merge_bases(old, other_id) is InvalidData)
+    _closed(h, dir)?
     // The comparison also needs both loose trees.
     let four = _store(dir, _Budget(where count = 4))?
     h.assert_eq[USize](5, (four.additions(id, "") as Array[Addition]).size())
@@ -347,6 +372,7 @@ class \nodoc\ iso _TestIndexedTree is UnitTest
     h.assert_true(OpenRepository.file(dir, id, "a/run") is InvalidData)
     h.assert_true(OpenRepository.includes(dir, id, old) is InvalidData)
     h.assert_true(OpenRepository.diff(dir, old, id) is InvalidData)
+    h.assert_true(OpenRepository.merge_bases(dir, old, id) is InvalidData)
     h.assert_true(OpenRepository.additions(dir, id) is InvalidData)
     ifdef linux then
       let out = dir.join("never")?
