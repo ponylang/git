@@ -131,8 +131,9 @@ actor Main
       let reading_tag = (op == "local-tag") or (op == "local-tag-pin")
       let building = (op == "build-index") or (op == "build-index-pin")
       let reading_object = (op == "object-pin") or (op == "parse-pin")
+      let listing = (op == "leaves") or (op == "leaves-pin")
       let inspecting =
-        building or dates or reading_tag or reading_object or
+        listing or building or dates or reading_tag or reading_object or
         (op == "peel-pin") or (op == "local-info") or (op == "local-info-pin")
       let history = (op == "first-parent") or (op == "first-parent-pin")
       let filtered = (op == "path-history") or (op == "path-history-pin")
@@ -152,7 +153,7 @@ actor Main
           match op
           | "local-tag-pin" | "local-times-pin" | "local-info-pin" | "file-pin"
           | "added-pin" | "includes-pin" | "first-parent-pin" | "ancestor-pin"
-          | "build-index-pin" | "path-history-pin"
+          | "build-index-pin" | "path-history-pin" | "leaves-pin"
           | "entries-pin" | "object-pin" | "parse-pin" | "peel-pin"
           | "indexed-export-dir-pin" =>
             try git.ObjectId.from_hex(name)?
@@ -162,6 +163,22 @@ actor Main
             end
           else name
           end
+        if listing then
+          match \exhaustive\ git.OpenRepository.leaves(dir, tip)
+          | let items: Array[git.TreeLeaf] val =>
+            let lines =
+              recover iso
+                let out = String(items.size() * 49)
+                for leaf in items.values() do
+                  _record(out, leaf.entry, leaf.path)
+                end
+                out
+              end
+            env.out.write(consume lines)
+          | let err: git.GitError => _fail(env, err)
+          end
+          return
+        end
         if building then
           match \exhaustive\ git.OpenRepository.index_bytes(dir, tip)
           | let data: String => env.out.write(data)
@@ -974,15 +991,22 @@ actor Main
     | let err: git.GitError => _fail(env, err)
     end
 
+  fun tag _record(out: String ref, item: git.Entry, path: String) =>
+    if item.mode == "40000" then out.push('0') end
+    out.>append(item.mode).>push(' ').>append(item.id.hex).>push(9)
+    out.>append(path).>push(0)
+
   fun _entries(env: Env, result: (Array[git.Entry] val | git.GitError)) =>
     match \exhaustive\ result
     | let entries: Array[git.Entry] val =>
-      let lines = recover iso String(entries.size() * 49) end
-      for item in entries.values() do
-        if item.mode == "40000" then lines.push('0') end
-        lines.>append(item.mode).>push(' ').>append(item.id.hex).>push(9)
-        lines.>append(item.name).>push(0)
-      end
+      let lines =
+        recover iso
+          let out = String(entries.size() * 49)
+          for item in entries.values() do
+            _record(out, item, item.name)
+          end
+          out
+        end
       env.out.write(consume lines)
     | git.InvalidRequest => _invalid_directory(env)
     | let err: git.GitError => _fail(env, err)

@@ -985,6 +985,19 @@ def entries(git, run, repo):
     assert not run("parse-pin", blob, repo, "extra", failure=b"Check")
     assert not run("parse-pin", "0" * 40, repo, failure=b"all zeros")
     assert not run("parse-pin", "1" * 40, repo, failure=b"object is missing")
+    assert not run("leaves-pin", "HEAD", repo, failure=b"40 lowercase")
+    assert not run("leaves", "HEAD", repo, "extra", failure=b"Check")
+    for cmd in ("check-leaves", "shallow-leaves-pin"):
+        assert not run(cmd, tip, repo, failure=b"Check")
+
+    def listing(records):
+        # Custom ls-tree formats can quote raw names even with -z.
+        expected = bytearray()
+        for row in records.split(b"\0")[:-1]:
+            meta, path = row.split(b"\t", 1)
+            mode, _, oid = meta.split()
+            expected.extend(mode + b" " + oid + b"\t" + path + b"\0")
+        return expected
 
     def verify():
         assert run("parse-pin", tip, repo) == git("rev-parse", tip + b"^{tree}")
@@ -994,6 +1007,13 @@ def entries(git, run, repo):
         for oid in (tip, child, blob, tag, leaf, folder, nested):
             expected = git("rev-parse", "--verify", oid + b"^{}")
             assert run("peel-pin", oid, repo) == expected
+        recursive = listing(git("ls-tree", "-rz", tip))
+        assert not run("leaves", "refs/heads/old", repo)
+        assert run("leaves", "HEAD", repo) == recursive
+        assert run("leaves", "refs/tags/saved", repo) == recursive
+        assert run("leaves-pin", tag, repo) == recursive
+        assert not run("leaves-pin", previous, repo)
+        assert not run("leaves-pin", tree, repo, failure=b"Unsupported")
         for oid in (tip, child, tag, blob, previous):
             for digits in (4, 5, 39, 40):
                 matches(oid[:digits])
@@ -1008,17 +1028,13 @@ def entries(git, run, repo):
         assert not run("entries", "HEAD", repo, "dir=", failure=b"malformed")
         assert run("parse-pin", tip, repo) == tree + b"\n"
         assert run("peel-pin", nested, repo) == blob + b"\n"
+        assert not run("leaves", "HEAD", repo, failure=b"malformed")
+        assert run("leaves-pin", tip, repo) == recursive
         assert run("entries-pin", tip, repo, "dir=")
         assert run("matching-ids", tip, repo) == tip + b"\n"
         head.write_bytes(saved)
         for path in (b"", b"dir", b"empty"):
-            # Custom ls-tree formats can quote raw names even with -z.
-            records = git("ls-tree", "-z", tip + b":" + path)
-            expected = bytearray()
-            for record in records.split(b"\0")[:-1]:
-                meta, name = record.split(b"\t", 1)
-                mode, _, oid = meta.split()
-                expected.extend(mode + b" " + oid + b"\t" + name + b"\0")
+            expected = listing(git("ls-tree", "-z", tip + b":" + path))
             directory = git("rev-parse", tip + b":" + path).strip()
             assert run("parse-pin", directory, repo) == expected
             for name in ("HEAD", "refs/tags/saved"):
@@ -1058,7 +1074,7 @@ def entries(git, run, repo):
     bad = git("hash-object", "--literally", "-t", "tag", "-w", "--stdin",
               data=wrong).strip()
     assert not run("peel-pin", bad, repo, failure=b"malformed")
-    print("Verified parsed and peeled objects and local directory listings against Git")
+    print("Verified parsed and peeled objects and immediate and recursive listings against Git")
     return (("blob", blob), ("tree", tree), ("commit", tip), ("tag", tag))
 
 
@@ -1426,8 +1442,10 @@ def selection_limit(directory, git, run, repo):
         root = git("mktree", data=repeated + extra).strip()
         pin = git("commit-tree", root, data=b"Index limit").strip()
         if extra:
+            assert not run("leaves-pin", pin, repo, failure=b"malformed")
             assert not run("build-index-pin", pin, repo, failure=b"malformed")
         else:
+            assert run("leaves-pin", pin, repo).count(b"\0") == 99_998
             data = run("build-index-pin", pin, repo)
             assert data[8:12] == (99_998).to_bytes(4, "big")
             assert data[74:].startswith(b"x/a00000\0")

@@ -20,6 +20,18 @@ primitive OpenRepository
     | let err: GitError => err
     end
 
+  fun leaves(dir: FilePath, target: (String | ObjectId))
+    : (Array[TreeLeaf] val | GitError)
+  =>
+    """
+    List leaf paths as in Snapshot.leaves. Use the same directory,
+    rights and indexed read limits as file. A string selects HEAD or
+    a full ref name. An ObjectId skips refs. Follow tags to a commit.
+    A raw tree ID gives Unsupported. Walk the trees without following
+    leaf entries. Packed objects can require delta bases.
+    """
+    recover val _Local(dir).leaves(target) end
+
   fun index_bytes(dir: FilePath, target: (String | ObjectId))
     : (String | GitError)
   =>
@@ -720,6 +732,12 @@ class _Local
   fun ref index_bytes(target: (String | ObjectId)): (String ref | GitError) =>
     match \exhaustive\ _indexed(target)
     | (let tip: ObjectId, let store: _IndexedStore) => store.index_bytes(tip)
+    | let err: GitError => err
+    end
+
+  fun ref leaves(target: (String | ObjectId)): (Array[TreeLeaf] | GitError) =>
+    match \exhaustive\ _indexed(target)
+    | (let tip: ObjectId, let store: _IndexedStore) => store.leaves(tip)
     | let err: GitError => err
     end
 
