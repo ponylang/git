@@ -369,7 +369,7 @@ For the [update example](examples/update/), put `objects.pack` in a private dire
 "$UPDATE" pack-nearest-tags HEAD "HEAD=$TIP" "refs/tags/v1=$TAG"
 ```
 
-Pass the starting name and one or more `NAME=ID` assignments. The final equals sign separates the name from its full lowercase ID. The operating system can limit the argument list. Use the [nearest tag output rules](#finding-the-nearest-tags).
+Pass the starting name and one or more `NAME=ID` assignments. To select tags by prefix, put `prefix=v` between the start and the first assignment. Supply all the names you need, including the start even if it falls outside the prefix. The final equals sign separates the name from its full lowercase ID. The operating system can limit the argument list. Use the [nearest tag output rules](#finding-the-nearest-tags).
 
 #### Reading several objects from a saved pack
 
@@ -527,19 +527,21 @@ The [update example](examples/update/) accepts `first-parent HEAD .git 10` or `f
 
 #### Finding the nearest tags
 
-To find the nearest tagged commit, call `repo.nearest_first_parent_tags("HEAD")` or `git.OpenRepository.nearest_first_parent_tags(dir, "HEAD")`. The walk checks the starting commit and follows first parents until a tag matches. It ignores dates and tags on merged branches outside that line. Any tag on that line ends the search, even if it does not mark a release.
+To find the nearest tagged commit, call `repo.nearest_first_parent_tags("HEAD")` or `git.OpenRepository.nearest_first_parent_tags(dir, "HEAD")`. The walk checks the starting commit and follows first parents until a tag matches. It ignores dates and tags on merged branches outside that line. By default, any tag on that line ends the search.
+
+If you publish tags such as `v1` and use `release-1` to trigger a job, call `repo.nearest_first_parent_tags("HEAD" where tag_prefix = "v")`. The walk skips the trigger. Both methods match the literal bytes of `tag_prefix` immediately after `refs/tags/` in the ref name. The name inside an annotation can differ. Matching is case sensitive. An empty prefix selects all tags. A prefix can include a slash or end in a dot. The search treats `*` literally. It does not remove `refs/tags/` from your prefix.
 
 - A `TaggedCommit` gives the commit ID in `commit` and the number of first-parent links in `distance`. An exact match has distance zero. The `names` array contains all matching full tag ref names in byte order. Choose between aliases in your application. Treat names as untrusted bytes.
-- `None` means no tag in the available refs matches. Check that the repository has the tags you expect. A saved pack alone has no refs. A symbolic ref with no target name in the local repository contributes no match.
+- `None` means no selected tag leads to a commit on the first-parent line. Check that the repository has the tags you expect. A saved pack alone has no refs. A symbolic ref with no target name in the local repository contributes no match.
 - A `GitError` means the search failed. A missing ref name gives `MissingRef`. A missing object that the search needs gives `MissingObject`.
 
 Use the same targets, directory and rights as for [first-parent history](#following-the-first-parent). A pinned ID must name a commit. A tag ID gives `Unsupported`. A pin fixes the start only. Each local call reads the refs again. A `Repository` keeps the names it had when you opened it.
 
-The search checks the starting commit and all resolved tag refs, even for an exact match. It applies the [annotation checks](#following-annotated-tags) to every tag it follows, including a named start. A malformed annotation or wrong declared kind gives `InvalidData`. The search ignores tags that lead to blobs or trees after checking the target kinds. All local reads share one indexed budget. An unrelated tag can cause an error or exhaust the budget.
+The search checks the starting commit and all matching resolved tag refs, even for an exact match. The prefix does not restrict the starting name. Local calls still read the complete ref table. A partial pack can omit objects that only excluded tags need. The search applies the [annotation checks](#following-annotated-tags) to every tag it follows, including a named start. A malformed annotation or wrong declared kind gives `InvalidData`. The search ignores tags that lead to blobs or trees after checking the target kinds. All local reads share one indexed budget. Any selected tag can cause an error or exhaust the budget.
 
-Only visited commits need valid commit bodies. If no tag leads to a commit, the search stops at the start. Otherwise it stops at a match or the root. Allow 100,000 commits and 500,000 parent links. Count all parents of each visited commit, including the match. Exceeding either limit gives `InvalidData`.
+Only visited commits need valid commit bodies. If no selected tag leads to a commit, the search stops at the start. Otherwise it stops at a match or the root. Allow 100,000 commits and 500,000 parent links. Count all parents of each visited commit, including the match. Exceeding either limit gives `InvalidData`.
 
-Run the [update example](examples/update/) with `nearest-tags HEAD .git` or `nearest-tags-pin ID .git`. Reject arguments starting with `-pony` or `--pony` before launch. On Unix, capture output as bytes. Keep untrusted names out of logs. A match prints the commit ID, a space and the distance on the first line. Each name follows on a separate line. No match gives empty output. Require exit 0. A failed write can truncate output even at exit 0. Use the library when you need a complete result.
+Run the [update example](examples/update/) with `nearest-tags HEAD .git` or `nearest-tags-pin ID .git`. Append `prefix=v` to either command to select tags that start with `v`. Reject arguments starting with `-pony` or `--pony` before launch. On Unix, capture output as bytes. Keep untrusted names out of logs. A match prints the commit ID, a space and the distance on the first line. Each name follows on a separate line. No match gives empty output. Require exit 0. A failed write can truncate output even at exit 0. Use the library when you need a complete result.
 
 #### Finding changes to one path
 

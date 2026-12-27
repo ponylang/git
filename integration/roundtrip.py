@@ -2900,35 +2900,53 @@ def additions(directory, git, run, repo, env):
     git("update-ref", "refs/heads/root", root)
 
     git("tag", "a=b", main)
+    git("tag", "another", main)
+    git("tag", "ci", merge)
+    child = git("commit-tree", merge + b"^{tree}", "-p", merge, data=b"Child").strip()
+    git("update-ref", "refs/heads/child", child)
 
     def check_nearest(source=None):
         tags = {}
-        named = [b"HEAD=" + merge, b"refs/heads/root=" + root]
+        named = [b"HEAD=" + merge, b"refs/heads/root=" + root, b"refs/heads/child=" + child]
         for row in git("for-each-ref", "--format=%(refname) %(objectname)",
                        "refs/tags/").splitlines():
             name, direct = row.split()
             target = git("rev-parse", "--verify", direct + b"^{}").strip()
             named.append(name + b"=" + direct)
             tags.setdefault(target, []).append(name)
-        for start, ref in ((merge, "HEAD"), (main, "refs/tags/light"),
-                           (side, "refs/tags/outer"), (root, "refs/heads/root")):
+        cases = ((child, "refs/heads/child", None),
+                 (merge, "HEAD", None), (merge, "HEAD", b""),
+                 (merge, "HEAD", b"a="), (merge, "HEAD", b"light"),
+                 (merge, "HEAD", b"event"), (main, "refs/tags/light", None),
+                 (main, "refs/tags/light", b"a"), (side, "refs/tags/outer", None),
+                 (side, "refs/tags/outer", b"ev"), (root, "refs/heads/root", None))
+        histories = {oid: git("rev-list", "--first-parent", oid).splitlines()
+                     for oid in {case[0] for case in cases}}
+        for start, ref, prefix in cases:
+            options = [] if prefix is None else [b"prefix=" + prefix]
             expected = b""
-            for distance, oid in enumerate(git("rev-list", "--first-parent", start).splitlines()):
-                if oid in tags:
+            for distance, oid in enumerate(histories[start]):
+                matches = [name for name in tags.get(oid, ())
+                           if name.startswith(b"refs/tags/" + (prefix or b""))]
+                if matches:
                     expected = oid + b" " + str(distance).encode() + b"\n"
-                    expected += b"".join(name + b"\n" for name in sorted(tags[oid]))
+                    expected += b"".join(name + b"\n" for name in sorted(matches))
                     break
             if source is None:
-                assert pack_tags(ref, *named) == expected
+                assert pack_tags(ref, *options, *named) == expected
             else:
-                assert run("nearest-tags-pin", start, source) == expected
-                assert run("nearest-tags", ref, source) == expected
+                assert run("nearest-tags-pin", start, source, *options) == expected
+                assert run("nearest-tags", ref, source, *options) == expected
         if source is None:
             return
         assert not run("nearest-tags-pin", annotation, source, failure=b"Unsupported")
         assert not run("nearest-tags-pin", "0" * 40, source, failure=b"40 lowercase")
         assert not run("nearest-tags", "absent", source, failure=b"ref is missing")
         assert not run("nearest-tags", "HEAD", source, "extra", failure=b"Check the operation")
+
+        assert not run("nearest-tags-pin", main, source, "prefix=a", "prefix=b",
+                       failure=b"Check the operation")
+        assert not run("local-tag", "HEAD", source, "prefix=v", failure=b"Check the operation")
 
     history = directory / "commits"
     history.mkdir()
@@ -2941,6 +2959,9 @@ def additions(directory, git, run, repo, env):
     for op in ("pack-nearest-tags", "check-pack-nearest-tags", "shallow-pack-nearest-tags"):
         args = [] if op == "pack-nearest-tags" else [head]
         assert not run(op, "HEAD", *args, cwd=history, failure=b"Check the operation")
+    assert not pack_tags("HEAD", "prefix=v", failure=b"Check the operation")
+    assert not pack_tags("HEAD", head, "prefix=v", failure=b"Supply each ref")
+    assert not pack_tags("HEAD", "prefix=v", "prefix=v", head, failure=b"Supply each ref")
     assert not pack_tags("HEAD", head, failure=b"Cannot read objects.pack")
     objects.write_bytes(b"bad")
     assert not pack_tags("HEAD", head, failure=b"malformed")
@@ -2948,6 +2969,9 @@ def additions(directory, git, run, repo, env):
     assert not pack_tags("HEAD", head, stderr=b"")
     exact = b"refs/tags/hit=" + merge
     assert pack_tags("HEAD", head, exact, b"refs/heads/missing=" + side) == (
+        merge + b" 0\nrefs/tags/hit\n")
+    assert not pack_tags("HEAD", "prefix=v", head, stderr=b"")
+    assert pack_tags("HEAD", "prefix=h", head, exact, b"refs/tags/missing=" + side) == (
         merge + b" 0\nrefs/tags/hit\n")
     assert not pack_tags("HEAD", head, exact, b"refs/tags/missing=" + side, status=1,
                          stderr=b"A required Git object is missing.\n")
@@ -2961,7 +2985,7 @@ def additions(directory, git, run, repo, env):
         assert not pack_tags("HEAD", head, key + b"=" + side, status=1,
                              stderr=b"The name, ID, count, limit, suffix, metadata "
                                     b"or file edit is invalid.\n")
-    selected = (merge, main, side, root, annotation, outer, tree_tag,
+    selected = (child, merge, main, side, root, annotation, outer, tree_tag,
                 git("rev-parse", side + b"^{tree}").strip())
     objects.write_bytes(git("pack-objects", "--stdout", data=b"\n".join(selected) + b"\n"))
     check_nearest()

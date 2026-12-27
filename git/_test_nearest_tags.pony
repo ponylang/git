@@ -17,17 +17,24 @@ class \nodoc\ iso _TestNearestTags is UnitTest
     for mask in Range[USize].till(0, 16) do
       let refs = recover iso Map[String, ObjectId] end
       refs("HEAD") = start
+      let names = recover iso Map[String, ObjectId] end
+      names("HEAD") = start
+      names("refs/tags/ci") = start
       var nearest: USize = 3
       for (i, obj) in order.pairs() do
         if (mask and (1 << i)) != 0 then
           refs("refs/tags/" + i.string()) = ObjectId._create(obj.id)
+          names("refs/tags/v" + i.string()) = ObjectId._create(obj.id)
           nearest = nearest.min(i)
         end
       end
       let repo = Repository._create(consume refs, objects)
-      for result in
-        [ repo.nearest_first_parent_tags(start)
-          repo.nearest_first_parent_tags("HEAD")].values()
+      let tagged = Repository._create(consume names, objects)
+      for (result, prefix) in
+        [ (repo.nearest_first_parent_tags(start), "")
+          (repo.nearest_first_parent_tags("HEAD"), "")
+          (tagged.nearest_first_parent_tags(start, "v"), "v")
+          (tagged.nearest_first_parent_tags("HEAD", "v"), "v")].values()
       do
         if nearest == 3 then
           h.assert_true(result is None)
@@ -36,7 +43,8 @@ class \nodoc\ iso _TestNearestTags is UnitTest
           h.assert_eq[String](_Hex(order(nearest)?.id), hit.commit.hex)
           h.assert_eq[USize](nearest, hit.distance)
           h.assert_eq[USize](1, hit.names.size())
-          h.assert_eq[String]("refs/tags/" + nearest.string(), hit.names(0)?)
+          h.assert_eq[String](
+            "refs/tags/" + prefix + nearest.string(), hit.names(0)?)
         end
       end
     end
@@ -71,6 +79,14 @@ class \nodoc\ iso _TestNearestTags is UnitTest
     h.assert_eq[USize](1, hit.distance)
     h.assert_true(_NearTags(items, refs, start, false, 1, 4) is InvalidData)
     h.assert_true(_NearTags(items, refs, start, false, 2, 3) is InvalidData)
+    let mixed = _refs([("refs/tags/ci", tip); ("refs/tags/v", main)])
+    let reached = _NearTags(items, mixed, start, false, 2, 4, "v")
+      as TaggedCommit
+    h.assert_eq[USize](1, reached.distance)
+    h.assert_true(
+      _NearTags(items, mixed, start, false, 1, 4, "v") is InvalidData)
+    h.assert_true(
+      _NearTags(items, mixed, start, false, 2, 3, "v") is InvalidData)
     let none = _refs([])
     h.assert_true(_NearTags(items, none, start, false, 0, 4) is InvalidData)
     h.assert_true(_NearTags(items, none, start, false, 1, 2) is InvalidData)
@@ -82,6 +98,9 @@ class \nodoc\ iso _TestNearestTags is UnitTest
     let unrelated = _refs([("refs/tags/other", side)])
     let gap = Repository._create(unrelated, _objects([tip; main; side]))
     h.assert_true(gap.nearest_first_parent_tags(start) is MissingObject)
+    h.assert_true(gap.nearest_first_parent_tags(start, "o") is MissingObject)
+    h.assert_true(gap.nearest_first_parent_tags(start, "v") is None)
+    h.assert_true(gap.nearest_first_parent_tags("HEAD", "v") is MissingRef)
     let blob = _Object(3, "data")?
     let noncommits = _refs([("refs/tags/t", tree); ("refs/tags/b", blob)])
     let skip = Repository._create(noncommits, _objects([tip; tree; blob]))
@@ -95,6 +114,9 @@ class \nodoc\ iso _TestNearestTags is UnitTest
     let malformed = Repository._create(none, store)
     h.assert_true(
       malformed.nearest_first_parent_tags(ObjectId._create(bad.id)) is
+        InvalidData)
+    h.assert_true(
+      malformed.nearest_first_parent_tags(ObjectId._create(bad.id), "v") is
         InvalidData)
     let tagged = _refs([("refs/tags/bad", bad); ("refs/tags/m", main)])
     let broken = Repository._create(tagged, store)
@@ -129,6 +151,31 @@ class \nodoc\ iso _TestNearestTags is UnitTest
       h.assert_array_eq[String](
         ["refs/tags/Z/a"; "refs/tags/v10"; "refs/tags/v2"; high], hit.names)
     end
+    let selected = repo.nearest_first_parent_tags("refs/tags/Z/a", "v")
+      as TaggedCommit
+    h.assert_array_eq[String](["refs/tags/v10"; "refs/tags/v2"], selected.names)
+    let all = repo.nearest_first_parent_tags("HEAD", "") as TaggedCommit
+    h.assert_eq[USize](4, all.names.size())
+    for (prefix, expected) in
+      [ ("Z/", "refs/tags/Z/a"); ("v2", "refs/tags/v2")
+        (String.from_array([255]), high)].values()
+    do
+      let found = repo.nearest_first_parent_tags("refs/tags/v2", prefix)
+        as TaggedCommit
+      h.assert_array_eq[String]([expected], found.names)
+    end
+    for miss in
+      ["V"; "v*"; "refs/tags/v"; "2"; "v\x00"; "v2x"; "v".mul(1025)].values()
+    do
+      h.assert_true(repo.nearest_first_parent_tags("HEAD", miss) is None)
+    end
+    h.assert_true(repo.nearest_first_parent_tags(pin, "other") is Unsupported)
+    let nested = "refs/tags/refs/tags/v1.0"
+    let special = _refs([("HEAD", root); (nested, root)])
+    let view = Repository._create(special, _objects([root]))
+    let match' = view.nearest_first_parent_tags("HEAD", "refs/tags/v1.")
+      as TaggedCommit
+    h.assert_array_eq[String]([nested], match'.names)
     let invalid = _tag(root, "tree")?
     let branch = _refs([("HEAD", invalid)])
     let wrong = Repository._create(branch, _objects([invalid; root]))
@@ -137,9 +184,15 @@ class \nodoc\ iso _TestNearestTags is UnitTest
     let malformed = _Object(4, "bad")?
     let store = _objects([root; invalid; missing; malformed])
     for obj in [invalid; malformed; missing; tree].values() do
-      let names = _refs([("refs/tags/x", root); ("refs/tags/y", obj)])
-      let result = Repository._create(names, store)
-        .nearest_first_parent_tags("refs/tags/x")
+      let good = "refs/tags/v-good"
+      let bad = "refs/tags/v-bad"
+      let names = _refs([(good, root); (bad, obj)])
+      let repo' = Repository._create(names, store)
+      let hit = repo'.nearest_first_parent_tags(good, "v-g") as TaggedCommit
+      h.assert_array_eq[String]([good], hit.names)
+      let result = repo'.nearest_first_parent_tags(good)
+      h.assert_true(repo'.nearest_first_parent_tags(good, "v") is result)
+      h.assert_true(repo'.nearest_first_parent_tags(bad, "none") is result)
       if (obj is missing) or (obj is tree) then
         h.assert_true(result is MissingObject)
       else
@@ -164,6 +217,8 @@ class \nodoc\ iso _TestNearestTags is UnitTest
         _refs(
           [ ("HEAD", top); ("refs/tags/a", top); ("refs/tags/b", item)])
       let repo = Repository._create(refs, store)
+      let one = repo.nearest_first_parent_tags("HEAD", "a") as TaggedCommit
+      h.assert_array_eq[String](["refs/tags/a"], one.names)
       let result = repo.nearest_first_parent_tags("HEAD")
       if item is top then
         let hit = result as TaggedCommit
@@ -212,6 +267,17 @@ class \nodoc\ iso _TestNearestTags is UnitTest
           h.assert_true(found is None)
         end
       end
+      let reader' = _Local(dir)
+      let path' = dir.join("objects")?
+      let small =
+        _IndexedStore(
+          reader', path', reader'._list(path')?, _Budget(where count = 1))
+      h.assert_true(
+        small.nearest_first_parent_tags(target, origin, false, "v") is None)
+      let filtered = OpenRepository.nearest_first_parent_tags(dir, id, "al")
+        as TaggedCommit
+      h.assert_eq[USize](1, filtered.distance)
+      h.assert_array_eq[String]([alias], filtered.names)
       let first = OpenRepository.nearest_first_parent_tags(dir, id)
         as TaggedCommit
       h.assert_eq[USize](1, first.distance)
@@ -226,6 +292,8 @@ class \nodoc\ iso _TestNearestTags is UnitTest
       _IndexFixture.write(dir, "refs/tags/cycle", "ref: refs/tags/cycle\n")?
       h.assert_true(
         OpenRepository.nearest_first_parent_tags(dir, id) is InvalidData)
+      h.assert_true(
+        OpenRepository.nearest_first_parent_tags(dir, id, "v") is InvalidData)
     else
       error
     then

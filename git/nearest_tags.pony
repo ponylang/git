@@ -2,9 +2,10 @@ use "collections"
 
 class val TaggedCommit
   """
-  The nearest tagged commit on a first-parent line. Distance counts
-  first-parent links from the start. Zero means the start itself.
-  The names array contains every resolved tag ref for this commit in
+  The nearest commit with a matching tag on a first-parent line.
+  Distance counts first-parent links from the start. Zero means
+  the start itself.
+  The names array contains every matching tag ref for this commit in
   byte order. Treat these full ref names as untrusted bytes.
   """
   let commit: ObjectId
@@ -28,7 +29,8 @@ primitive _NearTags
     start: ObjectId,
     peel: Bool,
     commits: USize = 100_000,
-    links: USize = 500_000)
+    links: USize = 500_000,
+    tag_prefix: String box = "")
     : (TaggedCommit | None | GitError)
   =>
     let cache = Map[String, TagInfo]
@@ -54,7 +56,7 @@ primitive _NearTags
       remaining = remaining - info.parents.size()
       // Validate the start even if the repository has no tag refs.
       if distance == 0 then
-        match \exhaustive\ _index(store, refs, cache, index)
+        match \exhaustive\ _index(store, refs, cache, index, tag_prefix)
         | None => if index.size() == 0 then return None end
         | let err: GitError => return err
         end
@@ -72,11 +74,13 @@ primitive _NearTags
     store: (_Objects | _IndexedStore),
     refs: Map[String, ObjectId] val,
     cache: Map[String, TagInfo],
-    index: Map[String, Array[String]])
+    index: Map[String, Array[String]],
+    tag_prefix: String box)
     : (None | GitError)
   =>
     for (name, ref_id) in refs.pairs() do
       if not _Names.tag_name(name) then continue end
+      if not name.at(tag_prefix, "refs/tags/".size().isize()) then continue end
       match \exhaustive\ _Read.peel_object(store, ref_id, cache)
       | let obj: GitObject =>
         if obj.kind is CommitKind then

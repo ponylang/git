@@ -81,7 +81,8 @@ Read dates with CommitInfo.author_time and CommitInfo.committer_time.
 Follow the first parent with Snapshot.first_parent_log
 or OpenRepository.first_parent_log.
 Use nearest_first_parent_tags on Repository or OpenRepository to find
-the nearest tagged commit and all its tag names on that line.
+the nearest commit with a matching tag on that line and its matching names.
+Pass tag_prefix to select a literal prefix after refs/tags/.
 Find changes to a literal path with Repository.path_history,
 Snapshot.path_history or OpenRepository.path_history.
 Use ReadPack for a single self-contained pack and a pinned object ID.
