@@ -1,5 +1,6 @@
 """
 Compare raw file bodies with DiffLines. Render hunks with DiffLines.unified.
+Count insertions and deletions with DiffLines.stats.
 Score two file bodies for possible moves with BlobSimilarity.
 Use ExactRenames to pair exact moves in a complete comparison. Choose
 prefer_basename to pair ambiguous moves as well.

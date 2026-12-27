@@ -708,6 +708,14 @@ The call runs synchronously. Even a pair of small files can require several MiB 
 
 In a private directory, save the two bodies as stable files named `before` and `after`. Run the [update example](examples/update/) with `diff-lines`. For each change it prints the old offset, old count, new offset and new count on one line, separated by spaces. Check for exit 0. A failed write can truncate the output even at exit 0. Use the library when you need every change.
 
+#### Counting line changes
+
+Use `git.DiffLines.stats(before, after)` to count inserted and deleted lines. The result is a `git.LineStats` with `insertions` and `deletions`, or `InvalidData`. Replacing one line with another counts as one deletion and one insertion. Equal inputs within the limits give two zeros.
+
+The [line comparison rules and limits](#comparing-lines) apply. The search counts changes without storing the full edit history. The counts do not retain the file bodies. All bytes count as text, including NUL. Git can report different counts with its default heuristics or binary file handling.
+
+Save the two bodies as `before` and `after` in a private directory. Run the [update example](examples/update/) with `diff-stat` and check the exit status. Require one complete line with two decimal counts separated by a tab, insertions first. Check for the final newline. A failed write can truncate the output even at exit 0.
+
 #### Rendering unified diff hunks
 
 Use `git.DiffLines.unified(old, fresh)` to show edits with three unchanged lines on each side where available. To show only the edits, use `git.DiffLines.unified(old, fresh where context = 0)`. The method joins hunks when the context overlaps or touches. It uses the [same comparison and limits](#comparing-lines) and holds the output in memory.

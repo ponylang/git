@@ -2161,7 +2161,7 @@ def line_changes(directory, run, env):
     assert run(command, stderr=b"", timeout=60) == b"short\n"
     before.unlink()
     failed = b"Cannot read before or after"
-    for command in ("diff-lines", "diff-hunks"):
+    for command in ("diff-lines", "diff-hunks", "diff-stat"):
         usage = b"Use " + command.encode()
         for args in ((command, "extra"), ("check-" + command,), ("shallow-" + command,)):
             assert not run(*args, failure=usage)
@@ -2190,12 +2190,30 @@ def line_changes(directory, run, env):
         before.write_bytes(a)
         after.write_bytes(b)
         expected = bytearray()
+        insertions = deletions = 0
         for row in diff(0, a != b):
             if row.startswith(b"@@ "):
                 _, left, right, _ = row.split(b" ", 3)
                 fields = (*coordinates(left), *coordinates(right))
+                deletions += fields[1]
+                insertions += fields[3]
                 expected.extend(b"%d %d %d %d\n" % fields)
         assert run("diff-lines") == expected, (a, b, expected)
+        result = subprocess.run(
+            ["git", "diff", "--no-index", "--text", "--minimal", "--numstat",
+             "--", "before", "after"],
+            env=env, cwd=directory, capture_output=True, timeout=15)
+        assert result.returncode == int(a != b), result
+        counts = b"%d\t%d" % (insertions, deletions)
+        if a == b:
+            assert result.stdout == b""
+        elif result.stdout.startswith(b"-\t-\t"):
+            # Git can report binary numstat fields even with --text.
+            # The zero-context hunk counts still include these lines.
+            assert b"\0" in a or b"\0" in b
+        else:
+            assert result.stdout.startswith(counts + b"\t")
+        assert run("diff-stat", stderr=b"") == counts + b"\n"
 
         hunks = []
         for row in diff(3, a != b):
@@ -2231,12 +2249,13 @@ def line_changes(directory, run, env):
         compare(b, a)
     compare(b"a\n" * 1024, b"b\n" * 1024)
     before.write_bytes(b"a\n" * 1025)
-    for command in ("diff-lines", "diff-hunks"):
+    for command in ("diff-lines", "diff-hunks", "diff-stat"):
         assert not run(command, failure=b"Line comparison exceeded a limit")
     with after.open("wb") as out:
         out.truncate(16_777_217)
     assert not run("diff-lines", failure=failed)
     assert not run("diff-hunks", failure=failed)
+    assert not run("diff-stat", failure=failed)
     before.unlink()
     after.unlink()
     patch.unlink()

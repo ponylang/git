@@ -25,6 +25,18 @@ class val LineChange
     before = old
     after = fresh
 
+class val LineStats
+  """
+  The number of lines inserted and deleted in a shortest line diff.
+  Replacing one line with another counts as one deletion and one insertion.
+  """
+  let insertions: USize
+  let deletions: USize
+
+  new val _create(added: USize, removed: USize) =>
+    insertions = added
+    deletions = removed
+
 primitive DiffLines
   """
   Compare two raw file bodies as lines. An LF ends a line and belongs
@@ -47,6 +59,15 @@ primitive DiffLines
     128 MiB budget. Exceeding any limit gives InvalidData.
     """
     try _LineDiff(before, after)?()? else InvalidData end
+
+  fun stats(before: String, after: String): (LineStats | InvalidData) =>
+    """
+    Count inserted and deleted lines using the rules and limits of apply.
+    Treat all bytes as text. Equal inputs within the limits give two zeros.
+    This call counts changes without storing the full edit history.
+    The result does not retain the input bytes.
+    """
+    try _LineDiff(before, after)?.stats()? else InvalidData end
 
   fun unified(before: String, after: String, context: USize = 3)
     : (String | InvalidData)
@@ -131,7 +152,7 @@ class _LineDiff
     _checks = checks
     _work = work
 
-  fun ref apply(): Array[LineChange] val ? =>
+  fun ref _bounds(): (USize, USize, USize) ? =>
     var first: USize = 0
     var n = _a.size()
     var m = _b.size()
@@ -142,13 +163,27 @@ class _LineDiff
       n = n - 1
       m = m - 1
     end
+    if (n > first) and (m > first) and ((n.max(m) - n.min(m)) > _edits) then
+      error
+    end
+    (first, n, m)
+
+  fun ref stats(): LineStats ? =>
+    (let first, let n, let m) = _bounds()?
+    if (n == first) or (m == first) then
+      return LineStats._create(m - first, n - first)
+    end
+    _search(first, n, m, false)?
+
+  fun ref apply(): Array[LineChange] val ? =>
+    (let first, let n, let m) = _bounds()?
     if (n == first) or (m == first) then
       if n == m then return recover val Array[LineChange] end end
       let change = _change(first, first, n, m)?
       return recover val [change] end
     end
-    if (n.max(m) - n.min(m)) > _edits then error end
-    _search(first, n, m)?
+    let counts = _search(first, n, m, true)?
+    _changes(counts.deletions, n, m)?
 
   fun ref unified(context: USize): String ref ? =>
     let changes = apply()?
@@ -208,15 +243,15 @@ class _LineDiff
   fun _change(x: USize, y: USize, n: USize, m: USize): LineChange ? =>
     LineChange._create(_a.range(x, n)?, _b.range(y, m)?)
 
-  fun ref _search(first: USize, n: USize, m: USize): Array[LineChange] val ? =>
+  fun ref _search(first: USize, n: USize, m: USize, trace: Bool): LineStats ? =>
     // Myers search. Row d holds the furthest line x reached in a after
     // j deletions and d-j insertions. Then y = x + d - 2*j in b.
     // The input and edit limits bound x by 102,048, even past the end.
-    _trace.push([first.u32()])
+    var previous: Array[U32] = [first.u32()]
+    var row = Array[U32](2)
     var d: USize = 1
     while d <= _edits do
-      let previous = _trace(d - 1)?
-      let row = Array[U32](d + 1)
+      if trace then _trace.push(previous) end
       var j: USize = 0
       while j <= d do
         var x =
@@ -228,11 +263,17 @@ class _LineDiff
           x = x + 1
           y = y + 1
         end
-        if (x == n) and (y == m) then return _changes(j, n, m)? end
+        if (x == n) and (y == m) then
+          return LineStats._create(d - j, j)
+        end
         row.push(x.u32())
         j = j + 1
       end
-      _trace.push(row)
+      if d == _edits then error end
+      // Only backtracking needs older rows.
+      let spare = previous
+      previous = row
+      row = if trace then Array[U32](d + 2) else spare .> clear() end
       d = d + 1
     end
     error
