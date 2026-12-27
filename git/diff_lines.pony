@@ -48,6 +48,26 @@ primitive DiffLines
     """
     try _LineDiff(before, after)?()? else InvalidData end
 
+  fun unified(before: String, after: String, context: USize = 3)
+    : (String | InvalidData)
+  =>
+    """
+    Render the changes from apply as unified diff hunks. Omit file headers
+    and function names. Include up to context unchanged lines on each side.
+    Join hunks whose context overlaps or touches. Return an empty string for
+    equal inputs within the limits. Use the same limits and choice of
+    changed lines as apply.
+
+    Keep raw bytes, including control characters. Mark each unterminated
+    line with a newline and a separate "\\ No newline at end of file" line.
+    Check the contents before displaying or logging them.
+    """
+    try
+      recover val _LineDiff(before, after)?.unified(context)? end
+    else
+      InvalidData
+    end
+
 class _Lines
   let data: String
   embed _offsets: Array[USize] = Array[USize]
@@ -73,6 +93,18 @@ class _Lines
 
   fun range(low: USize, high: USize): LineRange ? =>
     LineRange._create(low, high - low, data.trim(start(low)?, start(high)?))
+
+  fun emit(out: String ref, prefix: U8, low: USize, high: USize) ? =>
+    var i = low
+    while i < high do
+      let first = start(i)?
+      i = i + 1
+      let last = start(i)?
+      out .> push(prefix) .> append(data, first, last - first)
+      if data(last - 1)? != 10 then
+        out.append("\n\\ No newline at end of file\n")
+      end
+    end
 
 class _LineDiff
   embed _a: _Lines
@@ -117,6 +149,52 @@ class _LineDiff
     end
     if (n.max(m) - n.min(m)) > _edits then error end
     _search(first, n, m)?
+
+  fun ref unified(context: USize): String ref ? =>
+    let changes = apply()?
+    let out = String
+    let margin = context.min(_a.size().max(_b.size()))
+    var i: USize = 0
+    while i < changes.size() do
+      let first = changes(i)?
+      let leading = margin.min(first.before.offset)
+      let old = first.before.offset - leading
+      let fresh = first.after.offset - leading
+      var last = first
+      var j = i + 1
+      while j < changes.size() do
+        let next = changes(j)?
+        let gap = next.before.offset - _end(last.before)
+        if gap > (2 * margin) then break end
+        last = next
+        j = j + 1
+      end
+      let trailing = margin.min(_a.size() - _end(last.before))
+      let stop = _end(last.before) + trailing
+      out.append("@@ -")
+      _coordinates(out, old, stop - old)
+      out.append(" +")
+      _coordinates(out, fresh, (_end(last.after) + trailing) - fresh)
+      out.append(" @@\n")
+      var line = old
+      while i < j do
+        let edit = changes(i)?
+        _a.emit(out, ' ', line, edit.before.offset)?
+        line = _end(edit.before)
+        _a.emit(out, '-', edit.before.offset, line)?
+        _b.emit(out, '+', edit.after.offset, _end(edit.after))?
+        i = i + 1
+      end
+      _a.emit(out, ' ', line, stop)?
+    end
+    out
+
+  fun _end(span: LineRange): USize => span.offset + span.count
+
+  fun _coordinates(out: String ref, offset: USize, count: USize) =>
+    let first = if count == 0 then offset else offset + 1 end
+    out.append(first.string())
+    if count != 1 then out .> push(',') .> append(count.string()) end
 
   fun ref _equal(x: USize, y: USize): Bool ? =>
     _checks = _checks -? 1

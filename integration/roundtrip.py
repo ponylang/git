@@ -1213,15 +1213,17 @@ def hash_object(directory, git, run, object_ids):
 def line_changes(directory, run, env):
     before = directory / "before"
     after = directory / "after"
-    usage = b"Use diff-lines"
-    for args in (("diff-lines", "extra"), ("check-diff-lines",), ("shallow-diff-lines",)):
-        assert not run(*args, failure=usage)
     failed = b"Cannot read before or after"
-    after.write_bytes(b"")
-    assert not run("diff-lines", failure=failed)
-    after.unlink()
-    before.write_bytes(b"")
-    assert not run("diff-lines", failure=failed)
+    for command in ("diff-lines", "diff-hunks"):
+        usage = b"Use " + command.encode()
+        for args in ((command, "extra"), ("check-" + command,), ("shallow-" + command,)):
+            assert not run(*args, failure=usage)
+        after.write_bytes(b"")
+        assert not run(command, failure=failed)
+        after.unlink()
+        before.write_bytes(b"")
+        assert not run(command, failure=failed)
+        before.unlink()
 
     def coordinates(field):
         start, _, count = field[1:].partition(b",")
@@ -1229,22 +1231,38 @@ def line_changes(directory, run, env):
         # A zero-length range gives the number of preceding lines.
         return int(start) - int(size > 0), size
 
+    def diff(context, changed):
+        result = subprocess.run(
+            ["git", "diff", "--no-index", "--text", "--minimal", "--no-indent-heuristic",
+             "--no-color", f"-U{context}", "--", "before", "after"],
+            env={**env, "LC_ALL": "C"}, cwd=directory, capture_output=True, timeout=15)
+        assert result.returncode == int(changed), result
+        return result.stdout.split(b"\n")
+
     def compare(a, b):
         before.write_bytes(a)
         after.write_bytes(b)
-        result = subprocess.run(
-            ["git", "diff", "--no-index", "--text", "--minimal", "--no-indent-heuristic",
-             "--no-color", "-U0", "--", "before", "after"],
-            env=env, cwd=directory, capture_output=True, timeout=15)
-        assert result.returncode == int(a != b), result
         expected = bytearray()
-        for row in result.stdout.split(b"\n"):
+        for row in diff(0, a != b):
             if row.startswith(b"@@ "):
                 _, left, right, _ = row.split(b" ", 3)
                 fields = (*coordinates(left), *coordinates(right))
                 expected.extend(b"%d %d %d %d\n" % fields)
         assert run("diff-lines") == expected, (a, b, expected)
 
+        hunks = []
+        for row in diff(3, a != b):
+            if row.startswith(b"@@ "):
+                # Git can append a function heading after the range.
+                row = row[:row.index(b" @@", 3) + 3]
+            elif not hunks:
+                continue
+            hunks.append(row)
+        assert run("diff-hunks") == b"\n".join(hunks), (a, b)
+
+    for n in (6, 7):
+        gap = b"".join(b"item%d\n" % i for i in range(n))
+        compare(b"a\n" + gap + b"b", b"x\ny\n" + gap + b"z")
     for a, b in ((b"", b""), (b"", b"\n\nunterminated"), (b"same", b"same"),
                  (b"a\nb\nc\nd\n", b"x\na\ny\nz\nc\n"),
                  (b"a\nb\n", b"a\nb"), (b"a\r\nb\n", b"a\nb\n"),
@@ -1253,10 +1271,12 @@ def line_changes(directory, run, env):
         compare(b, a)
     compare(b"a\n" * 1024, b"b\n" * 1024)
     before.write_bytes(b"a\n" * 1025)
-    assert not run("diff-lines", failure=b"Line comparison exceeded a limit")
+    for command in ("diff-lines", "diff-hunks"):
+        assert not run(command, failure=b"Line comparison exceeded a limit")
     with after.open("wb") as out:
         out.truncate(16_777_217)
     assert not run("diff-lines", failure=failed)
+    assert not run("diff-hunks", failure=failed)
     before.unlink()
     after.unlink()
     print("Verified line changes against git diff")

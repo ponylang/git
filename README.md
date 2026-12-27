@@ -340,6 +340,14 @@ The call runs synchronously. Even a pair of small files can require several MiB 
 
 In a private directory, save the two bodies as stable files named `before` and `after`. Run the [update example](examples/update/) with `diff-lines`. For each change it prints the old offset, old count, new offset and new count on one line, separated by spaces. Check for exit 0. A failed write can truncate the output even at exit 0. Use the library when you need every change.
 
+#### Rendering unified diff hunks
+
+Use `git.DiffLines.unified(old, fresh)` to show edits with three unchanged lines on each side where available. To show only the edits, use `git.DiffLines.unified(old, fresh where context = 0)`. The method joins hunks when the context overlaps or touches. It uses the [same comparison and limits](#comparing-lines) and holds the output in memory.
+
+The result is a binary `String` or `InvalidData`. Equal inputs within the limits give an empty string. A hunk starts with a line such as `@@ -1,2 +1,2 @@`. A space marks context, `-` marks a deletion and `+` marks an insertion. For a line without a final LF, the formatter adds LF and a separate `\ No newline at end of file` line. The output omits file headers and function names.
+
+Run `update diff-hunks` with the same `before` and `after` files. Redirect the output to a file. It can include secrets, terminal control codes and other raw bytes. Check the exit status and use the library when you need complete output.
+
 #### Finding merge bases
 
 Use `git.MergeBases(left, right)` for two snapshots or `git.OpenRepository.merge_bases(dir, left_id, right_id)` for two local IDs. The local reader uses the same [directory rights and indexed read limits](#reading-one-local-snapshot) as `OpenRepository.diff`. It skips ref discovery and peels annotated tags.
