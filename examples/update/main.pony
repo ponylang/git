@@ -372,7 +372,7 @@ actor Main
       let reachable = (op == "reachable") or (op == "reachable-pin")
       let nearest = (op == "nearest-tags") or (op == "nearest-tags-pin")
       let inspecting =
-        nearest or reachable or
+        nearest or reachable or (op == "local-message-pin") or
         listing or building or dates or reading_tag or reading_object or
         (op == "peel-pin") or (op == "local-info") or (op == "local-info-pin")
       let history = (op == "first-parent") or (op == "first-parent-pin")
@@ -404,7 +404,7 @@ actor Main
           | "added-pin" | "includes-pin" | "first-parent-pin" | "ancestor-pin"
           | "build-index-pin" | "path-history-pin" | "leaves-pin"
           | "entries-pin" | "object-pin" | "parse-pin" | "peel-pin"
-          | "nearest-tags-pin" | "origins-pin"
+          | "nearest-tags-pin" | "origins-pin" | "local-message-pin"
           | "entry-pin" | "indexed-export-dir-pin" | "reachable-pin" =>
             try git.ObjectId.from_hex(name)?
             else
@@ -475,6 +475,12 @@ actor Main
         if inspecting then
           match \exhaustive\ git.OpenRepository.info(dir, tip)
           | let info: git.CommitInfo =>
+            if op == "local-message-pin" then
+              (let subject, let body) = info.message_parts()
+              env.out.print(subject)
+              env.out.write(body)
+              return
+            end
             if dates then
               _dates(env, info)
               return

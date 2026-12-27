@@ -94,6 +94,7 @@ also uses pack indexes and skips the whole-pack checksum when
 candidate blobs are necessary.
 Use OpenRepository.tag_info or Snapshot.tag_info to inspect an annotated tag.
 Use Snapshot.info to inspect commits in memory.
+Read the subject and body with CommitInfo.message_parts.
 Read dates with CommitInfo.author_time and CommitInfo.committer_time.
 Follow the first parent with Snapshot.first_parent_log
 or OpenRepository.first_parent_log.

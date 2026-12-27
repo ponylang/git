@@ -523,7 +523,13 @@ primitive FirstParent
 
 `CommitInfo` gives the commit ID, tree ID and parent IDs in commit order. A root has no parents. The reader expects a tree, up to 100,000 parents, an author and a committer in that order. It skips optional headers such as signatures. It returns `InvalidData` for missing required headers or a missing blank line before the message. The reader preserves the raw author and committer values, including any dates, and all message bytes. It does not verify identities or signatures.
 
-On Unix, the [update example](examples/update/) accepts `local-info HEAD .git` or `local-info-pin ID .git`. It prints the commit, tree and parent IDs on one line, then the author and committer on separate lines, then the message. Treat the output as untrusted bytes. Keep it out of CI logs. Reject arguments that start with `-pony` or `--pony` before launch. Check the exit status. A failed write can truncate the message even at exit 0. Use the library directly when you need the complete message.
+Call `(let subject, let body) = info.message_parts()` to split the message. The subject is the first nonblank paragraph. LF ends a line. The method removes trailing spaces, tabs and carriage returns from each subject line. It joins the lines with one space. A line that contains only those whitespace bytes or no bytes is blank. The body starts at the first nonblank line after the paragraph and keeps all remaining bytes. A blank message gives two empty strings. The original `message` stays unchanged.
+
+The method preserves embedded NUL bytes and does not convert encodings. Git can store a message with NUL through `git hash-object --literally`, but `git show` can stop at the first NUL. Treat both parts as untrusted bytes. They can contain control characters.
+
+On Unix, pass `local-message-pin ID .git` to the [update example](examples/update/) to print the subject, one LF and the body. An annotated tag ID selects the commit it names. Use `local-info HEAD .git` or `local-info-pin ID .git` to print the commit, tree and parent IDs on one line, then the author and committer on separate lines, then the original message.
+
+For either pinned command, supply a nonzero ID of 40 lowercase hexadecimal digits. For all three commands, treat the output as untrusted bytes. Keep it out of CI logs. Reject arguments that start with `-pony` or `--pony` before launch. Check the exit status. A failed write can truncate the message even at exit 0. Use the library directly when you need the complete message.
 
 #### Writing a UTC offset
 

@@ -28,6 +28,40 @@ class val CommitInfo
     committer = _Info.field(input, "committer ")?
     message = _Info.message(data, input.pos)?
 
+  fun message_parts(): (String, String) =>
+    """
+    Return the subject and body as raw bytes. Skip leading blank lines.
+    Join the lines of the first paragraph with one space. Remove trailing
+    spaces, tabs and carriage returns from each of those lines. A line
+    with only those bytes or no bytes is blank. LF ends a line.
+
+    Skip blank lines after the subject. Keep all remaining bytes in the
+    body. Preserve embedded NUL bytes in either part. A blank message
+    gives two empty strings. Treat both strings as untrusted data.
+    """
+    let subject = recover iso String end
+    var start: USize = 0
+    var stop: USize = 0
+    var pos: USize = 0
+    var separated = false
+    for b in message.values() do
+      pos = pos + 1
+      if (b != '\n') and (b != ' ') and (b != '\t') and (b != '\r') then
+        if separated then return (consume subject, message.trim(start)) end
+        stop = pos
+      end
+      if (b == '\n') or (pos == message.size()) then
+        if stop > start then
+          if subject.size() > 0 then subject.push(' ') end
+          subject.append(message, start, stop - start)
+        elseif subject.size() > 0 then
+          separated = true
+        end
+        start = pos
+      end
+    end
+    (consume subject, "")
+
   fun author_time(): (GitTime | InvalidData) =>
     """
     Read the date after the first '>' in the author header. Expect one

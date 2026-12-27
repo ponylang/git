@@ -48,6 +48,31 @@ class \nodoc\ iso _TestCommitHeaders is UnitTest
     h.assert_eq[String](author, info.author)
     h.assert_eq[String](committer, info.committer)
     h.assert_eq[String](msg, info.message)
+    let raw: String = String.from_array([255; 0; 1])
+    let long: String = "ab\n".mul(20_000)
+    let joined: String = "ab ".mul(20_000)
+    let cases: Array[(String, String, String)] =
+      [
+        ("", "", "")
+        (" \t\n\r\n  ", "", "")
+        ("subject", "subject", "")
+        ("one\ntwo \t", "one two", "")
+        ("\t title \t\r", "\t title", "")
+        ("  first\n next   \n\n \n", "  first  next", "")
+        ("\none\r\ntwo\r\n\r\n  body \r\n\n", "one two", "  body \r\n\n")
+        ("a\n \t\n\n\t\n \tb", "a", " \tb")
+        ("a\rb\nc\t d\n\nbody\n\nlast", "a\rb c\t d", "body\n\nlast")
+        ("a\x0b\x0c\n\x0b\nb", "a\x0b\x0c \x0b b", "")
+        (raw + "\n\n" + raw, raw, raw)
+        (long + "\nend", joined.trim(0, joined.size() - 1), "end")
+      ]
+    for (original, title, rest) in cases.values() do
+      let value = CommitInfo._parse(info.id, start + who + "\n" + original)?
+      (let subject, let body) = value.message_parts()
+      h.assert_eq[String](title, subject)
+      h.assert_eq[String](rest, body)
+      h.assert_eq[String](original, value.message)
+    end
 
     let zero = _Names.zero()
     let invalid: Array[String] =
