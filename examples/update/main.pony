@@ -55,13 +55,13 @@ actor Main
         _merge_leaves(env)
         return
       end
-      if op == "apply-hunks" then
+      if (op == "apply-hunks") or (op == "reverse-hunks") then
         if (args(1)? != op) or (args.size() != 2) then
-          env.err.print("Use apply-hunks with no arguments.")
+          env.err.print("Use " + op + " with no arguments.")
           env.exitcode(1)
           return
         end
-        _apply_hunks(env)
+        _apply_hunks(env, op == "reverse-hunks")
         return
       end
       if op == "merge-lines" then
@@ -1143,18 +1143,24 @@ actor Main
       env.exitcode(1)
     end
 
-  fun _apply_hunks(env: Env) =>
+  fun _apply_hunks(env: Env, backwards: Bool) =>
+    let source = if backwards then "after" else "before" end
     try
-      let before = ReadInput(env, "before", 16_777_216)?
+      let base = ReadInput(env, source, 16_777_216)?
       let patch = ReadInput(env, "hunks", 41_943_040)?
-      match \exhaustive\ git.ApplyHunks(before where hunks = patch)
+      let result =
+        if backwards then git.ApplyHunks.reverse(base, patch)
+        else git.ApplyHunks(base, patch)
+        end
+      match \exhaustive\ result
       | let body: String => env.out.write(body)
       | git.InvalidData =>
         env.err.print("Cannot apply hunks. Check format, base and limits.")
         env.exitcode(1)
       end
     else
-      env.err.print("Cannot read before or hunks. Limits are 16 and 40 MiB.")
+      env.err.print(
+        "Cannot read " + source + " or hunks. Limits are 16 and 40 MiB.")
       env.exitcode(1)
     end
 

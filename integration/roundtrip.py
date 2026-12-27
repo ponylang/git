@@ -2202,20 +2202,25 @@ def line_changes(directory, run, env):
     before = directory / "before"
     after = directory / "after"
     patch = directory / "hunks"
-    command = "apply-hunks"
-    usage = b"Use apply-hunks with no arguments.\n"
-    unreadable = b"Cannot read before or hunks. Limits are 16 and 40 MiB.\n"
     invalid = b"Cannot apply hunks. Check format, base and limits.\n"
-    for args in (("check-" + command,), ("shallow-" + command,), (command, "extra")):
-        assert not run(*args, status=1, stderr=usage)
-    for path, limit in ((before, 16), (patch, 40)):
-        before.write_bytes(b"")
-        patch.write_bytes(b"")
-        path.unlink()
-        assert not run(command, status=1, stderr=unreadable)
-        with path.open("wb") as stream:
-            stream.truncate(limit * 1024 * 1024 + 1)
-        assert not run(command, status=1, stderr=unreadable)
+    for op, source in (("apply-hunks", before), ("reverse-hunks", after)):
+        usage = f"Use {op} with no arguments.\n".encode()
+        unreadable = f"Cannot read {source.name} or hunks. Limits are 16 and 40 MiB.\n".encode()
+        for args in (("check-" + op,), ("shallow-" + op,), (op, "extra")):
+            assert not run(*args, status=1, stderr=usage)
+        for path, limit in ((source, 16), (patch, 40)):
+            source.write_bytes(b"")
+            patch.write_bytes(b"")
+            path.unlink()
+            assert not run(op, status=1, stderr=unreadable)
+            with path.open("wb") as stream:
+                stream.truncate(limit * 1024 * 1024 + 1)
+            assert not run(op, status=1, stderr=unreadable)
+    after.write_bytes(b"b\n")
+    patch.write_bytes(b"@@ -1 +1 @@\n-private\n+b\n@@ -2 +2 @@\n")
+    assert not run("reverse-hunks", status=1, stderr=invalid)
+    after.unlink()
+    command = "apply-hunks"
     before.write_bytes(b"a\n")
     patch.write_bytes(b"@@ -1 +1 @@\n-a\n+private\n@@ -2 +2 @@\n")
     assert not run(command, status=1, stderr=invalid)
@@ -2224,6 +2229,14 @@ def line_changes(directory, run, env):
     patch.write_bytes(b"@@ -1 +1 @@\n-" + long + b"+short\n")
     assert run(command, stderr=b"", timeout=60) == b"short\n"
     before.unlink()
+    after.write_bytes(long)
+    patch.write_bytes(b"@@ -1 +1 @@\n-short\n+" + long)
+    assert run("reverse-hunks", stderr=b"", timeout=60) == b"short\n"
+    with after.open("r+b") as stream:
+        stream.seek(-2, 2)
+        stream.write(b"y")
+    assert not run("reverse-hunks", status=1, stderr=invalid, timeout=60)
+    after.unlink()
     failed = b"Cannot read before or after"
     for command in ("diff-lines", "diff-hunks", "diff-stat"):
         usage = b"Use " + command.encode()
@@ -2292,6 +2305,7 @@ def line_changes(directory, run, env):
         assert rendered == normalized, (a, b)
         patch.write_bytes(normalized)
         assert run("apply-hunks", stderr=b"") == b
+        assert run("reverse-hunks", stderr=b"") == a
         if rendered:
             target = directory / "replay"
             target.write_bytes(a)
@@ -2300,6 +2314,11 @@ def line_changes(directory, run, env):
                 input=b"--- a/replay\n+++ b/replay\n" + rendered,
                 cwd=directory, env=env, check=True, timeout=15)
             assert target.read_bytes() == b
+            subprocess.run(
+                ["git", "apply", "-R", "--unidiff-zero", "--whitespace=nowarn", "-"],
+                input=b"--- a/replay\n+++ b/replay\n" + rendered,
+                cwd=directory, env=env, check=True, timeout=15)
+            assert target.read_bytes() == a
             target.unlink()
 
     for n in (6, 7):

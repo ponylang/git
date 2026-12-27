@@ -18,13 +18,28 @@ primitive ApplyHunks
     Allow 40 MiB for the hunks. Return InvalidData for excess input
     or output, invalid hunks or a mismatch.
     """
-    if (before.size() > 16_777_216) or (hunks.size() > 41_943_040) then
+    _run(before, hunks, false)
+
+  fun reverse(after: String, hunks: String): (String | InvalidData) =>
+    """
+    Reconstruct the original bytes from the patched file and the same
+    forward hunks used by apply. Require the context and inserted lines
+    to match after. Restore deleted lines. Use the format, limits and
+    errors of apply. An empty patch returns after. Check both object IDs
+    when exact versions matter. Hunks can omit unchanged lines.
+    """
+    _run(after, hunks, true)
+
+  fun _run(base: String, hunks: String, backwards: Bool)
+    : (String | InvalidData)
+  =>
+    if (base.size() > _LineLimits.bytes()) or (hunks.size() > 41_943_040) then
       return InvalidData
     end
     try
       recover val
-        let parser = _ApplyHunks(before, hunks)?
-        if hunks.size() == 0 then before else parser()? end
+        let parser = _ApplyHunks(base, hunks, backwards)?
+        if hunks.size() == 0 then base else parser()? end
       end
     else
       InvalidData
@@ -33,13 +48,15 @@ primitive ApplyHunks
 class _ApplyHunks
   embed _base: _Lines
   let _data: String
+  let _reverse: Bool
   let _out: String ref = String
   var _pos: USize = 0
   var _old: USize = 0
   var _fresh: USize = 0
 
-  new create(before: String, hunks: String) ? =>
-    _base = _Lines(before, 100_000)?
+  new create(base: String, hunks: String, backwards: Bool) ? =>
+    _base = _Lines(base, _LineLimits.lines())?
+    _reverse = backwards
     _data = hunks
 
   fun ref apply(): String ref ? =>
@@ -49,13 +66,16 @@ class _ApplyHunks
 
   fun ref _hunk() ? =>
     _expect("@@ -")?
-    (let old, var remove) = _range()?
+    let left = _range()?
     _expect(" +")?
-    (let fresh, var add) = _range()?
+    let right = _range()?
     _expect(" @@\n")?
+    (let old, var remove) = if _reverse then right else left end
+    (let fresh, var add) = if _reverse then left else right end
     if (old -? _old) != (fresh -? _fresh) then error end
     _copy(old)?
 
+    let from_base: U8 = if _reverse then '+' else '-' end
     var changed = false
     while (remove > 0) or (add > 0) do
       let kind = _data(_pos)?
@@ -70,11 +90,11 @@ class _ApplyHunks
         size = size - 1
         if size == 0 then error end
       end
-      if kind != '+' then
+      if (kind == ' ') or (kind == from_base) then
         remove = remove -? 1
         _match_line(start, size)?
       end
-      if kind != '-' then
+      if kind != from_base then
         add = add -? 1
         _append(_data, start, size, 1)?
       end
@@ -95,11 +115,11 @@ class _ApplyHunks
     _old = stop
 
   fun ref _append(data: String, start: USize, size: USize, lines: USize) ? =>
-    // An unterminated output line can precede further deletions only.
+    // After an unterminated output line, only source lines can remain.
     if (_out.size() > 0) and (_out(_out.size() - 1)? != 10) then error end
-    if (_out.size() + size) > 16_777_216 then error end
+    if (_out.size() + size) > _LineLimits.bytes() then error end
     _fresh = _fresh + lines
-    if _fresh > 100_000 then error end
+    if _fresh > _LineLimits.lines() then error end
     _out.append(data, start, size)
 
   fun ref _range(): (USize, USize) ? =>
@@ -113,7 +133,7 @@ class _ApplyHunks
       end
     // A zero count names the gap after first lines.
     let offset = if count == 0 then first else first -? 1 end
-    if (offset + count) > 100_000 then error end
+    if (offset + count) > _LineLimits.lines() then error end
     (offset, count)
 
   fun ref _number(): USize ? =>
@@ -124,7 +144,7 @@ class _ApplyHunks
       if (byte < '0') or (byte > '9') then break end
       if (_pos > start) and (value == 0) then error end
       value = (value * 10) + (byte - '0').usize()
-      if value > 100_000 then error end
+      if value > _LineLimits.lines() then error end
       _pos = _pos + 1
     end
     if start == _pos then error end

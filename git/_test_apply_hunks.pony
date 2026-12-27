@@ -27,6 +27,15 @@ class \nodoc\ iso _TestApplyHunks is UnitTest
       "b\n".mul(1025),
       ApplyHunks("a\n".mul(1025), long) as String)
 
+    h.assert_eq[String](
+      "a\nother",
+      ApplyHunks.reverse("x\ny\nother", insert + next + drop) as String)
+    h.assert_eq[String]("a\n", ApplyHunks.reverse("x", tail) as String)
+    let first: String = "@@ -1 +1 @@\n+x\n-a\n" + marker
+    h.assert_eq[String]("a", ApplyHunks.reverse("x\n", first) as String)
+    h.assert_eq[String](
+      "-- a/file\n" + marker,
+      ApplyHunks.reverse("++ b/file\n" + marker, literal) as String)
     let pieces = [""; "\n"; "a\n"; "\r\n"; "a"; String.from_array([0; 255])]
     let bodies = Array[String]
     for p in pieces.values() do
@@ -40,6 +49,10 @@ class \nodoc\ iso _TestApplyHunks is UnitTest
           match \exhaustive\ ApplyHunks(a, patch)
           | let result: String => h.assert_eq[String](b, result, key)
           | InvalidData => h.fail(key)
+          end
+          match \exhaustive\ ApplyHunks.reverse(b, patch)
+          | let original: String => h.assert_eq[String](a, original, key)
+          | InvalidData => h.fail("reverse " + key)
           end
         end
       end
@@ -101,6 +114,20 @@ class \nodoc\ iso _TestHunkErrors is UnitTest
       end
     end
     _exact(h)
+    let extra = "@@ -1,2 +1 @@\n-a\n"
+    let split: String = extra + marker + "-b\n+x\n"
+    for malformed in
+      [ split; header + "-a\n+x\n" + marker; "@@ -2 +1 @@\n-a\n+x\n"
+        "@@ -1 +1,2 @@\n-a\n+x\n"; extra + "+x\n"; insert + "bad" ].values()
+    do
+      h.assert_true(ApplyHunks.reverse("x\n", malformed) is InvalidData)
+    end
+    h.assert_true(ApplyHunks.reverse("a\n", both) is InvalidData)
+    h.assert_true(ApplyHunks.reverse("b", both) is InvalidData)
+    let context = "@@ -1 +1,2 @@\n a\x00X\n+b\n"
+    h.assert_true(ApplyHunks.reverse("a\x00Y\nb\n", context) is InvalidData)
+    let restore: String = "@@ -1 +0,0 @@\n-a\n" + marker
+    h.assert_true(ApplyHunks.reverse("more", restore) is InvalidData)
 
   fun _exact(h: TestHelper) =>
     let deletion = "@@ -1 +0,0 @@\n-a\n"
@@ -119,6 +146,7 @@ class \nodoc\ iso _TestHunkLimits is UnitTest
     let bytes: String = "a".mul(limit)
     let lines: String = "\n".mul(100_000)
     let insert = "@@ -0,0 +1 @@\n+\n"
+    let drop = "@@ -1 +0,0 @@\n-\n"
     for exact in [bytes; lines].values() do
       let over: String = "\n" + exact
       h.assert_true(ApplyHunks(over, "@@ -1 +0,0 @@\n-\n") is InvalidData)
@@ -126,7 +154,12 @@ class \nodoc\ iso _TestHunkLimits is UnitTest
       h.assert_true(ApplyHunks(exact + "\n", "") is InvalidData)
       h.assert_true(ApplyHunks(exact, insert) is InvalidData)
       let shorter = exact.trim(1)
-      h.assert_eq[String]("\n" + shorter, ApplyHunks(shorter, insert) as String)
+      let expected: String = "\n" + shorter
+      h.assert_eq[String](expected, ApplyHunks(shorter, insert) as String)
+      h.assert_true(ApplyHunks.reverse(over, insert) is InvalidData)
+      h.assert_eq[String](exact, ApplyHunks.reverse(exact, "") as String)
+      h.assert_true(ApplyHunks.reverse(exact, drop) is InvalidData)
+      h.assert_eq[String](expected, ApplyHunks.reverse(shorter, drop) as String)
     end
     let all: String = "@@ -0,0 +1,100000 @@\n" + "+\n".mul(100_000)
     h.assert_eq[String](lines, ApplyHunks("", all) as String)
