@@ -105,6 +105,32 @@ primitive CreateBranch
 primitive _Commit
   fun limit(): USize => 67_108_864
 
+  fun parent_limit(): USize => 100_000
+
+  fun body(
+    tree_hex: String,
+    parents: Array[ObjectId] box,
+    author: Signature,
+    committer: Signature,
+    message: String,
+    budget: USize)
+    : String ?
+  =>
+    let a = author._format()
+    let c = committer._format()
+    // The tree line, identity labels and blank line take 64 bytes.
+    // Each formatted signature includes its newline.
+    let size = 64 + (48 * parents.size()) + a.size() + c.size() + message.size()
+    if size > budget then error end
+    let out = recover iso String(size) end
+    out .> append("tree ") .> append(tree_hex) .> push(10)
+    for id in parents.values() do
+      out .> append("parent ") .> append(id.hex) .> push(10)
+    end
+    out .> append("author ") .> append(a) .> append("committer ")
+      .> append(c) .> push(10) .> append(message)
+    consume out
+
   fun valid(message: String): Bool =>
     (message.size() > 0) and (message.size() <= _Commit.limit()) and
       not message.contains("\x00")
@@ -261,17 +287,13 @@ class _Builder
     old_id: (ObjectId | None))
     : Update ?
   =>
-    let who = author._format()
-    let lineage: String =
+    let parents: Array[ObjectId] val =
       match \exhaustive\ parent
-      | let id: ObjectId => "parent " + id.hex + "\n"
-      | None => ""
+      | let id: ObjectId => [id]
+      | None => []
       end
-    let header: String =
-      "tree " + _Hex(root) + "\n" + lineage + "author " + who +
-      "committer " + who + "\n"
-    if (header.size() + message.size()) > _budget then error end
-    let body: String = header + message
+    let body =
+      _Commit.body(_Hex(root), parents, author, author, message, _budget)?
     let next = ObjectId._create(_save(1, body)?)
     let list = recover iso Array[_Object] end
     _previous.scan(reuse_from)

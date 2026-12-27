@@ -40,6 +40,7 @@ actor \nodoc\ Main is TestList
     test(_TestPrivateRequest)
     test(_TestPrivatePack)
     test(_TestCreateBranch)
+    test(_TestCommitTree)
     test(_TestNewBranch)
     test(_TestFastForward)
     test(_TestReplaceFiles)
