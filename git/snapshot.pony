@@ -720,6 +720,39 @@ class val Snapshot
     | InvalidRequest => InvalidRequest
     end
 
+  fun line_origins(path: String, limit: USize): (LineOrigins | GitError) =>
+    """
+    Trace the lines of one regular file in this commit. Supply a literal
+    relative path. Return MissingPath for an absent path, InvalidRequest
+    for an invalid path, nonregular file or limit outside 1 through 1,000,
+    and MissingObject for a missing required object.
+
+    Each page follows up to limit first-parent steps. It stops after
+    one comparison of different blobs. Each insertion belongs to the
+    child commit. Use the alignments and limits of DiffLines. Ignore
+    changes to the executable bit. Do not follow renames. At a root,
+    assign the remaining lines to the root. If the parent lacks a
+    regular file at this path, assign them to the child. Stop once
+    every line has an origin.
+
+    Allow 500,000 parent IDs, 128 MiB of tree bodies and 1,000,000
+    entries per page. Count every visit and all parents of each commit
+    read. Excess gives InvalidData. Local snapshots can lack history.
+    Use OpenRepository.line_origins for local reads.
+    """
+    let parts = try _OriginPath(path, limit)? else return InvalidRequest end
+    _LineWalk(_objects).start(commit, false, parts, limit)
+
+  fun resume_line_origins(cursor: OriginCursor, limit: USize)
+    : (LineOrigins | GitError)
+  =>
+    """
+    Continue against the same objects with a fresh page budget.
+    Use the limits and errors of line_origins.
+    """
+    if not _FirstParent.valid(limit) then return InvalidRequest end
+    cursor._resume(_LineWalk(_objects), limit)
+
   fun path_history(
     path: String,
     limit: USize,

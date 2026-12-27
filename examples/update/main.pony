@@ -367,7 +367,9 @@ actor Main
         listing or building or dates or reading_tag or reading_object or
         (op == "peel-pin") or (op == "local-info") or (op == "local-info-pin")
       let history = (op == "first-parent") or (op == "first-parent-pin")
-      let filtered = (op == "path-history") or (op == "path-history-pin")
+      let filtered =
+        (op == "path-history") or (op == "path-history-pin") or
+          (op == "origins-pin")
       if inspecting or exporting or history or filtered or
         (op == "ancestor") or (op == "ancestor-pin") or
         (op == "indexed") or (op == "indexed-pin") or
@@ -393,7 +395,7 @@ actor Main
           | "added-pin" | "includes-pin" | "first-parent-pin" | "ancestor-pin"
           | "build-index-pin" | "path-history-pin" | "leaves-pin"
           | "entries-pin" | "object-pin" | "parse-pin" | "peel-pin"
-          | "nearest-tags-pin"
+          | "nearest-tags-pin" | "origins-pin"
           | "entry-pin" | "indexed-export-dir-pin" | "reachable-pin" =>
             try git.ObjectId.from_hex(name)?
             else
@@ -486,6 +488,11 @@ actor Main
           | let n: USize => n
           else
             _invalid_limit(env)
+            return
+          end
+          if op == "origins-pin" then
+            let page = git.OpenRepository.line_origins(dir, tip, args(5)?, limit)
+            _origins(env, dir, page, limit)
             return
           end
           if filtered then
@@ -1217,6 +1224,40 @@ actor Main
     else
       env.err.print("Cannot read before or after. The limit is 16 MiB each.")
       env.exitcode(1)
+    end
+
+  be _resume_origins(
+    env: Env,
+    dir: FilePath,
+    cursor: git.OriginCursor,
+    remaining: USize)
+  =>
+    let page = git.OpenRepository.resume_line_origins(dir, cursor, remaining)
+    _origins(env, dir, page, remaining)
+
+  fun _origins(
+    env: Env,
+    dir: FilePath,
+    result: (git.LineOrigins | git.GitError),
+    limit: USize)
+  =>
+    match \exhaustive\ result
+    | let err: git.GitError => _fail(env, err)
+    | let page: git.LineOrigins =>
+      match page.next
+      | let cursor: git.OriginCursor if page.edges < limit =>
+        _resume_origins(env, dir, cursor, limit - page.edges)
+        return
+      end
+      let out = recover iso String end
+      for line in page.lines.values() do
+        match \exhaustive\ line
+        | let id: git.ObjectId => out.append(id.hex)
+        | None => out.push('?')
+        end
+        out.push(10)
+      end
+      env.out.write(consume out)
     end
 
   fun _page_limit(arg: String): (USize | None) =>

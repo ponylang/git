@@ -994,6 +994,7 @@ def exercise(directory, program):
     merge_leaves(directory, git, run)
     exact_renames(git, run, repo)
     detect_renames(git, run, repo)
+    origins(git, run, repo)
     similarity(directory, git, run)
     make_index(directory, git, run)
     object_ids = entries(git, run, repo)
@@ -1327,6 +1328,69 @@ def similarity(directory, git, run):
     before.unlink()
     after.unlink()
     print("Verified similarity percentages against git diff -M1%")
+
+
+def origins(git, run, repo):
+    op = "origins-pin"
+    path = "origins.txt"
+
+    def commit(body, *parents, mode=b"100644"):
+        blob = git("hash-object", "-w", "--stdin", data=body).strip()
+        entry = mode + b" blob " + blob + b"\t" + path.encode() + b"\0"
+        tree = git("mktree", "-z", data=entry).strip()
+        args = [arg for parent in parents for arg in ("-p", parent)]
+        return git("commit-tree", tree, *args, data=b"history\n").strip()
+
+    root = commit(b"A\nB\nC\nD\n")
+    edit = commit(b"X\nA\nC\nY\nD\n", root)
+    mode = commit(b"X\nA\nC\nY\nD\n", edit, mode=b"100755")
+    body = b"X\nC\nZ\nD\n"
+    side = commit(body, root)
+    merge = commit(body, mode, side)
+    tip = commit(body, merge, mode=b"100755")
+    later = commit(b"X\nC\nZ\nE\nD\n", merge)
+    raw = git("blame", "--first-parent", "--line-porcelain", tip, "--", path)
+    ids = [row[:40] for row in raw.splitlines() if len(row) >= 41 and row[40:41] == b" "
+           and all(c in b"0123456789abcdef" for c in row[:40])]
+    assert ids == [edit, root, merge, root], ids
+
+    def check(directory, pin, limit, expected):
+        result = run(op, pin, directory, str(limit), path, stderr=b"")
+        assert result == b"".join(line + b"\n" for line in expected), result
+
+    packed = repo.parent / "origins.git"
+    git("init", "--bare", "-q", "--object-format=sha1", packed)
+    data = git("pack-objects", "--stdout", "--revs", data=tip + b"\n" + later + b"\n")
+    git("--git-dir", packed, "index-pack", "--stdin", data=data)
+    unknown = b"?"
+    for directory in (repo, packed):
+        check(directory, tip, 1, [unknown] * 4)
+        for depth in (2, 3):
+            check(directory, tip, depth, [unknown, unknown, merge, unknown])
+        check(directory, tip, 4, ids)
+        check(directory, later, 1, [unknown, unknown, unknown, later, unknown])
+        check(directory, later, 2, [unknown, unknown, merge, later, unknown])
+        check(directory, later, 1000, [edit, root, merge, later, root])
+    partial = repo.parent / "partial-origins.git"
+    git("init", "--bare", "-q", "--object-format=sha1", partial)
+    objects = [later, git("rev-parse", later + b"^{tree}").strip(),
+               git("rev-parse", later + b":origins.txt").strip(), merge,
+               git("rev-parse", merge + b"^{tree}").strip(),
+               git("rev-parse", merge + b":origins.txt").strip()]
+    data = git("pack-objects", "--stdout", data=b"\n".join(objects) + b"\n")
+    git("--git-dir", partial, "index-pack", "--stdin", data=data)
+    check(partial, later, 1, [unknown, unknown, unknown, later, unknown])
+    assert not run(op, later, partial, "2", path, failure=b"object is missing")
+    args = (tip, repo, "2", path)
+    for bad in ((op, *args[:-1]), (op, *args, "extra"), ("check-" + op, *args),
+                ("shallow-" + op, *args)):
+        assert not run(*bad, failure=b"Check the operation")
+    for limit in ("0", "01", "1001"):
+        assert not run(op, tip, repo, limit, path, failure=b"Use a limit")
+    assert not run(op, "HEAD", repo, "1", path, failure=b"40 lowercase")
+    assert not run(op, tip, repo, "1", "missing", failure=b"path does not exist")
+    assert not run(op, b"1" * 40, repo, "1", path, failure=b"object is missing")
+    print("Verified first-parent line origins and partial results")
 
 
 def detect_renames(git, run, repo):

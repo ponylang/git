@@ -170,6 +170,32 @@ class _IndexedStore
     _close()
     result
 
+  fun ref line_origins(
+    id: ObjectId,
+    peel: Bool,
+    parts: Array[String] val,
+    limit: USize)
+    : (LineOrigins | GitError)
+  =>
+    let result =
+      match \exhaustive\ _prepare(_Index.limit())
+      | None => _LineWalk(this).start(id, peel, parts, limit)
+      | let err: GitError => err
+      end
+    _close()
+    result
+
+  fun ref resume_line_origins(cursor: OriginCursor, limit: USize)
+    : (LineOrigins | GitError)
+  =>
+    let result =
+      match \exhaustive\ _prepare(_Index.limit())
+      | None => cursor._resume(_LineWalk(this), limit)
+      | let err: GitError => err
+      end
+    _close()
+    result
+
   fun ref path_history(
     id: ObjectId,
     peel: Bool,

@@ -127,6 +127,10 @@ class _Lines
       end
     end
 
+primitive _LineLimits
+  fun bytes(): USize => 16_777_216
+  fun lines(): USize => 100_000
+
 class _LineDiff
   embed _a: _Lines
   embed _b: _Lines
@@ -138,8 +142,8 @@ class _LineDiff
   new create(
     before: String,
     after: String,
-    bytes: USize = 16_777_216,
-    lines: USize = 100_000,
+    bytes: USize = _LineLimits.bytes(),
+    lines: USize = _LineLimits.lines(),
     edits: USize = 2_048,
     checks: USize = 16_777_216,
     work: USize = 134_217_728)
