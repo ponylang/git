@@ -749,16 +749,19 @@ match \exhaustive\ git.ApplyHunks(before where hunks = patch)
 end
 ```
 
-Before each hunk, skip the same number of unchanged lines on each side. The two start numbers can differ after an insertion or deletion. Context and deleted lines must match the original bytes at those positions, including line endings. Each hunk must contain an addition or deletion. The parser accepts adjacent hunks and explicit counts of one. Use decimal numbers without leading zeros. Preserve LF after each record, including the marker for a missing final newline.
+To undo the patch, call `git.ApplyHunks.reverse(after, patch)`. Supply the patched bytes and the same forward hunks. The operation checks the context and inserted lines against the patched bytes. It restores the deleted lines. Both directions use the same format and limits.
 
-The result contains all unchanged lines outside the hunks. The operation does not verify those lines. An empty patch gives the original file. Dropping a complete hunk or a final newline marker can leave valid input with a different result. Check both object IDs against trusted values when you need to verify the original and the result.
+Before each hunk, skip the same number of unchanged lines on each side. The two start numbers can differ after an insertion or deletion. When you apply the patch, context and deleted lines must match the original bytes at those positions, including line endings. Each hunk must contain an addition or deletion. The parser accepts adjacent hunks and explicit counts of one. Use decimal numbers without leading zeros. Preserve LF after each record, including the marker for a missing final newline.
 
-Allow 16 MiB and 100,000 lines each for the original file and the result. Allow 40 MiB for the hunks. The operation returns `InvalidData` if a limit, a format check or a comparison fails.
+The result contains all unchanged lines outside the hunks. The operation does not verify those lines. An empty patch returns the input bytes in either direction. Dropping a complete hunk or a final newline marker can leave valid input with a different result. Check both object IDs against trusted values when you need to verify the original and the result.
+
+Allow 16 MiB and 100,000 lines each for the input file and the result. Allow 40 MiB for the hunks. The operation returns `InvalidData` if a limit, a format check or a comparison fails.
 
 On Unix, set `UPDATE` to the absolute path of the update example. In a fresh private directory, prepare stable regular files named `before` and `after`. Use new output files. The commands write raw bytes that can include sensitive data and terminal controls.
 
 ```sh
-"$UPDATE" diff-hunks >hunks && "$UPDATE" apply-hunks >result && cmp after result
+"$UPDATE" diff-hunks >hunks && "$UPDATE" apply-hunks >result && cmp after result &&
+"$UPDATE" reverse-hunks >restored && cmp before restored
 ```
 
 Check the exit status. The example exits with 1 on bad arguments, a read error or invalid data. A write failure can truncate the output even at exit 0.

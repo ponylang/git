@@ -7,6 +7,7 @@ prefer_basename to pair ambiguous moves as well.
 Use Repository.detect_renames or OpenRepository.detect_renames to include
 possible moves with edits.
 Apply exact unified hunks to one file with ApplyHunks.
+Undo them with ApplyHunks.reverse and the patched file.
 Combine changes to different paths with MergeLeaves.
 Combine edits to one file with MergeLines.
 Compute an ID from raw bytes with ObjectId.from_body.
