@@ -320,6 +320,14 @@ primitive FirstParent
 
 On Unix, the [update example](examples/update/) accepts `local-info HEAD .git` or `local-info-pin ID .git`. It prints the commit, tree and parent IDs on one line, then the author and committer on separate lines, then the message. Treat the output as untrusted bytes. Keep it out of CI logs. Reject arguments that start with `-pony` or `--pony` before launch. Check the exit status. A failed write can truncate the message even at exit 0. Use the library directly when you need the complete message.
 
+#### Writing a UTC offset
+
+Use `git.Signature.with_offset_minutes(name, email, seconds, offset_minutes)?` for an author, committer or tagger. Supply the same Unix seconds as for `git.Signature(name, email, seconds)?`. The offset changes the local time shown for that instant. It leaves the seconds unchanged. Supply signed minutes east of UTC from -1,439 to 1,439. For example, -210 minutes gives `-0330` and -330 minutes gives `-0530`. The constructor rejects offsets outside this range.
+
+You can reuse `seconds` and `offset_minutes` from a [GitTime](#reading-commit-dates). Both constructors write zero as `+0000`. Rebuilding an identity that used `-0000` changes the bytes and can change the object ID. For the original spelling, read `CommitInfo.author`, `CommitInfo.committer` or `TagInfo.tagger` when present. Keep the original object for an exact copy.
+
+Try `commit-tree-offsets` in place of [commit-tree](#building-a-commit). The example uses -210 minutes for the author and 345 minutes for the committer. The headers contain `1700000000 -0330` and `1700000000 +0545`. The same input checks and body length calculation apply.
+
 #### Reading commit dates
 
 Use `info.committer_time()` to read the date from the committer header. Use `info.author_time()` for the author header. A rebase can preserve the author date and change the committer date. Neither date proves when a change occurred. Clocks can disagree and a parent can have a later date than its child.

@@ -182,9 +182,10 @@ def exercise(directory, program):
         "GIT_COMMITTER_DATE": "1700000000 +0000",
     }
 
-    def git(*args, data=b""):
+    def git(*args, data=b"", dates=None):
         return subprocess.check_output(
-            ["git", *args], cwd=repo, input=data, env=env, timeout=15
+            ["git", *args], cwd=repo, input=data, env={**env, **(dates or {})},
+            timeout=15
         )
 
     def run(*args, failure=None, cwd=directory, status=0, diagnostic=None,
@@ -1366,21 +1367,28 @@ def commit_tree(directory, git, run):
     command = "commit-tree"
     unreadable = b"Cannot read commit.message"
     invalid = b"Invalid commit"
-    for args in ((command,), ("check-" + command, tree), ("shallow-" + command, tree)):
-        assert not run(*args, cwd=work, failure=b"Check the operation")
-    assert not run(command, tree, cwd=work, failure=unreadable)
+    shifted = "commit-tree-offsets"
+    for op in (command, shifted):
+        for args in ((op,), ("check-" + op, tree), ("shallow-" + op, tree)):
+            assert not run(*args, cwd=work, failure=b"Check the operation")
+        assert not run(op, tree, cwd=work, failure=unreadable)
 
-    def compare(msg, *parents):
+    def compare(msg, *parents, operation=command, dates=None):
         args = [arg for parent in parents for arg in ("-p", parent)]
-        oid = git(command, tree, *args, data=msg).strip()
+        oid = git(command, tree, *args, data=msg, dates=dates).strip()
         path.write_bytes(msg)
-        actual = run(command, tree, *parents, cwd=work)
+        actual = run(operation, tree, *parents, cwd=work)
         assert actual == git("cat-file", "commit", oid)
         assert oid == git("hash-object", "-t", "commit", "--stdin", data=actual).strip()
         return oid
 
     root = compare(b"first")
-    left = compare(b"\nleft\r\n", root)
+    dates = {"GIT_AUTHOR_DATE": "1700000000 -0330",
+             "GIT_COMMITTER_DATE": "1700000000 +0545"}
+    msg = b"\nleft\r\n"
+    oid = compare(msg, root, operation=shifted, dates=dates)
+    left = compare(msg, root)
+    assert left != oid
     right = compare("right π\n\n".encode(), root)
     compare(b"merge", right, left)
     compare(b"reverse", left, right)
