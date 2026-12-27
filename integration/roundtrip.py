@@ -136,7 +136,7 @@ def exercise(directory, program):
     def push(*args, race=False):
         advertise("receive-pack", "receive.refs")
         request = run(*args)
-        if args[0] == "delete":
+        if args[0] in ("delete", "delete-if"):
             assert request.endswith(b"0000")
             assert request[4:44] == git("rev-parse", args[1]).strip()
         elif args[0] == "tag":
@@ -913,7 +913,7 @@ def release_flow(directory, repo, git, run, fetch, push):
         assert git("rev-parse", "HEAD^{tree}").strip() == tree()
         fetch(branch, shallow=True)
 
-    push("shallow-atomic", branch, version, trigger)
+    push("shallow-atomic-if", branch, version, trigger, b"id=" + start)
     assert not git("tag", "-l", "release-0.8.1")
     body = (b"object " + tip + b"\ntype commit\ntag 0.8.1\n"
             b"tagger CI Bot <ci@example.org> 1700000000 +0000\n\nVersion 0.8.1\n")
@@ -922,7 +922,7 @@ def release_flow(directory, repo, git, run, fetch, push):
     push("shallow-tag", branch, announcement)
     assert git("rev-parse", announcement).strip() == tip
     fetch(branch, shallow=True)
-    push("delete", announcement)
+    push("delete-if", announcement, b"id=" + tip)
     assert git("tag", "-l") == b"0.8.1\n"
     assert git("cat-file", "tag", version) == body
     assert git("rev-parse", branch).strip() == tip
@@ -951,10 +951,29 @@ def atomic_tags(directory, git, run, advertise, fetch):
         assert not run("atomic", *params, failure=b"is invalid")
 
     advertise("receive-pack", "receive.refs")
+    stale = b"differs from the expected value"
+    event = b"id=" + original
+    peeled = b"id=" + base
+    fetch(branch)
+    for prefix in ("", "check-"):
+        assert not run(prefix + "delete", trigger, event, failure=b"invalid")
+        for op, params in (("delete-if", (trigger,)), ("atomic-if", args)):
+            for bad in ((), (event, b"extra")):
+                assert not run(prefix + op, *params, *bad, failure=b"last argument")
+            for bad in (original, b"id=", b"xx=" + original,
+                        b"id=" + b"0" * 40, b"id=" + b"A" * 40):
+                assert not run(prefix + op, *params, bad, failure=b"40 lowercase")
+            assert not run(prefix + op, *params, peeled, failure=stale)
+    assert not run("shallow-delete-if", trigger, event, failure=b"invalid")
+    assert not run("delete-if", "refs/tags/lost", event, failure=b"missing")
+    assert not run("delete-if", branch, event, failure=b"invalid")
+    assert run("delete-if", trigger, event) == run("delete", trigger)
     fetch("HEAD")
     invalid("HEAD", version, trigger)
     fetch(branch, shallow=True)
     shallow_request = run("shallow-atomic", *args)
+    assert run("shallow-atomic-if", *args, event) == shallow_request
+    assert not run("shallow-atomic-if", *args, peeled, failure=stale)
     shallow_response = (directory / "response").read_bytes()
     shallow_refs = (directory / "upload.refs").read_bytes()
     fetch(branch)
@@ -970,13 +989,25 @@ def atomic_tags(directory, git, run, advertise, fetch):
     fetch(branch)
     advertise("receive-pack", "receive.refs")
     assert not run("atomic", *args, failure=b"differs from the expected value")
+    assert not run("atomic-if", *args, event, failure=stale)
+    assert not run("atomic-if", *args, b"id=" + changed, failure=stale)
+    advertise("upload-pack", "old.refs")
+    # Both listings now agree on the replacement. The event still names
+    # the first annotation, which points to the same commit.
+    assert not run("atomic-if", *args, event, failure=stale)
+    assert not run("delete-if", trigger, event, failure=stale)
     git("update-ref", trigger, original)
+    advertise("receive-pack", "receive.refs")
+    assert not run("delete-if", trigger, b"id=" + changed, failure=stale)
+    advertise("upload-pack", "old.refs")
+    fetch(branch)
     git("config", "receive.advertiseAtomic", "false")
     advertise("receive-pack", "receive.refs")
     assert not run("atomic", *args, failure=b"Unsupported")
     git("config", "receive.advertiseAtomic", "true")
     advertise("receive-pack", "receive.refs")
     request = run("atomic", *args)
+    assert run("atomic-if", *args, event) == request
     assert request == shallow_request and b"report-status atomic\n" in request
     body = (b"object " + tip + b"\ntype commit\ntag v1\n"
             b"tagger CI Bot <ci@example.org> 1700000000 +0000\n\nVersion v1\n")
@@ -994,12 +1025,15 @@ def atomic_tags(directory, git, run, advertise, fetch):
         status.write_bytes(result)
         if race is None:
             run("check-atomic", *args)
+            assert not run("check-atomic-if", *args, event)
+            assert not run("check-atomic-if", *args, peeled, failure=stale)
             uploaded = directory / "upload.refs"
             response = directory / "response"
             full_refs, full_response = uploaded.read_bytes(), response.read_bytes()
             uploaded.write_bytes(shallow_refs)
             response.write_bytes(shallow_response)
             assert not run("check-shallow-atomic", *args)
+            assert not run("check-shallow-atomic-if", *args, peeled, failure=stale)
             status.write_bytes(result[:-1])
             assert not run("check-shallow-atomic", *args, failure=b"incomplete")
             uploaded.write_bytes(full_refs)
@@ -1024,6 +1058,13 @@ def atomic_tags(directory, git, run, advertise, fetch):
         status.unlink()
         git("update-ref", "-d", version)
         git("update-ref", trigger, original)
+    advertise("upload-pack", "upload.refs")
+    advertise("receive-pack", "receive.refs")
+    deletion = run("delete-if", trigger, event)
+    status.write_bytes(git("receive-pack", "--stateless-rpc", ".", data=deletion))
+    assert not run("check-delete-if", trigger, event)
+    assert not run("check-delete-if", trigger, peeled, failure=stale)
+    assert not git("tag", "-l", "release-1")
     git("fsck", "--strict", "--no-dangling")
     print("Verified atomic tags, stale trigger, unsupported server and both races")
 
