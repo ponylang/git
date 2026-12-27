@@ -2,6 +2,8 @@
 Use OpenRepository for a stable local Git directory.
 Use OpenRepository.entries to list one local directory.
 Use OpenRepository.index to read the staging index without opening objects.
+Use OpenRepository.diff_staged to compare the index with a commit.
+With a base ID, it uses pack indexes and skips the whole-pack checksum.
 Use OpenRepository.refs for names and IDs alone. Use OpenRepository.file to
 read a single path without loading the whole tree. On Linux use
 OpenRepository.export_directory to extract one directory. Use

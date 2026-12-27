@@ -250,6 +250,17 @@ class _IndexedStore
     _close()
     result
 
+  fun ref diff_staged(base: ObjectId, items: Array[IndexEntry] val)
+    : (Array[TreeChange] | GitError)
+  =>
+    let result =
+      match \exhaustive\ _resolve(base, _Index.limit())
+      | (_, let root: String) => _StagedDiff(items)((this, root))
+      | let err: GitError => err
+      end
+    _close()
+    result
+
   fun ref diff(base: ObjectId, tip: ObjectId): (Array[TreeChange] | GitError) =>
     let result =
       match \exhaustive\ _prepare(_Index.limit())

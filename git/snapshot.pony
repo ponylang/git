@@ -15,6 +15,12 @@ class val Entry
     mode = m
     id = ObjectId._create(raw)
 
+  new val _staged(item: IndexEntry) =>
+    let path = item.path
+    name = try path.trim(path.rfind("/")?.usize() + 1) else path end
+    mode = item.mode
+    id = item.id
+
   new val _at_path(entry: Entry, path: String) =>
     // Retaining the original name or mode would keep the tree body alive.
     name = path.trim(path.size() - entry.name.size())

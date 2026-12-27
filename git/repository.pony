@@ -260,6 +260,22 @@ primitive OpenRepository
     """
     _Local(dir).includes(target, ancestor)
 
+  fun diff_staged(dir: FilePath, base: (ObjectId | None))
+    : (Array[TreeChange] val | GitError)
+  =>
+    """
+    Compare a commit with the staging index in path byte order. Pass
+    None for an empty base. With no index, the result lists every base
+    file as a deletion. Reject conflicts with Unsupported. Ignore intent-to-add
+    entries. Skip refs and the working tree.
+
+    Use the rights and limits of index. For a commit, also use the
+    rights and indexed read limits of file. Peel annotated tags. Visit
+    all base trees within 128 MiB and 100,000 entries. Limit base paths
+    to 16 MiB including prefixes, 4096 bytes and 64 components per path.
+    """
+    recover val _Local(dir).diff_staged(base) end
+
   fun diff(dir: FilePath, base: ObjectId, tip: ObjectId)
     : (Array[TreeChange] val | GitError)
   =>
@@ -503,6 +519,26 @@ class _Local
     match \exhaustive\ _indexed(target)
     | (let tip: ObjectId, let store: _IndexedStore) =>
       store.includes(tip, ancestor)
+    | let err: GitError => err
+    end
+
+  fun ref diff_staged(base: (ObjectId | None))
+    : (Array[TreeChange] | GitError)
+  =>
+    match \exhaustive\ index()
+    | let items: Array[IndexEntry] val =>
+      for item in items.values() do
+        if item.stage != 0 then return Unsupported end
+      end
+      match base
+      | let id: ObjectId =>
+        match \exhaustive\ _indexed(id)
+        | (_, let store: _IndexedStore) => store.diff_staged(id, items)
+        | let err: GitError => err
+        end
+      else
+        _StagedDiff(items)(None)
+      end
     | let err: GitError => err
     end
 

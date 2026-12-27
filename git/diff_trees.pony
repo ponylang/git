@@ -8,7 +8,11 @@ class val TreeChange
   let before: (Entry | None)
   let after: (Entry | None)
 
-  new val _create(p: String, old: (Entry | None), fresh: (Entry | None)) =>
+  new val _create(
+    p: String,
+    old: (Entry | None),
+    fresh: (Entry | IndexEntry | None))
+  =>
     path = p
     before =
       match old
@@ -16,6 +20,7 @@ class val TreeChange
       end
     after =
       match fresh
+      | let entry: IndexEntry => Entry._staged(entry)
       | let entry: Entry => Entry._at_path(entry, p)
       end
 
