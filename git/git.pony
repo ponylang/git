@@ -8,14 +8,17 @@ without parent history. Use OpenRepository.includes for ancestry and
 OpenRepository.additions for paths added since the first parent.
 Use CompareHistory or OpenRepository.compare_history to count commits
 ahead and behind and get all merge bases in one call.
+Use CommitRange or OpenRepository.commit_range to list commits reachable
+from a tip that are absent from the base history.
 Use MergeBases to find all best common ancestors of two snapshots.
 Use OpenRepository.merge_bases for two local object IDs.
 Use DiffTrees to compare two snapshots. Use OpenRepository.diff to
 compare two local IDs.
 Use OpenRepository.info to inspect a local commit and find its parents.
 The OpenRepository methods file, snapshot, at_id, export_directory,
-info, tag_info, first_parent_log, diff, merge_bases, compare_history, includes
-and additions use pack indexes. They skip the whole-pack checksum.
+info, tag_info, first_parent_log, diff, merge_bases, compare_history,
+commit_range, includes and additions use pack indexes.
+They skip the whole-pack checksum.
 Use OpenRepository.tag_info or Snapshot.tag_info to inspect an annotated tag.
 Use Snapshot.info to inspect commits in memory.
 Read dates with CommitInfo.author_time and CommitInfo.committer_time.

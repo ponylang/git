@@ -178,24 +178,39 @@ class _IndexedStore
     if result isnt None then return result end
     plan.write(destination)
 
-  fun ref compare_history(left: ObjectId, right: ObjectId)
-    : (HistoryComparison | GitError)
+  fun ref commit_range(base: ObjectId, tip: ObjectId)
+    : (Array[ObjectId] val | GitError)
   =>
     let result =
-      match \exhaustive\ _prepare(_Index.limit())
-      | None => _history(left, right)
+      match \exhaustive\ _history_pair(base, tip)
+      | (let a: ObjectId, let b: ObjectId) =>
+        _HistoryWalk(this, this).range(a, b)
       | let err: GitError => err
       end
     _close()
     result
 
-  fun ref _history(left: ObjectId, right: ObjectId)
+  fun ref compare_history(left: ObjectId, right: ObjectId)
     : (HistoryComparison | GitError)
   =>
+    let result =
+      match \exhaustive\ _history_pair(left, right)
+      | (let a: ObjectId, let b: ObjectId) => _HistoryWalk(this, this)(a, b)
+      | let err: GitError => err
+      end
+    _close()
+    result
+
+  fun ref _history_pair(left: ObjectId, right: ObjectId)
+    : ((ObjectId, ObjectId) | GitError)
+  =>
+    match _prepare(_Index.limit())
+    | let err: GitError => return err
+    end
     match \exhaustive\ _Read.commit_target(left, this, true)
     | (let a: ObjectId, _) =>
       match \exhaustive\ _Read.commit_target(right, this, true)
-      | (let b: ObjectId, _) => _HistoryWalk(this, this)(a, b)
+      | (let b: ObjectId, _) => (a, b)
       | let err: GitError => err
       end
     | let err: GitError => err

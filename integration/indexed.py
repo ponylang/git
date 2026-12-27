@@ -172,6 +172,8 @@ def check_index(repo, env):
                         failure=UNSUPPORTED)
     assert not repo.run("merge-bases", commit.hex(), commit.hex(), repo.path,
                         failure=UNSUPPORTED)
+    assert not repo.run("commit-range", commit.hex(), commit.hex(), repo.path,
+                        failure=UNSUPPORTED)
     large = change(index, offsets, word(1 << 31))
     idx.write_bytes(signed(large[:-40] + struct.pack(">Q", 1 << 31) + large[-40:]))
     repo.check(failure=UNSUPPORTED)
@@ -577,18 +579,28 @@ def check_history(repo, env):
 
     assert bases(root, no_tree) == root.hex().encode() + b"\n"
     assert bases(tip, tip) == tip.hex().encode() + b"\n"
+
+    def commits(x, y, **kwargs):
+        return repo.run("commit-range", x.hex(), y.hex(), repo.path, **kwargs)
+
+    assert commits(root, no_tree) == no_tree.hex().encode() + b"\n"
+    assert commits(tip, tip) == b""
     zero_tree = commit(bytes(20))
+    assert not commits(zero_tree, zero_tree, failure=BAD)
     assert not bases(zero_tree, zero_tree, failure=BAD)
     short = repo.loose(b"commit", b"tree " + absent + b"\nparent bad\n\n")
     for bad, reason in ((missing, MISSING), (invalid, BAD), (tip, MISSING),
                         (short, BAD), (commit(tree, invalid), BAD),
                         (commit(tree, tree), BAD), (commit(tree, bytes(20)), BAD)):
+        assert not commits(root, bad, failure=reason)
+        assert not commits(bad, root, failure=reason)
         assert not bases(root, bad, failure=reason)
         assert not bases(bad, root, failure=reason)
         assert not repo.run("ahead-behind", bad.hex(), root.hex(), repo.path,
                             failure=reason)
     with as_link(repo.path):
         assert not bases(root, no_tree, failure=IO)
+        assert not commits(root, no_tree, failure=IO)
     for oid, failure in ((no_tree, MISSING), (commit(tree, no_tree), MISSING),
                          (commit(tree, missing, root), MISSING), (invalid, BAD),
                          (commit(tree, tree), BAD)):
@@ -607,6 +619,7 @@ def check_history(repo, env):
     # Force a CRC error on the packed parent even though it is also loose.
     body = zlib.decompress(repo.loose_path(root).read_bytes()).split(b"\0", 1)[1]
     path = repo.install(pack([(root, record(1, body))]))
+    assert commits(root, no_tree) == no_tree.hex().encode() + b"\n"
     assert repo.run("includes-pin", tip.hex(), repo.path, root.hex()) == b"included\n"
     assert repo.run("added-pin", tip.hex(), repo.path, "dir=") == b"x\0"
     idx = path.with_suffix(".idx")
@@ -615,6 +628,7 @@ def check_history(repo, env):
     assert not diff(root, tip, failure=BAD)
     assert not diff(tip, root, failure=BAD)
     assert not bases(root, no_tree, failure=BAD)
+    assert not commits(root, no_tree, failure=BAD)
     assert not repo.run("includes-pin", tip.hex(), repo.path, root.hex(), failure=BAD)
     assert not repo.run("added-pin", tip.hex(), repo.path, "dir=", failure=BAD)
 

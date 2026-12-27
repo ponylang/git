@@ -172,6 +172,16 @@ The `ahead` field counts commits reachable only from the first commit. The `behi
 
 On Unix, run `build/release/update ahead-behind "$LOCAL_ID" "$UPSTREAM_ID" .git` with full lowercase IDs. Reject arguments starting with `-pony` or `--pony` before launch. Require exit 0 and exactly two decimal counts separated by one space and followed by a newline. The first count is ahead. The second is behind.
 
+#### Listing commits in a range
+
+To list the commits since a release, use the release as the base and the new revision as the tip. Call `git.CommitRange(base, tip)` with two snapshots or `git.OpenRepository.commit_range(dir, base_id, tip_id)` with two local IDs. The result is an immutable array of commit IDs or a `GitError`.
+
+The range `base..tip` includes each commit reachable from the tip unless it is also reachable from the base. The walk follows all parents through merges. Each ID occurs once. Children precede their parents. The order between independent commits can vary. Unrelated histories give the full tip history.
+
+The [merge-base rules](#finding-merge-bases) apply to stored links, tags and read limits. Equal commit IDs give an empty range without a parent walk. Otherwise supply the complete base history. The tip walk stops at any commit in that history. The tip store can omit those shared commits. A missing required commit gives `MissingObject`.
+
+On Unix, run `build/release/update commit-range "$BASE_ID" "$TIP_ID" .git` with full lowercase IDs. Reject arguments starting with `-pony` or `--pony` before launch. The example prints one ID per line. Check the exit status. A failed write can truncate the output even at exit 0. Use the library directly when you need the complete list.
+
 #### Checking local history
 
 Use `OpenRepository.includes(dir, "HEAD", proposal)` to check a saved commit ID against a local tip. Pass a commit `ObjectId` for `proposal`. The search follows every parent until it finds the commit or exhausts the available history. It checks the matching commit itself. A parent ID alone does not establish a match. The search can succeed without the trees. It returns `false` only after a complete search. If the search finishes without a match and any parent is missing, it returns `MissingObject`. Other read errors stop the search.

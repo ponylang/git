@@ -879,9 +879,27 @@ def merge_bases(git, run, repo, env):
                              local + b"..." + upstream)
                 assert run("ahead-behind", local, upstream, repo) == counts.replace(b"\t", b" ")
 
+                parents = git("rev-list", "--parents", local + b".." + upstream)
+                rows = [line.split() for line in parents.splitlines()]
+                output = run("commit-range", local, upstream, repo)
+                ids = output.splitlines()
+                assert output == b"".join(oid + b"\n" for oid in ids)
+                assert sorted(ids) == sorted(row[0] for row in rows)
+                positions = {oid: i for i, oid in enumerate(ids)}
+                for child, *links in rows:
+                    for parent in links:
+                        if parent in positions:
+                            assert positions[child] < positions[parent]
+
     verify()
     git("repack", "-ad")
     verify()
+    for cmd in ("check-commit-range", "shallow-commit-range"):
+        assert not run(cmd, left, right, repo, failure=b"Check")
+    assert not run("commit-range", left, right, repo, "extra", failure=b"Check")
+    for x, y in ((left, b"0" * 40), (b"not-an-id", right)):
+        assert not run("commit-range", x, y, repo, failure=b"40 lowercase")
+    print("Verified two-dot commit ranges and parent order against Git")
     for cmd in ("check-ahead-behind", "shallow-ahead-behind"):
         assert not run(cmd, left, right, repo, failure=b"Check")
     assert not run("ahead-behind", left, right, repo, "extra", failure=b"Check")

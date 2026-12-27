@@ -1,6 +1,6 @@
 # Examples
 
-See the [library README](../README.md) for the HTTPS build commands and use `make build-examples` for `update`. Run `fetch` and `update` in a private directory on Unix for binary output. Reject arguments that start with `-pony` or `--pony` before launch. Both examples write bundles to `saved/repo.bundle` and fail to save if `saved` already exists.
+See the [library README](../README.md) for the HTTPS build commands and use `make build-examples` for `update`. Run `fetch` and `update` in a private directory on Unix for binary output and reject arguments starting with `-pony` or `--pony` before launch. Both examples write bundles to `saved/repo.bundle` and fail to save if `saved` already exists.
 
 ## [fetch](fetch/)
 
@@ -8,7 +8,7 @@ Reads one file over HTTPS at depth one with `Server.fetch` for a ref or `Server.
 
 ## [update](update/)
 
-Uses `OpenRepository` to read [commit metadata](../README.md#inspecting-a-commit), [dates](../README.md#reading-commit-dates), [annotated tags](../README.md#inspecting-an-annotated-tag), [first-parent history](../README.md#following-the-first-parent), [local history](../README.md#checking-local-history), [refs](../README.md#local-repositories), [files](../README.md#reading-one-local-file) and [trees](../README.md#reading-one-local-snapshot), [export one directory](../README.md#exporting-one-local-directory), count [commits ahead and behind](../README.md#counting-commits-ahead-and-behind), find [merge bases](../README.md#finding-merge-bases) or compare two commits with [`diff-pins`](../README.md#comparing-two-commits). Prepare requests for [pins](../README.md#fetching-an-exact-commit) and [bundle refresh](../README.md#refreshing-a-saved-bundle), read a [saved pack](../README.md#saving-one-pinned-snapshot) with `ReadPack` or export a directory with [`bundle-export-dir`](../README.md#exporting-one-directory). During preparation, exit 2 means matching commit IDs for [`Snapshot.fast_forward`](../README.md#advancing-a-branch) or an unchanged tree for edits during [branch creation](../README.md#creating-a-branch-from-a-snapshot) or [site publication](../README.md#publishing-a-generated-site). Use [`rotate`](../README.md#archiving-release-notes) to archive release notes, [`atomic`](../README.md#publishing-a-version-tag) to prepare a version tag and trigger deletion together, [`replace-tag-if`](../README.md#moving-a-release-tag) to move a tag, and [`delete-if` or `atomic-if`](../README.md#checking-the-tag-from-a-ci-event) to check the direct tag ID from a CI event before proposing a deletion.
+Reads [local repositories](../README.md#local-repositories) with `OpenRepository` and exports [saved data](../README.md#exporting-one-directory). Lists [commits in a range](../README.md#listing-commits-in-a-range), finds [merge bases](../README.md#finding-merge-bases) and compares [trees](../README.md#comparing-two-commits). Prepares [branch](../README.md#creating-a-branch-from-a-snapshot) and [tag](../README.md#publishing-a-version-tag) updates for a [separate HTTP client](../README.md#using-another-http-client). During preparation, exit 2 means matching commit IDs for [`Snapshot.fast_forward`](../README.md#advancing-a-branch) or an unchanged tree for an edit.
 
 ## [retry](retry/)
 
