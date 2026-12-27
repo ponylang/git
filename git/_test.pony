@@ -14,6 +14,7 @@ actor \nodoc\ Main is TestList
     test(_TestFromObjects)
     test(_TestIndexPack)
     test(_TestWritePack)
+    test(_TestSnapshotPack)
     test(_TestDiscovery)
     test(_TestHeadTarget)
     test(_TestFetchAll)

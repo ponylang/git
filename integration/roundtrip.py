@@ -47,7 +47,7 @@ def packed_blobs(request):
     return blobs
 
 
-def archive_pack(directory, git, run):
+def archive_pack(directory, git, run, env):
     work = directory / "tar"
     work.mkdir()
     objects = work / "objects.pack"
@@ -62,6 +62,13 @@ def archive_pack(directory, git, run):
                  ("check-offline-tar", valid), ("shallow-offline-tar", valid)):
         assert not run(*args, cwd=work, failure=b"Check the operation")
     assert not archive(valid, failure=b"Cannot read objects.pack")
+    command = "offline-pack"
+    for args in ((command,), (command, valid, "extra"),
+                 ("check-" + command, valid), ("shallow-" + command, valid)):
+        assert not run(*args, cwd=work, failure=b"Check the operation")
+    for bad in ("HEAD", "A" * 40, "0" * 40):
+        assert not run(command, bad, cwd=work, failure=b"40 lowercase")
+    assert not run(command, valid, cwd=work, failure=b"Cannot read objects.pack")
 
     ids = []
 
@@ -123,6 +130,50 @@ def archive_pack(directory, git, run):
     objects.write_bytes(pack[:-1])
     assert not archive(tip, failure=b"malformed")
     print("Verified snapshot archives against Git and tarfile")
+    assert not run(command, tip, cwd=work, failure=b"malformed")
+
+    # Include the parent and a submodule target in the source pack.
+    module = b"160000 commit " + other + b"\tmodule\0"
+    repeated = tree(subdir(b"a", child), subdir(b"b", child), module)
+    shared = save("commit-tree", repeated, "-p", parent, data=b"shared\n")
+    ids.append(parent)
+    source = git("pack-objects", "--stdout", data=b"\n".join(ids) + b"\n")
+    objects.write_bytes(source)
+    assert not run(command, tag, cwd=work, failure=b"Supply the commit ID")
+    assert not run(command, valid, cwd=work, failure=b"object is missing")
+    for pin in (tip, linked, shared, other):
+        expected = {pin, git("rev-parse", pin + b"^{tree}").strip()}
+        for row in git("ls-tree", "-rtz", pin).split(b"\0")[:-1]:
+            mode, _, oid = row.split(b"\t", 1)[0].split()
+            if mode != b"160000":
+                expected.add(oid)
+        data = run(command, pin, cwd=work)
+        assert objects.read_bytes() == source
+        verify_snapshot_pack(data, expected, env)
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "objects.pack").write_bytes(data)
+            verify_snapshot_pack(run(command, pin, cwd=tmp), expected, env)
+    missing = git("rev-parse", child + b":y").strip()
+    partial = b"\n".join(oid for oid in ids if oid != missing) + b"\n"
+    objects.write_bytes(git("pack-objects", "--stdout", data=partial))
+    assert not run(command, tip, cwd=work, failure=b"object is missing")
+    print("Verified snapshot packs without history against Git")
+
+
+def verify_snapshot_pack(data, expected, env):
+    with tempfile.TemporaryDirectory() as tmp:
+        def clean(*args, body=b""):
+            return subprocess.check_output(["git", *args], cwd=tmp, input=body,
+                                           env=env, timeout=15)
+
+        clean("init", "-q", "--bare", "--object-format=sha1", "--initial-branch=main")
+        clean("index-pack", "--stdin", body=data)
+        inventory = clean("cat-file", "--batch-all-objects", "--batch-check=%(objectname)")
+        assert sorted(inventory.splitlines()) == sorted(expected)
+        index, = (Path(tmp) / "objects" / "pack").glob("*.idx")
+        rows = clean("verify-pack", "-v", index).splitlines()[:len(expected)]
+        assert all(len(row.split()) == 5 for row in rows)
+        assert sorted(row.split()[0] for row in rows) == sorted(expected)
 
 
 def export_pack(directory, git, run, objects, pin):
@@ -253,7 +304,7 @@ def exercise(directory, program):
     repo = directory / "tar.git"
     repo.mkdir()
     git("init", "-q", "--bare", "--object-format=sha1", "--initial-branch=main")
-    archive_pack(directory, git, run)
+    archive_pack(directory, git, run, env)
 
     repo = directory / "tags.git"
     repo.mkdir()

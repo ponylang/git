@@ -98,6 +98,8 @@ Remote.refresh_private_bundle can reuse old objects. This can send old
 commit IDs to the server and keep deleted history.
 Use Snapshot.additions to list paths added relative to the first parent.
 
+Use Snapshot.pack_bytes to pack the selected commit and its tree without
+parent commits or unrelated objects.
 Use Snapshot.tar_bytes to archive the raw tree, including files that
 export-ignore would hide.
 Use Snapshot.file to read one file or Snapshot.export_to to write a new
