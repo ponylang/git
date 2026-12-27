@@ -205,6 +205,18 @@ To continue, check the last record's parents. An empty array means you reached t
 
 The [update example](examples/update/) accepts `first-parent HEAD .git 10` or `first-parent-pin ID .git 10`. It prints one commit ID per line. Reject arguments starting with `-pony` or `--pony` before launch. Require exit 0 and one to ten complete lines for these commands. Each line must contain 40 lowercase hexadecimal digits and a newline. A failed write can truncate the output on a line boundary even at exit 0. Use the library when you need the complete page or the parent IDs for the next page.
 
+#### Finding changes to one path
+
+To find changes to a manifest on a release branch, call `snapshot.path_history("bundle.json", 100)` or `git.OpenRepository.path_history(dir, "refs/heads/release", "bundle.json", 100)`. For local history, use `OpenRepository.path_history` directly. The snapshots from `OpenRepository.snapshot` and `at_id` omit parents. Both history methods use the [first-parent walk](#following-the-first-parent) and its rules for targets. The result is a `PathHistory` or a `GitError`.
+
+The limit counts commits examined. Choose 1 to 1,000. Read `page.changes` for the matching commit IDs in traversal order. If `page.next_commit` is an `ObjectId`, use it as the third argument to `snapshot.path_history` or as the local target. Continue even when `changes` is empty. Stop at `None`.
+
+A commit appears in `changes` if the mode or object ID at the literal path differs from its first parent. A root adds every path it contains. A missing component or a file above the path means absence. A directory change counts even if only a descendant changed. The walk includes links and submodules. It does not follow renames, expand wildcards or read file contents. Supply up to 64 nonempty components separated by `/`, at most 4,096 bytes in total. Exclude NUL, `.`, `..` and any case variant of `.git`. An invalid path or limit gives `InvalidRequest`.
+
+The walk reads one extra parent when available to compare the last commit. The 500,000 parent ID limit includes this extra commit. A page allows 128 MiB of tree bodies and 1,000,000 entries across all trees, including repeated visits. A single tree can use all 1,000,000 entries. Local indexed reads also share a 128 MiB decoding limit across commits, trees, delta instructions and results, including delta bases. Excess gives `InvalidData`. A missing commit or required tree gives `MissingObject` for the whole page.
+
+Run the [update example](examples/update/) with `path-history HEAD .git 100 bundle.json` or `path-history-pin ID .git 100 bundle.json`. Reject arguments starting with `-pony` or `--pony` before launch. Require exit 0. Each matching ID occupies one line. A final `next=ID` line gives the continuation when available. A failed write can truncate the output even at exit 0. Use the library when you need a complete page.
+
 #### Inspecting an annotated tag
 
 Use `git.OpenRepository.tag_info(dir, target)` to inspect a tag. A `String` always selects a ref. Pass `HEAD` or a full ref name. For a direct ID, pass an `ObjectId` such as `git.ObjectId.from_hex(hex)?`. `OpenRepository.tag_info` uses the same [directory rights and indexed read limits](#reading-one-local-snapshot) as `OpenRepository.info`. In memory, use `snapshot.tag_info()` for the direct tip or `snapshot.tag_info(id)` for another object in its store.
@@ -710,7 +722,7 @@ Other files can change between attempts. The command does not check whether the 
 
 ### Limits
 
-The reader permits 100,000 advertised refs including HEAD. It permits 100,000 local refs excluding HEAD. Ref names can contain up to 1,024 bytes. The local reader descends up to 64 directories under `refs` and follows up to 16 symbolic ref links. Each tree can contain up to 100,000 entries.
+The reader permits 100,000 advertised refs including HEAD. It permits 100,000 local refs excluding HEAD. Ref names can contain up to 1,024 bytes. The local reader descends up to 64 directories under `refs` and follows up to 16 symbolic ref links. Each tree can contain up to 100,000 entries except during [path history](#finding-changes-to-one-path), which allows up to 1,000,000 entries per page.
 
 Decoding runs synchronously on the calling actor. The HTTPS client does this work on a network actor. Limit response sizes in the transport. The reader accepts at most 8 MiB of advertisement data, 64 MiB of pack data, 100,000 objects and 128 MiB of decoded data including delta instructions and results. It allows 200,000 DEFLATE blocks, 64 delta levels and 32 tag levels when peeling. Paths can have up to 64 components and 4,096 bytes. Export counts each occurrence of a tree or file against 128 MiB and permits 100,000 entries with a total of 16 MiB of relative paths. Edits allow 128 MiB for the original trees on edited paths and 64 MiB for the contents of all puts, rebuilt trees and the commit. This limit counts duplicate input before deduplication. SHA-1 identifies Git objects. Authenticate the server separately.
 

@@ -152,6 +152,12 @@ class \nodoc\ iso _TestIndexedAccess is UnitTest
         h.assert_true(OpenRepository.diff(dir, id, id) is ReadFailed)
         h.assert_true(OpenRepository.merge_bases(dir, id, id) is ReadFailed)
         h.assert_true(OpenRepository.additions(dir, "HEAD") is ReadFailed)
+        for n in [as USize: 0; 1_001].values() do
+          let invalid_page = OpenRepository.path_history(dir, id, "a", n)
+          h.assert_true(invalid_page is InvalidRequest)
+        end
+        let page = OpenRepository.path_history(dir, id, "a", 1)
+        h.assert_true(page is ReadFailed)
         let out = temp.join("never")?
         let result = OpenRepository.export_directory(dir, id, "a", out)
         ifdef linux then h.assert_true(result is ReadFailed)
@@ -380,6 +386,8 @@ class \nodoc\ iso _TestIndexedTree is UnitTest
     h.assert_true(OpenRepository.diff(dir, old, id) is InvalidData)
     h.assert_true(OpenRepository.merge_bases(dir, old, id) is InvalidData)
     h.assert_true(OpenRepository.additions(dir, id) is InvalidData)
+    let page = OpenRepository.path_history(dir, id, "a/run", 1)
+    h.assert_true(page is InvalidData)
     ifdef linux then
       let out = dir.join("never")?
       let result = OpenRepository.export_directory(dir, id, "a", out)
