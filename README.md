@@ -365,7 +365,7 @@ Use a `Repository` to read history even when the store contains no trees. Grant 
 
 A named tag can start a log. A saved pack has no refs. If you saved the tag ID, call `repo.info(tag_id)` and pass the resulting `CommitInfo.id` to `repo.first_parent_log`. A tag ID passed directly to the log gives `Unsupported`. This rule keeps the log from following a tag in place of a parent commit.
 
-When history reads follow tags, they use only the `object` header of each tag. They can follow up to 32 tags. A history read can succeed when `tag_info` rejects the same tag. To check the tag headers and declared target types, call [`repo.peel_object(tag_id)`](#following-annotated-tags) and check for `CommitKind`.
+When `info`, `resolve_ancestor` and `first_parent_log` follow tags, they use only the `object` header of each tag. They can follow up to 32 tags. A history read can succeed when `tag_info` rejects the same tag. To check the tag headers and declared target types, call [`repo.peel_object(tag_id)`](#following-annotated-tags) and check for `CommitKind`.
 
 With `objects.pack` in the private directory, run `"$UPDATE" pack-log "$COMMIT_ID" 10`. Before launch, check that the commit ID has 40 lowercase hexadecimal digits. Check the exit status and [output format](#following-the-first-parent). Use the library when you need the complete page.
 
@@ -497,6 +497,22 @@ Both methods return an immutable array of `CommitInfo` or a `GitError`. Choose a
 To continue, check the last record's parents. An empty array means you reached the root. Otherwise, pass the first parent ID to `snapshot.first_parent_log(limit, id)` or use it as the local target. Keep that ID instead of reading a branch name again. The branch can move between calls.
 
 The [update example](examples/update/) accepts `first-parent HEAD .git 10` or `first-parent-pin ID .git 10`. It prints one commit ID per line. Reject arguments starting with `-pony` or `--pony` before launch. Require exit 0 and one to ten complete lines for these commands. Each line must contain 40 lowercase hexadecimal digits and a newline. A failed write can truncate the output on a line boundary even at exit 0. Use the library when you need the complete page or the parent IDs for the next page.
+
+#### Finding the nearest tags
+
+To find the nearest tagged commit, call `repo.nearest_first_parent_tags("HEAD")` or `git.OpenRepository.nearest_first_parent_tags(dir, "HEAD")`. The walk checks the starting commit and follows first parents until a tag matches. It ignores dates and tags on merged branches outside that line. Any tag on that line ends the search, even if it does not mark a release.
+
+- A `TaggedCommit` gives the commit ID in `commit` and the number of first-parent links in `distance`. An exact match has distance zero. The `names` array contains all matching full tag ref names in byte order. Choose between aliases in your application. Treat names as untrusted bytes.
+- `None` means no tag in the available refs matches. Check that the repository has the tags you expect. A saved pack alone has no refs. A symbolic ref with no target name in the local repository contributes no match.
+- A `GitError` means the search failed. A missing ref name gives `MissingRef`. A missing object that the search needs gives `MissingObject`.
+
+Use the same targets, directory and rights as for [first-parent history](#following-the-first-parent). A pinned ID must name a commit. A tag ID gives `Unsupported`. A pin fixes the start only. Each local call reads the refs again. A `Repository` keeps the names it had when you opened it.
+
+The search checks the starting commit and all resolved tag refs, even for an exact match. It applies the [annotation checks](#following-annotated-tags) to every tag it follows, including a named start. A malformed annotation or wrong declared kind gives `InvalidData`. The search ignores tags that lead to blobs or trees after checking the target kinds. All local reads share one indexed budget. An unrelated tag can cause an error or exhaust the budget.
+
+Only visited commits need valid commit bodies. If no tag leads to a commit, the search stops at the start. Otherwise it stops at a match or the root. Allow 100,000 commits and 500,000 parent links. Count all parents of each visited commit, including the match. Exceeding either limit gives `InvalidData`.
+
+Run the [update example](examples/update/) with `nearest-tags HEAD .git` or `nearest-tags-pin ID .git`. Reject arguments starting with `-pony` or `--pony` before launch. On Unix, capture output as bytes. Keep untrusted names out of logs. A match prints the commit ID, a space and the distance on the first line. Each name follows on a separate line. No match gives empty output. Require exit 0. A failed write can truncate output even at exit 0. Use the library when you need a complete result.
 
 #### Finding changes to one path
 

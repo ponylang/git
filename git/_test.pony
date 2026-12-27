@@ -17,6 +17,7 @@ actor \nodoc\ Main is TestList
     test(_TestSnapshotPack)
     test(_TestDiscovery)
     test(_TestHeadTarget)
+    test(_TestNearestTags)
     test(_TestFetchAll)
     test(_TestLocalRefs)
     test(_TestReadHead)

@@ -208,30 +208,61 @@ primitive _Read
 
   fun tag_limit(): USize => 32
 
-  fun peel_object(objects: (_Objects | _IndexedStore), id: ObjectId)
+  fun peel_object(
+    objects: (_Objects | _IndexedStore),
+    id: ObjectId,
+    cache: (Map[String, TagInfo] | None) = None)
     : (GitObject | GitError)
   =>
     var current = id
     var expected: (ObjectKind | None) = None
     for depth in Range[USize].through(0, tag_limit()) do
-      match \exhaustive\ read_object(objects, current)
-      | let item: GitObject =>
-        if (expected isnt None) and (expected isnt item.kind) then
-          return InvalidData
+      // Cache individual annotations so shared chains still count
+      // every link and check each declared type.
+      let allow_tag =
+        (depth < tag_limit()) and ((expected is None) or (expected is TagKind))
+      let info =
+        match \exhaustive\ _peel_step(objects, current, cache, allow_tag)
+        | let annotation: TagInfo => annotation
+        | let item: GitObject =>
+          if (expected isnt None) and (expected isnt item.kind) then
+            return InvalidData
+          end
+          return item
+        | let err: GitError => return err
         end
-        if item.kind isnt TagKind then return item end
-        if depth == tag_limit() then return InvalidData end
-        try
-          let info = TagInfo._parse(item.id, item.body)?
-          current = info.target
-          expected = info.target_kind
-        else
-          return InvalidData
-        end
-      | let err: GitError => return err
-      end
+      current = info.target
+      expected = info.target_kind
     end
     InvalidData
+
+  fun _peel_step(
+    objects: (_Objects | _IndexedStore),
+    id: ObjectId,
+    cache: (Map[String, TagInfo] | None),
+    allow_tag: Bool)
+    : (GitObject | TagInfo | GitError)
+  =>
+    match cache
+    | let known: Map[String, TagInfo] =>
+      try
+        let hit = known(id.hex)?
+        if not allow_tag then return InvalidData end
+        return hit
+      end
+    end
+    match \exhaustive\ read_object(objects, id)
+    | let item: GitObject =>
+      if item.kind isnt TagKind then return item end
+      if not allow_tag then return InvalidData end
+      let annotation =
+        try TagInfo._parse(id, item.body)? else return InvalidData end
+      match cache
+      | let tags: Map[String, TagInfo] => tags(id.hex) = annotation
+      end
+      annotation
+    | let err: GitError => err
+    end
 
   fun _get(objects: (_Objects | _IndexedStore), key: String)
     : (_Object | GitError)
