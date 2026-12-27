@@ -150,6 +150,12 @@ class \nodoc\ iso _TestIndexedAccess is UnitTest
         h.assert_true(OpenRepository.file(dir, id, "a") is ReadFailed)
         h.assert_true(OpenRepository.includes(dir, id, id) is ReadFailed)
         h.assert_true(OpenRepository.additions(dir, "HEAD") is ReadFailed)
+        let out = temp.join("never")?
+        let result = OpenRepository.export_directory(dir, id, "a", out)
+        ifdef linux then h.assert_true(result is ReadFailed)
+        else h.assert_true(result is Unsupported)
+        end
+        h.assert_false(out.exists())
       end
     else
       error
@@ -314,6 +320,10 @@ class \nodoc\ iso _TestIndexedTree is UnitTest
     h.assert_true(OpenRepository.file(dir, hex, "a/run") is MissingRef)
     _closed(h, dir)?
 
+    ifdef linux then
+      _export_selected(h, dir, id, annotation_id, old)?
+    end
+
     // Fail on the second index while the first pack is still open.
     let packs = dir.join("objects/pack")?
     var last = ""
@@ -325,6 +335,12 @@ class \nodoc\ iso _TestIndexedTree is UnitTest
     h.assert_true(OpenRepository.file(dir, id, "a/run") is InvalidData)
     h.assert_true(OpenRepository.includes(dir, id, old) is InvalidData)
     h.assert_true(OpenRepository.additions(dir, id) is InvalidData)
+    ifdef linux then
+      let out = dir.join("never")?
+      let result = OpenRepository.export_directory(dir, id, "a", out)
+      h.assert_true(result is InvalidData)
+      h.assert_false(out.exists())
+    end
     _closed(h, dir)?
     h.assert_true(dir.join("objects")?.remove())
     h.assert_eq[String]("abcd", named.file("a/run") as String)
@@ -335,6 +351,48 @@ class \nodoc\ iso _TestIndexedTree is UnitTest
     ifdef linux then
       h.assert_true(named.export_to(dir.join("all")?) is Unsupported)
       h.assert_true(named.export_directory("b", dir.join("only")?) is None)
+    end
+
+  fun _export_selected(
+    h: TestHelper,
+    dir: FilePath,
+    tip: ObjectId,
+    annotation: ObjectId,
+    parent: ObjectId)
+    ?
+  =>
+    let auth = FileAuth(h.env.root)
+    let dest = FilePath.mkdtemp(auth, "tmp.export.")?
+    try
+      let out = dest.join("selected")?
+      let rights = recover val FileCaps .> all() .> unset(FileChmod) end
+      let limited = dest.join("selected", rights)?
+      let denied = OpenRepository.export_directory(dir, tip, "a", limited)
+      h.assert_true(denied is ExportFailed)
+      h.assert_false(out.exists())
+      _closed(h, dir)?
+      // Two commits, two trees and the blob with its delta base.
+      let short = _store(dir, _Budget(where count = 5))?
+      h.assert_true(short.export_directory(tip, "a", out) is InvalidData)
+      h.assert_false(out.exists())
+      _closed(h, dir)?
+      let exact = _store(dir, _Budget(where count = 6))?
+      h.assert_true(exact.export_directory(tip, "a", out) is None)
+      h.assert_true(out.join("run")?.exists())
+      _closed(h, dir)?
+      let other = dest.join("other")?
+      let absent = OpenRepository.export_directory(dir, parent, "b", other)
+      h.assert_true(absent is MissingPath)
+      h.assert_false(other.exists())
+      _closed(h, dir)?
+      let via_tag = OpenRepository.export_directory(dir, annotation, "b", other)
+      h.assert_true(via_tag is None)
+      h.assert_true(other.join("run")?.exists())
+      _closed(h, dir)?
+    else
+      error
+    then
+      h.assert_true(dest.remove())
     end
 
   fun _closed(h: TestHelper, dir: FilePath) ? =>

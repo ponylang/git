@@ -77,6 +77,30 @@ primitive OpenRepository
     """
     _Local(dir).read_file(target, path)
 
+  fun export_directory(
+    dir: FilePath,
+    target: (String | ObjectId),
+    path: String,
+    destination: FilePath)
+    : (None | GitError)
+  =>
+    """
+    Export the contents of one directory on case-sensitive Linux.
+    Use the same stable Git directory, source rights and target as for file.
+    The reader needs the commit and any tags it follows. Blobs outside
+    the selection can be missing unless needed as delta bases.
+
+    Supply a nonempty repository-relative path and a fresh destination
+    outside the repository. Follow the destination requirements and limits
+    of Snapshot.export_directory. A read error leaves the destination
+    untouched. ExportFailed can leave a partial directory.
+    """
+    ifdef linux then
+      _Local(dir).export_directory(target, path, destination)
+    else
+      Unsupported
+    end
+
   fun includes(
     dir: FilePath,
     target: (String | ObjectId),
@@ -234,6 +258,18 @@ class _Local
     match \exhaustive\ _indexed(target)
     | (let tip: ObjectId, let store: _IndexedStore) =>
       store.read_file(tip, path)
+    | let err: GitError => err
+    end
+
+  fun ref export_directory(
+    target: (String | ObjectId),
+    path: String,
+    destination: FilePath)
+    : (None | GitError)
+  =>
+    match \exhaustive\ _indexed(target)
+    | (let tip: ObjectId, let store: _IndexedStore) =>
+      store.export_directory(tip, path, destination)
     | let err: GitError => err
     end
 

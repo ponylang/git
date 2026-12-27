@@ -71,6 +71,21 @@ build/release/update file HEAD .git VERSION
 build/release/update file-pin "$COMMIT_ID" .git VERSION
 ```
 
+#### Exporting one local directory
+
+On case-sensitive Linux, use `OpenRepository.export_directory(dir, target, path, destination)` to extract a package without opening the whole snapshot. Use the same stable Git directory, file permissions and target as for [one local file](#reading-one-local-file). Supply a nonempty path relative to the repository root. The [directory export rules](#exporting-one-directory) apply. Use a fresh destination outside the repository under a private, trusted parent.
+
+The reader checks the target commit and reads the trees along the path. It loads the selected files and any required delta bases. A missing sibling blob outside the selection does not prevent export unless a selected object needs that blob as a delta base. The [pack, index and object limits](#reading-one-local-snapshot) apply across the operation. The reader allows 100,000 entries in the ancestor listings and another 100,000 in the selected tree. A link or submodule inside the selection gives `Unsupported`.
+
+The reader closes the packs before writing. A read failure leaves the destination untouched. If writing fails, `ExportFailed` can leave a partial directory. Discard it and start with a new destination.
+
+```sh
+build/release/update indexed-export-dir HEAD ../project/.git dir=packages out=source
+build/release/update indexed-export-dir-pin "$PIN" ../project/.git dir=packages out=pinned
+```
+
+Use a full lowercase object ID for `PIN`. Reject arguments starting with `-pony` or `--pony` before launch. Check the exit status before using the files.
+
 #### Checking local history
 
 Use `OpenRepository.includes(dir, "HEAD", proposal)` to check a saved commit ID against a local tip. Pass a commit `ObjectId` for `proposal`. The search follows every parent until it finds the commit or exhausts the available history. It checks the matching commit itself. A parent ID alone does not establish a match. The search can succeed without the trees. It returns `false` only after a complete search. If the search finishes without a match and any parent is missing, it returns `MissingObject`. Other read errors stop the search.

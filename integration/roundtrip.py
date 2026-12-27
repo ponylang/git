@@ -800,7 +800,7 @@ def exercise(directory, program):
     git("init", "-q", "--bare", "--object-format=sha1", "--initial-branch=main")
     additions(directory, git, run, repo, env)
     if sys.platform == "linux":
-        selection_limit(directory, git, run)
+        selection_limit(directory, git, run, repo)
 
     repo = directory / "release.git"
     repo.mkdir()
@@ -813,7 +813,7 @@ def exercise(directory, program):
     atomic_tags(directory, git, run, advertise, fetch)
 
 
-def selection_limit(directory, git, run):
+def selection_limit(directory, git, run, repo):
     blob = git("hash-object", "-w", "--stdin", data=b"value").strip()
     line = b"100644 blob " + blob + b"\t"
     files = b"".join(line + b"a%05d\n" % i for i in range(49999))
@@ -832,10 +832,14 @@ def selection_limit(directory, git, run):
         git("bundle", "create", str(cache / "repo.bundle"), "refs/heads/lookup")
         failure = None if count == 100000 else b"malformed"
         run("bundle-export-dir", pin, "dir=z/z", "out=result", cwd=cache, failure=failure)
+        assert not run("indexed-export-dir-pin", pin, repo, "dir=z/z", "out=local",
+                       cwd=cache, failure=failure)
         if count == 100000:
             assert (cache / "result/marker").read_bytes() == b"value"
+            assert (cache / "local/marker").read_bytes() == b"value"
         else:
             assert not (cache / "result").exists()
+            assert not (cache / "local").exists()
     print("Verified aggregate directory lookup limit")
 
 
