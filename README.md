@@ -145,6 +145,16 @@ build/release/update indexed-export-dir-pin "$PIN" ../project/.git dir=packages 
 
 Use a full lowercase object ID for `PIN`. Reject arguments starting with `-pony` or `--pony` before launch. Check the exit status before using the files.
 
+#### Matching an object ID prefix
+
+To look up an abbreviated object name from a build log, call `git.OpenRepository.matching_ids(dir, "abcd8")`. For a loaded store, use `repository.matching_ids("abcd8")` or `snapshot.matching_ids("abcd8")`. Supply 4 to 40 lowercase hexadecimal digits. Other input gives `InvalidRequest`. An all-zero prefix is valid. The result never includes the all-zero ID.
+
+The result is an immutable array of distinct `ObjectId` values in ascending order or a `GitError`. An empty array means no match. More than one ID means the prefix is ambiguous. More than 100,000 matches gives `InvalidData`. The search includes every object type and can include names unrelated to the current refs. Share a `Snapshot` or `Repository` only with callers who can read the entire store. Give other callers only the bytes or entries they need.
+
+A unique match applies only to this store at this time. A snapshot can omit objects from the repository. New objects can make the prefix ambiguous. Keep full IDs for pins. Use a trusted, stable Git directory with complete listings and the [indexed read rights and limits](#reading-one-local-snapshot). The local method checks names in the pack indexes and one loose object directory. It skips refs and object contents. Even a malformed file can supply a name. Use [read_object](#reading-an-object-by-id) to check the object itself.
+
+Run the [update example](examples/update/) with `matching-ids abcd8 .git`. Reject arguments starting with `-pony` or `--pony` before launch. Require exit 0. The command prints one full ID per line. A failed write can truncate output even at exit 0. Use the library to check uniqueness.
+
 #### Reading an object by ID
 
 Use `git.OpenRepository.read_object(dir, id)` for a local object. In memory, use `Repository.read_object(id)` or `Snapshot.read_object(id)`. For example, a bundle can contain a blob and a tag ref that names it, with no commit to open. Supply an `ObjectId`. For example, pass the ID of a regular file from `snapshot.entries()` to read its blob. Check for `BlobKind` before using the body as file contents. The result is a `GitObject` or a `GitError`.

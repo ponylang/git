@@ -24,6 +24,37 @@ class _IndexedStore
     _items = items
     _budget = budget
 
+  fun ref matching_ids(found: _Matches): (Array[ObjectId] val | GitError) =>
+    let result =
+      match \exhaustive\ _prepare(_Index.limit())
+      | None => _matching_ids(found)
+      | let err: GitError => err
+      end
+    _close()
+    result
+
+  fun ref _matching_ids(found: _Matches): (Array[ObjectId] val | GitError) =>
+    let suffix = found.prefix.trim(2)
+    let fanout = found.prefix.trim(0, 2)
+    try
+      for pack in _packs.values() do pack.matching_ids(found)? end
+      if _items.contains(fanout) then
+        let names =
+          try _local._list(_dir.join(fanout)?)?
+          else return _local.failure()
+          end
+        for name in names.values() do
+          if (name.size() == 38) and name.at(suffix) then
+            let raw = try _Hex.decode(fanout + name)? else continue end
+            found.add(raw)?
+          end
+        end
+      end
+      found.result()
+    else
+      InvalidData
+    end
+
   fun ref _prepare(index_limit: USize): (None | GitError) =>
     if not _items.contains("pack") then return None end
     try

@@ -500,6 +500,17 @@ class val Snapshot
     else _FirstParent(_objects, commit, false, limit)
     end
 
+  fun matching_ids(prefix: String): (Array[ObjectId] val | GitError) =>
+    """
+    List matching IDs in this store, including unrelated objects.
+    The store can omit other matches from the original repository.
+    Share a Snapshot only with callers who can read the entire store.
+    For narrower access, pass selected bytes or entries.
+    See OpenRepository.matching_ids for input rules, order and limits.
+    """
+    let found = try _Matches(prefix)? else return InvalidRequest end
+    found.scan(_objects)
+
   fun read_object(id: ObjectId): (GitObject | GitError) =>
     """
     Read the exact object by ID without peeling tags. A missing object

@@ -907,7 +907,23 @@ def entries(git, run, repo):
 
     git("update-ref", "refs/heads/old", previous)
 
+    def matches(prefix):
+        expected = git("rev-parse", b"--disambiguate=" + prefix)
+        assert run("matching-ids", prefix, repo) == expected, prefix
+
+    loose = repo / "objects" / blob[:2].decode() / blob[2:].decode()
+    data = loose.read_bytes()
+    for bad in ("", "a", "abc", "ABCD", "0" * 41, "012x"):
+        assert not run("matching-ids", bad, repo, failure=b"4 to 40")
+    for bad in ("check-matching-ids", "shallow-matching-ids"):
+        assert not run(bad, blob, repo, failure=b"Check")
+    assert not run("matching-ids", blob, repo, "extra", failure=b"Check")
+
     def verify():
+        for oid in (tip, child, tag, blob, previous):
+            for digits in (4, 5, 39, 40):
+                matches(oid[:digits])
+        matches(b"00000000")
         assert not run("entries", "refs/heads/old", repo, "dir=")
         assert not run("entries-pin", previous, repo, "dir=")
         assert not run("entries", tip, repo, "dir=", failure=b"ref is missing")
@@ -917,6 +933,7 @@ def entries(git, run, repo):
         head.write_bytes(b"invalid")
         assert not run("entries", "HEAD", repo, "dir=", failure=b"malformed")
         assert run("entries-pin", tip, repo, "dir=")
+        assert run("matching-ids", tip, repo) == tip + b"\n"
         head.write_bytes(saved)
         for path in (b"", b"dir", b"empty"):
             # Custom ls-tree formats can quote raw names even with -z.
@@ -936,6 +953,17 @@ def entries(git, run, repo):
     git("repack", "-ad")
     git("prune-packed")
     verify()
+    assert not loose.exists()
+    loose.parent.mkdir(exist_ok=True)
+    loose.write_bytes(data)
+    # Names alone count, including malformed objects with valid names.
+    sibling = loose.name[:-1] + ("1" if loose.name.endswith("0") else "0")
+    loose.with_name(sibling).write_bytes(b"bad")
+    loose.with_name(loose.name[:-1] + "x").write_bytes(b"bad")
+    matches(blob[:5])
+    matches(blob[:39])
+    matches(blob)
+    print("Verified object names against git rev-parse --disambiguate")
     for path in ("dir.txt", "dir/project", "dir/link", "dir/link/x", ".."):
         assert not run("entries", "HEAD", repo, "dir=" + path, failure=b"dir=PATH")
     assert not run("entries", "HEAD", repo, "dir", failure=b"dir=PATH")
