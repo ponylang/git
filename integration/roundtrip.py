@@ -812,6 +812,11 @@ def exercise(directory, program):
     git("init", "-q", "--bare", "--object-format=sha1", "--initial-branch=main")
     release_flow(directory, repo, git, run, fetch, push)
 
+    repo = directory / "branch.git"
+    repo.mkdir()
+    git("init", "-q", "--bare", "--object-format=sha1", "--initial-branch=main")
+    new_branch(directory, git, run, advertise, fetch, push)
+
     repo = directory / "move.git"
     repo.mkdir()
     git("init", "-q", "--bare", "--object-format=sha1", "--initial-branch=main")
@@ -1009,6 +1014,61 @@ def release_flow(directory, repo, git, run, fetch, push):
     assert run("includes", version, repo, start) == b"included\n"
     assert run("file", version, repo, "VERSION") == files["VERSION"]
     print("Verified shallow release edits, version and announcement tags")
+
+
+def new_branch(directory, git, run, advertise, fetch, push):
+    branch = "refs/heads/main"
+    source = "refs/tags/start"
+    blob = git("hash-object", "-w", "--stdin", data=b"unchanged").strip()
+    tree = git("mktree", data=b"100644 blob " + blob + b"\tkeep\n").strip()
+    base = git("commit-tree", tree, data=b"original").strip()
+    git("update-ref", branch, base)
+    git("tag", "-a", "-m", "Source", "start", base)
+    fetch(source)
+    first = "refs/heads/from-tag"
+    request = push("branch", source, first)
+    assert request[4:44] == b"0" * 40 and request[45:85] == base
+    assert request[-32:-20] == b"PACK\0\0\0\2\0\0\0\0"
+    assert git("rev-parse", first).strip() == base
+    advertise("receive-pack", "receive.refs")
+    assert not run("branch", source, first, failure=b"differs")
+    assert not run("branch", source, first, "extra", failure=b"invalid")
+    assert not run("branch", source, source, failure=b"invalid")
+
+    fetch(branch, shallow=True)
+    (directory / "archive").write_bytes(b"\xff\0lib")
+    (directory / "revision").write_bytes(b"unchanged")
+    topic = "refs/heads/update"
+    args = ("shallow-edit-new-branch", branch, topic)
+    assert not run(*args, "keep", "revision", status=2, diagnostic=b"unchanged")
+    assert not run(*args, failure=b"invalid")
+    assert not run(*args, "missing", failure=b"invalid")
+    assert not run(*args, "a", "archive", "b", failure=b"invalid")
+    with (directory / "oversize").open("wb") as stream:
+        stream.truncate(64 * 1024 * 1024)
+    assert not run(*args, "a", "archive", "b", "oversize", failure=b"Check the operation")
+    edits = ("lib/file", "archive", "lib/version", "revision")
+    request = run(*args, *edits)
+    assert request[4:44] == b"0" * 40
+    git("update-ref", topic, base)
+    reply = git("receive-pack", "--stateless-rpc", ".", data=request)
+    (directory / "status").write_bytes(reply)
+    assert not run("check-" + args[0], *args[1:], *edits, failure=b"rejected")
+    (directory / "status").unlink()
+    assert git("rev-parse", topic).strip() == base
+    advertise("receive-pack", "receive.refs")
+    assert not run(*args, *edits, failure=b"differs")
+    git("update-ref", "-d", topic, base)
+    request = push(*args, *edits)
+    child = git("rev-parse", topic).strip()
+    assert request[45:85] == child
+    assert git("rev-list", "-1", "--parents", topic).split() == [child, base]
+    assert git("show", topic + ":lib/file") == b"\xff\0lib"
+    assert git("show", topic + ":lib/version") == b"unchanged"
+    assert git("show", topic + ":keep") == b"unchanged"
+    assert git("rev-parse", branch).strip() == base
+    git("fsck", "--strict", "--no-dangling")
+    print("Verified branch creation from a snapshot and competing creators")
 
 
 def replace_tag(directory, git, run, advertise, fetch, push):

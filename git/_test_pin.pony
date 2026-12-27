@@ -275,6 +275,20 @@ class \nodoc\ iso _TestPackedSnapshot is UnitTest
         h.assert_eq[String]("locked", saved.file("path") as String)
         h.assert_true(saved.additions() is MissingObject)
         h.assert_true(saved.edit([edit], user, "x") is InvalidRequest)
+        let dest = "refs/heads/topic"
+        let expected_id = selected.edit_new_branch(dest, [edit], user, "x")
+          as Update
+        for source in [view; saved].values() do
+          let direct = source.create_branch(dest) as Update
+          h.assert_eq[String](dest, direct.name)
+          h.assert_true(direct.old_id is None)
+          h.assert_eq[String](hex, (direct.new_id as ObjectId).hex)
+          let child = source.edit_new_branch(dest, [edit], user, "x") as Update
+          h.assert_eq[String](dest, child.name)
+          h.assert_true(child.old_id is None)
+          h.assert_true(
+            (expected_id.new_id as ObjectId) == (child.new_id as ObjectId))
+        end
         h.assert_true(request.finish_pack(response + "x") is InvalidData)
         h.assert_true(request.finish_pack(_Packet("ERR no")) is FetchRejected)
       end

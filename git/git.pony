@@ -41,14 +41,17 @@ Use Snapshot.additions to list paths added relative to the first parent.
 Use Snapshot.file to read one file or Snapshot.export_to to write a new
 directory on Linux. Use Snapshot.export_directory to write just one
 directory's contents. A snapshot from a branch also supports Snapshot.edit.
-For a new branch use CreateBranch with the complete set of files. For
-later deployments Snapshot.replace_all_files replaces the entire tree.
+Use Snapshot.create_branch to branch from a commit. To include edits,
+use Snapshot.edit_new_branch. Use CreateBranch for a new history with
+the complete set of files. For later deployments
+Snapshot.replace_all_files replaces the entire tree.
 Use Snapshot.replace_tag_with_commit to move a tag to the snapshot's commit.
 Use Snapshot.annotate_and_delete_tag to create a version tag and delete
 a trigger tag in one transaction. Pass a fresh receive advertisement to
 Update.push or AtomicTags.push and verify the response with Push.finish.
-After a lost branch push reply, use ObjectId.from_hex to read the saved
-commit ID. Fetch the branch again and check Snapshot.includes.
+After a lost reply to an edit of an existing branch, fetch the branch
+again and check Snapshot.includes with the saved commit ID. For branch
+creation, compare the advertised destination ID with the proposed ID.
 
 Use git/https for a client with verified TLS and optional Basic credentials.
 You can also supply your own HTTP client. Send each request to the

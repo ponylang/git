@@ -31,7 +31,7 @@ Build both HTTPS examples with `make https-example ssl=openssl_3.0.x` for OpenSS
 
 Use a filesystem that can reliably list the repository directories. On [affected Pony versions](https://github.com/ponylang/ponyc/issues/9034), a directory read error can hide a loose ref. A lookup can then return an older packed ID without reporting an error.
 
-For a local checkout, pass the `.git` directory to `OpenRepository`. For a bare repository, pass its root. Use `Repository.snapshot("HEAD")` or supply a full ref name. Use `Repository.at_id` to read a locked revision. Only snapshots from explicit branch names support branch edits.
+For a local checkout, pass the `.git` directory to `OpenRepository`. For a bare repository, pass its root. Use `Repository.snapshot("HEAD")` or supply a full ref name. Use `Repository.at_id` to read a locked revision. To update an existing branch, select it by its full name. A pinned or tagged snapshot can supply the parent for a [new branch](#creating-a-branch-from-a-snapshot).
 
 If you only need names and IDs, call `OpenRepository.refs(dir)`. It returns the same immutable map as `Repository.refs` without reading the object database. For example, filter the keys by the prefix `refs/tags/` to list tags. The map contains the target ID for each resolved symbolic ref. It omits symbolic refs with missing targets, such as an unborn HEAD. The method returns `InvalidRequest` for a NUL in the path and `ReadFailed` for a read or permission failure. It returns `InvalidData` when it detects a format error or exceeds a limit. This includes symbolic ref cycles and chains longer than 16 links.
 
@@ -41,7 +41,7 @@ Use a trusted, stable Git directory with loose or packed refs. `OpenRepository(d
 
 #### Reading one local snapshot
 
-Use `OpenRepository.snapshot(dir, "HEAD")` when the history exceeds the [reader limits](#limits). Use a full branch name such as `refs/heads/main` to prepare edits. For a pinned commit or annotated tag, call `OpenRepository.at_id(dir, hex)` with the full lowercase ID. It skips ref discovery. Grant `FileRead`, `FileStat`, `FileLookup` and `FileSeek` for both calls.
+Use `OpenRepository.snapshot(dir, "HEAD")` when the history exceeds the [reader limits](#limits). Use a full branch name such as `refs/heads/main` to update an existing branch. For a pinned commit or annotated tag, call `OpenRepository.at_id(dir, hex)` with the full lowercase ID. It skips ref discovery. Grant `FileRead`, `FileStat`, `FileLookup` and `FileSeek` for both calls.
 
 Both calls read the complete selected tree into memory before returning. They read symlink blobs without following links and skip submodule targets. If any blob in the selected tree is missing, both calls return `MissingObject`. The snapshot omits parent history, including any parents that the reader used as delta bases. Operations such as `additions` can return `MissingObject`. Use `OpenRepository(dir)` when you need the whole history. Reading runs synchronously on the calling actor.
 
@@ -195,9 +195,9 @@ Use `Server.fetch_all` to read a small repository in one upload-pack request aft
 
 For every branch push, ensure the destination is never a symbolic ref. Git can follow a symbolic branch and change another ref. The advertised ID alone cannot tell you whether the branch is symbolic.
 
-Choose an explicit branch such as `refs/heads/main` to prepare a commit. The default fetch requests all history. Pass `where depth = 1` for a shallow snapshot. If `Snapshot.includes` or `Snapshot.replay` needs more history, it can return `MissingObject`. Fetch again with a larger depth.
+Choose an explicit branch such as `refs/heads/main` to update that branch. The default fetch requests all history. Pass `where depth = 1` for a shallow snapshot. If `Snapshot.includes` or `Snapshot.replay` needs more history, it can return `MissingObject`. Fetch again with a larger depth.
 
-Call `Snapshot.edit` with an array of `Put` and `Remove` operations, a `Signature` and a message. For tags use [`Snapshot.replace_tag_with_commit`](#moving-a-release-tag), `Snapshot.tag_commit`, `Snapshot.annotate` or `Remote.delete_tag`. To start a new branch, call `CreateBranch` with the full branch name, a complete array of `Put` operations, a signature and a message. This proposes a commit with no parents. The push requires the branch to be absent. Send the resulting `Update` to the same repository. Only the callback receiving `None` confirms success.
+Call `Snapshot.edit` with an array of `Put` and `Remove` operations, a `Signature` and a message. For tags use [`Snapshot.replace_tag_with_commit`](#moving-a-release-tag), `Snapshot.tag_commit`, `Snapshot.annotate` or `Remote.delete_tag`. To [branch from a snapshot](#creating-a-branch-from-a-snapshot), call `Snapshot.create_branch` or `Snapshot.edit_new_branch`. To start an independent history, call `CreateBranch` with the full branch name, a complete array of `Put` operations, a signature and a message. This proposes a commit with no parents. The push requires the branch to be absent. Send the resulting `Update` to the same repository. Only the callback receiving `None` confirms success.
 
 ### Fetching an exact commit
 
@@ -280,7 +280,7 @@ Call `server.fetch_pack("refs/tags/0.8.0", done)` for a named ref or `server.fet
 
 1. Read the revision through `result.snapshot`. For an annotated tag, check `snapshot.tip.hex` against the tag ID you selected. Record `snapshot.commit.hex` as the pin. Keep the pin in a trusted place separate from the cache.
 2. Send the result to your actor before writing to disk. Save `result.pack` as binary data in a new private file. Check the write result and `file.errno()` after closing. Keep the file within the same access scope as the repository. The server can send extra objects. Keeping the pack in memory can retain the entire upload response.
-3. Check the file size before reading. Allow at most 64 MiB. Call `ReadPack(bytes, pin)` and require `snapshot.commit.hex == pin` for an exact commit. The reader can also peel a tag ID. The reopened snapshot has no ref name. You can read files. On Linux with a case-sensitive filesystem, you can also [export directories](#exporting-one-directory). Fetch a branch by name to prepare branch edits.
+3. Check the file size before reading. Allow at most 64 MiB. Call `ReadPack(bytes, pin)` and require `snapshot.commit.hex == pin` for an exact commit. The reader can also peel a tag ID. The reopened snapshot has no ref name. You can read files. On Linux with a case-sensitive filesystem, you can also [export directories](#exporting-one-directory). Use the snapshot to create a branch on a server that has the source objects. To update an existing branch, fetch it by name.
 
 A shallow pack can omit parents. Check that you can read or export the required files before publishing the pin. A valid pack can lack objects needed for later lookups.
 
@@ -352,7 +352,7 @@ Call `server.refresh_bundle(saved, done)` with a trusted `Repository` from `Read
 - A `git.Bundle` contains a full replacement. Save it separately so older pins remain available.
 - An `https.Failure` means the refresh failed. The client returns `MissingRef` if no selected refs remain. Otherwise, it returns `Unsupported` before upload if the server advertises shallow boundaries.
 
-The comparison uses the full names and direct IDs of HEAD, branches and tags. It ignores remote pull refs and peeled tag records. An extra name in the saved bundle triggers a download. If HEAD switches between two branches at the same commit, its ID stays the same. Use an explicit branch for edits.
+The comparison uses the full names and direct IDs of HEAD, branches and tags. It ignores remote pull refs and peeled tag records. An extra name in the saved bundle triggers a download. If HEAD switches between two branches at the same commit, its ID stays the same. To update an existing branch, select it by its full name.
 
 Matching refs cannot establish that a cache contains every object. Use `fetch_bundle` for a missing, untrusted or incomplete cache.
 
@@ -382,6 +382,22 @@ With a separate HTTP client, call `remote.refresh_private_bundle(saved)`. It ret
 
 For the [fetch example](examples/fetch/), use `--refresh-private` in place of `--refresh`. It reads `repo.bundle` and prints `unchanged` or the path to the new file. Check the exit status first.
 
+### Creating a branch from a snapshot
+
+Use `snapshot.create_branch("refs/heads/topic")` to propose a branch at the snapshot's commit. A snapshot from an annotated tag uses the commit under the tag. Use `snapshot.edit_new_branch(name, changes, author, message)` to propose a new branch with one additional commit. Both methods prepare one push. To start an independent history with no parent, use `CreateBranch`.
+
+For example, a job can fetch the default branch, prepare a file update on a new topic branch and open a pull request after the server confirms the push. Use the same edit rules as for `Snapshot.edit`. An unchanged tree gives `NoChanges` and no branch proposal. The source branch stays unchanged.
+
+Use a trusted repository that has the source commit and its tree. Allow only ordinary, nonsymbolic destinations. Confirm that the selected source commit is correct. The push does not check the current source ref. Pass a fresh receive advertisement to `Update.push`. The server must support `report-status`. An advertised destination gives `StaleRef`. If another writer creates the branch later, the server can reject the push. Check the reply with `Push.finish`. After a lost reply, inspect the destination before retrying. A pending push can still complete.
+
+On Unix, run the [update example](examples/update/) in a fresh private directory. Set `UPDATE` to the absolute path of the executable. Keep the [saved messages](#using-another-http-client) from the same repository. Save the upload advertisement as `upload.refs`, the reply to `shallow-want refs/heads/main` as `response` and the receive advertisement as `receive.refs`. Use trusted input files. Reject arguments starting with `-pony` or `--pony` before launch.
+
+```sh
+"$UPDATE" shallow-edit-new-branch refs/heads/main refs/heads/topic lib/version version.txt
+```
+
+Each pair after the branch names gives a repository path and a local input file. Use `shallow-branch` with just the branch names to create the branch without edits. Capture the complete binary output in memory. Exit 2 during preparation means the edit leaves the tree unchanged. Send only a complete, nonempty request after exit 0. Save only this POST's reply as `status`. Keep all inputs unchanged. Repeat the command with `check-` before the operation name. Require exit 0 from the check.
+
 ### Publishing a generated site
 
 Use a dedicated branch. On the first deployment, call `CreateBranch`. On later deployments, fetch the branch at depth one and call `Snapshot.replace_all_files` with the complete array of `Put` operations, a signature and a message. The new commit has the previous tip as its only parent. The method returns `NoChanges` for an identical tree.
@@ -409,7 +425,7 @@ If another publisher wins the race, check the latest deployment before publishin
 Use Git Smart HTTP protocol v0. Keep all requests on the same trusted repository. Check HTTP status and content type before passing a body to the package. Treat all bodies and file contents as raw bytes.
 
 1. GET `info/refs?service=git-upload-pack`. Pass the body to `Discover.upload`. Inspect `Remote.refs` for full ref names and object IDs.
-2. Call `Remote.fetch("refs/heads/main")` or `Remote.fetch_commit(hex)`. POST `Fetch.body` to `git-upload-pack` and pass the response to `Fetch.finish`. Use [`Fetch.finish_pack`](#saving-one-pinned-snapshot) for detached offline reads. To reconstruct a named snapshot for branch edits, save the advertisement, ref name, depth and response together.
+2. Call `Remote.fetch("refs/heads/main")` or `Remote.fetch_commit(hex)`. POST `Fetch.body` to `git-upload-pack` and pass the response to `Fetch.finish`. Use [`Fetch.finish_pack`](#saving-one-pinned-snapshot) for detached offline reads. To reconstruct a named snapshot to update an existing branch, save the advertisement, ref name, depth and response together.
 3. Use `Snapshot.file` and `Snapshot.entries` to inspect the commit. To read several files from a listing, pass each file entry directly to `Snapshot.blob`. On Linux, `Snapshot.export_to` writes a fresh directory. Choose a case-sensitive filesystem under a private, trusted parent. Export rejects symlinks, submodules and names that contain backslashes.
 4. Prepare an `Update` or [`AtomicTags`](#publishing-a-version-tag).
 5. GET `info/refs?service=git-receive-pack` and pass the body to `Update.push` or `AtomicTags.push`. POST `Push.body` to `git-receive-pack`. Pass the response to `Push.finish`. Only `None` confirms success.
@@ -436,7 +452,7 @@ For a full fetch, use `want`, `rotate` and `check-rotate`. If the server rejects
 
 If the reply is missing or malformed, fetch again. Run `update shallow-commit refs/heads/main` after a shallow fetch or `update commit refs/heads/main` after a full fetch. Compare the printed ID without its trailing newline with the proposed commit ID. A match confirms the commit is on the branch. A different tip leaves the result uncertain. Stop and check the branch history. Library callers can keep `Update.new_id` for the [ancestry check](#retrying-a-push).
 
-For `Snapshot.edit` and `Snapshot.replay`, the writer can omit a blob when an edited regular or executable file already has those bytes in the expected parent. It requires the blob in the snapshot and checks only the paths in the edit. The input still counts toward the [edit limit](#limits).
+For `Snapshot.edit`, `Snapshot.edit_new_branch` and `Snapshot.replay`, the writer can omit a blob when an edited regular or executable file already has those bytes in the expected parent. It requires the blob in the snapshot and checks only the paths in the edit. The input still counts toward the [edit limit](#limits).
 
 ### Publishing a version tag
 
@@ -491,15 +507,15 @@ Capture standard output as raw bytes in memory. Exit 2 means the observed tag al
 
 ### Retrying a push
 
-A lost reply can follow a successful push. Fetch the branch again and check `Snapshot.includes` with the proposed commit ID. For a tag, compare the advertised object ID with the proposed ID. For deletion, check that the tag is absent. This check requires continued access to the same refs. A server can hide an existing tag. Two annotated tags can point to the same commit and still differ.
+A lost reply can follow a successful push. For an edit to an existing branch, fetch the branch again and check `Snapshot.includes` with the proposed commit ID. For a tag, compare the advertised object ID with the proposed ID. For deletion, check that the tag is absent. This check requires continued access to the same refs. A server can hide an existing tag. Two annotated tags can point to the same commit and still differ.
 
-If another publisher creates a branch first, fetch that branch and prepare edits against its contents.
+For branch creation, compare the advertised destination ID with `Update.new_id`. A match confirms the desired state at discovery time. It does not identify the writer. A different ID leaves the outcome unresolved. Another writer can create the branch at a descendant of your proposed commit, so ancestry alone is insufficient. Stop on a mismatch. Only prepare edits against a competing branch if you intend to share it and have checked its contents.
 
 After a rejected edit to an existing branch, `Snapshot.replay` checks ancestry and compares the original modes and object IDs of the edited paths. A change to another file can still affect the edit. Check all inputs before replay. For example, if a changelog entry depends on a version number, read the version again. Recompute the edit if necessary.
 
 #### Checking a saved commit ID
 
-A new process can check a proposed commit after a lost reply. Parse the saved ID with `git.ObjectId.from_hex(text)?`. Supply exactly 40 lowercase hexadecimal digits. The constructor rejects the all-zero ID. Parsing checks only the spelling. Use the commit ID, even if a tag points to that commit.
+A new process can check a proposed edit to an existing branch after a lost reply. Parse the saved ID with `git.ObjectId.from_hex(text)?`. Supply exactly 40 lowercase hexadecimal digits. The constructor rejects the all-zero ID. Parsing checks only the spelling. Use the commit ID, even if a tag points to that commit.
 
 Fetch the same trusted branch again and call `snapshot.includes(id)`. The method returns `true` if the ID matches the branch tip or any ancestor, including ancestors reached through a merge. A complete search without a match returns `false`. If the search finds no match and lacks history, it returns `MissingObject`. Try a greater fetch depth if you need more history.
 

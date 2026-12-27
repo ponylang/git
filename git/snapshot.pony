@@ -389,7 +389,9 @@ class val Snapshot
   fun includes(ancestor: ObjectId): (Bool | GitError) =>
     """
     Check whether this commit equals or descends from ancestor. After a lost
-    branch push reply, fetch the branch again and check the proposed commit.
+    reply for an edit to an existing branch, check the proposed commit.
+    For branch creation, compare the destination ID directly. Another
+    writer can create the branch at a descendant of the proposed tip.
     For an annotated tag pass its peeled Snapshot.commit as the ancestor.
     Use ObjectId.from_hex for a commit ID saved by a previous run.
     False means a complete search found no match. An incomplete search
@@ -410,7 +412,39 @@ class val Snapshot
     if not _branch() then return InvalidRequest end
     _Commit(
       name, commit, _objects, _root, changes.values(), author, message
-      where complete = false)
+      where complete = false, old_id = commit)
+
+  fun create_branch(ref_name: String): (Update | GitError) =>
+    """
+    Propose a new branch at this snapshot's commit. Supply a full
+    refs/heads/ name. The server must have the commit. Use only a
+    nonsymbolic destination in the same trusted repository. On servers
+    with report-status, Update.push returns StaleRef if the receive
+    advertisement lists the destination. A later creation can cause
+    the receiver to reject the push.
+    The proposal does not guard the source ref against later changes.
+    """
+    if not _Names.branch_name(ref_name) then return InvalidRequest end
+    _point_at_commit(ref_name, None)
+
+  fun edit_new_branch(
+    ref_name: String,
+    changes: Array[Edit] box,
+    author: Signature,
+    message: String)
+    : (Update | GitError)
+  =>
+    """
+    Propose a new branch with one commit on top of this snapshot.
+    Use the destination and server requirements of create_branch.
+    The server must have the parent and its tree. Use the edit rules
+    of Snapshot.edit. An unchanged tree gives NoChanges and no branch.
+    Use create_branch to keep the existing commit instead.
+    """
+    if not _Names.branch_name(ref_name) then return InvalidRequest end
+    _Commit(
+      ref_name, commit, _objects, _root, changes.values(), author, message
+      where complete = false, old_id = None)
 
   fun replace_all_files(
     files: Array[Put] box,
@@ -431,7 +465,7 @@ class val Snapshot
     if not _branch() then return InvalidRequest end
     _Commit(
       name, commit, _objects, _root, files.values(), author, message
-      where complete = true)
+      where complete = true, old_id = commit)
 
   fun _branch(): Bool => name.at("refs/heads/") and (tip == commit)
 
@@ -450,7 +484,7 @@ class val Snapshot
     Update.push returns StaleRef for an advertised tag.
     """
     if not _Names.tag_name(ref_name) then return InvalidRequest end
-    _lightweight(ref_name, None)
+    _point_at_commit(ref_name, None)
 
   fun replace_tag_with_commit(observed: TagRef): (Update | GitError) =>
     """
@@ -465,9 +499,9 @@ class val Snapshot
     back to the same ID passes that check.
     """
     if observed.id == commit then return NoChanges end
-    _lightweight(observed.name, observed.id)
+    _point_at_commit(observed.name, observed.id)
 
-  fun _lightweight(ref_name: String, old: (ObjectId | None))
+  fun _point_at_commit(ref_name: String, old: (ObjectId | None))
     : (Update | GitError)
   =>
     try
@@ -629,7 +663,8 @@ primitive ReadPack
     Fetch.finish for one ref or exact commit. Use FetchCommits.finish
     for several commit IDs or FetchAll.finish for HEAD, branches and tags.
     A snapshot from ReadPack has an empty name.
-    It cannot produce a branch commit.
+    It cannot update an existing branch. It can supply the parent for
+    Snapshot.edit_new_branch if the server has that commit and its tree.
     """
     if hex.size() != 40 then return InvalidRequest end
     try
