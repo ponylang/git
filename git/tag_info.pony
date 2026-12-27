@@ -1,24 +1,24 @@
 primitive CommitKind
   """
-  The tag declares a commit target.
+  A commit object.
   """
 
 primitive TreeKind
   """
-  The tag declares a tree target.
+  A tree object.
   """
 
 primitive BlobKind
   """
-  The tag declares a blob target.
+  A blob object.
   """
 
 primitive TagKind
   """
-  The tag declares another annotated tag as its target.
+  An annotated tag object.
   """
 
-type TagTargetKind is (CommitKind | TreeKind | BlobKind | TagKind)
+type TagTargetKind is ObjectKind
   """
   The object type recorded in a tag's type header.
   """

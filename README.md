@@ -115,6 +115,18 @@ build/release/update indexed-export-dir-pin "$PIN" ../project/.git dir=packages 
 
 Use a full lowercase object ID for `PIN`. Reject arguments starting with `-pony` or `--pony` before launch. Check the exit status before using the files.
 
+#### Reading an object by ID
+
+Use `git.OpenRepository.read_object(dir, id)` for a local object or `snapshot.read_object(id)` for an object in memory. In memory, you need an existing snapshot. Supply an `ObjectId`. For example, pass the ID of a regular file from `snapshot.entries()` to read its blob. Check for `BlobKind` before using the body as file contents. The result is a `GitObject` or a `GitError`.
+
+Authorize the ID before reading. A local object can be unreachable from any ref. A snapshot can share its store with unrelated commits. The reader does not check paths, file modes or reachability. Use `Snapshot.file` to read a regular or executable file by path.
+
+The `id` field identifies the object. The `kind` field is `CommitKind`, `TreeKind`, `BlobKind` or `TagKind`. A tag ID selects the tag itself. The `body` field contains the exact uncompressed bytes without the type and size header. The reader does not parse the body or follow links. Treat the body as untrusted bytes.
+
+The [local snapshot rules](#reading-one-local-snapshot) apply to directory rights and indexed reads. This call skips refs. An object absent from the selected store gives `MissingObject`. A missing delta base inside a pack gives `InvalidData`. A snapshot can omit objects that the reader used only to decode pack deltas.
+
+On Unix, set `UPDATE` and `GIT_DIR` to the absolute paths of the executable and the Git directory. In a fresh private directory outside the worktree, run `"$UPDATE" object-pin "$ID" "$GIT_DIR" >object.bin` with a full lowercase ID. Reject arguments starting with `-pony` or `--pony` before launch. Keep the output out of CI logs. The example writes the type, one space, the decimal body size, a newline and the body. It adds no final newline. Check the exit status and byte count. A failed write can truncate the output even at exit 0.
+
 #### Inspecting a commit
 
 Use `OpenRepository.info(dir, "HEAD")` to read a commit from a stable local repository. Supply the same rights as for `OpenRepository.file`. A string selects HEAD or a full ref name. An `ObjectId` skips ref discovery. Both forms follow annotated tags. The reader uses pack indexes and skips tree and parent traversal. It can still need other objects as delta bases.
