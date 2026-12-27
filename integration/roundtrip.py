@@ -991,6 +991,7 @@ def exercise(directory, program):
     assert not run("remote-head", "extra", failure=b"Check")
     make_tree(directory, git, run)
     make_trees(directory, git, run, repo)
+    merge_leaves(directory, git, run)
     make_index(directory, git, run)
     object_ids = entries(git, run, repo)
     hash_object(directory, git, run, object_ids)
@@ -1206,6 +1207,79 @@ def make_tree(directory, git, run):
     print("Verified tree construction against Git")
 
 
+def listing(records):
+    # Custom ls-tree formats can quote raw names even with -z.
+    expected = bytearray()
+    for row in records.split(b"\0")[:-1]:
+        meta, path = row.split(b"\t", 1)
+        mode, _, oid = meta.split()
+        expected.extend(mode + b" " + oid + b"\t" + path + b"\0")
+    return expected
+
+
+def merge_leaves(directory, git, run):
+    command = "merge-leaves"
+    files = [directory / (name + ".leaves") for name in ("base", "left", "right")]
+    for args in (("check-" + command,), ("shallow-" + command,), (command, "extra")):
+        assert not run(*args, failure=b"Check the operation")
+    for path in files:
+        path.write_bytes(b"")
+    assert not run(command, stderr=b"")
+    invalid = b"Invalid leaf listing.\n"
+    for path in files:
+        unreadable = b"Cannot read " + path.name.encode() + b". The limit is 24 MiB.\n"
+        path.unlink()
+        assert not run(command, status=1, stderr=unreadable)
+        with path.open("wb") as stream:
+            stream.truncate(24 * 1024 * 1024)
+        malformed = b"Invalid leaf listing in " + path.name.encode() + b".\n"
+        assert not run(command, status=1, stderr=malformed)
+        with path.open("ab") as stream:
+            stream.write(b"x")
+        assert not run(command, status=1, stderr=unreadable)
+        path.write_bytes(b"")
+
+    a, b = [git("hash-object", "-w", "--stdin", data=body).strip() for body in (b"a", b"b")]
+    commit = git("commit-tree", git("mktree").strip(), data=b"submodule\n").strip()
+
+    def tree(*rows):
+        return git("mktree", "-z", data=b"".join(
+            mode + b" " + oid + b"\t" + name + b"\0" for mode, oid, name in rows)).strip()
+
+    regular = b"100644 blob"
+    old = (regular, a, b"edit")
+    gone = (regular, b, b"gone")
+    shared = (regular, b, b"both")
+    child = tree((regular, a, b"\xff\tleaf"))
+    base = tree(old, gone)
+    left = tree(old, shared, (b"040000 tree", child, b"dir"))
+    right = tree((b"100755 blob", b, b"edit"), gone, shared,
+                 (b"120000 blob", a, b"link"), (b"160000 commit", commit, b"module"))
+    index = {"GIT_INDEX_FILE": str(directory / "leaf-merge.index")}
+    # Resolve the one-sided deletion in the temporary index.
+    git("read-tree", "-i", "-m", "--aggressive", base, left, right, dates=index)
+    root = git("write-tree", dates=index).strip()
+    for path, oid in zip(files, (base, left, right)):
+        records = listing(git("ls-tree", "-rz", oid)).split(b"\0")[:-1]
+        path.write_bytes(b"\0".join(reversed(records)) + b"\0")
+    merged = run(command, stderr=b"")
+    assert merged == listing(git("ls-tree", "-rz", root))
+    (directory / "tree.paths").write_bytes(merged)
+    check_tree_pack(git, run("make-trees"), root)
+
+    row = b"100644 " + a + b"\tprivate"
+    files[0].write_bytes(b"")
+    files[1].write_bytes(row + b"\0")
+    for other in (row.replace(a, b), row + b"/child"):
+        files[2].write_bytes(other + b"\0")
+        assert not run(command, status=2, stderr=b"The tree changes conflict.\n")
+    files[0].write_bytes((row + b"\0") * 2)
+    assert not run(command, status=1, stderr=invalid)
+    files[0].write_bytes(b"".join(row + b"%d\0" % i for i in range(100_001)))
+    assert not run(command, status=1, stderr=b"Invalid leaf listing in base.leaves.\n",
+                   timeout=60)
+
+
 def check_tree_pack(git, pack, root):
     # Git also lists submodule commits with -rd.
     listing = git("ls-tree", "-rd", "--format=%(objecttype) %(objectname)", root)
@@ -1366,15 +1440,6 @@ def entries(git, run, repo):
     assert not run("leaves", "HEAD", repo, "extra", failure=b"Check")
     for cmd in ("check-leaves", "shallow-leaves-pin"):
         assert not run(cmd, tip, repo, failure=b"Check")
-
-    def listing(records):
-        # Custom ls-tree formats can quote raw names even with -z.
-        expected = bytearray()
-        for row in records.split(b"\0")[:-1]:
-            meta, path = row.split(b"\t", 1)
-            mode, _, oid = meta.split()
-            expected.extend(mode + b" " + oid + b"\t" + path + b"\0")
-        return expected
 
     def literal(prefix, extra, cwd):
         def read(cmd, root, *args, **kw):

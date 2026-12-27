@@ -22,31 +22,12 @@ class _WriteIndex
     if _limit < 32 then error end
     for (i, row) in rows.pairs() do
       let leaf = row.leaf
-      _check_directory(rows, i + 1, leaf.path)?
+      if _SortedLeaves.descendant(rows, i + 1, leaf.path)? isnt None then
+        error
+      end
       _leaf(leaf.path, leaf.entry)?
     end
     _finish()?
-
-  fun _check_directory(rows: Array[_PathRow] val, start: USize, path: String)
-    ?
-  =>
-    if start == rows.size() then return end
-    let next = rows(start)?.leaf.path
-    if not next.at(path) then return end
-    // The sorted paths are unique. A slash makes this file a directory.
-    let b = next(path.size())?
-    if b == '/' then error end
-    if b > '/' then return end
-
-    // In byte order, "a." separates "a" from "a/b".
-    let prefix: String = path + "/"
-    var lo = start + 1
-    var hi = rows.size()
-    while lo < hi do
-      let mid = lo + ((hi - lo) / 2)
-      if rows(mid)?.leaf.path < prefix then lo = mid + 1 else hi = mid end
-    end
-    if (lo < rows.size()) and rows(lo)?.leaf.path.at(prefix) then error end
 
   fun ref _finish(): String ref ? =>
     _data(8)? = (_count >> 24).u8()
