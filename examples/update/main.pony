@@ -111,9 +111,16 @@ actor Main
         end
         return
       end
-      if op == "staged-tree-id" then
+      if (op == "staged-tree-id") or (op == "staged-tree-pack") then
         if (args(1)? != op) or (args.size() != 3) then error end
         let source = _indexed_dir(env, name where seek = false)
+        if op == "staged-tree-pack" then
+          match \exhaustive\ git.OpenRepository.staged_tree(source)
+          | let staged: git.StagedTree => _write_pack(env, staged.objects)
+          | let err: git.GitError => _fail(env, err)
+          end
+          return
+        end
         match \exhaustive\ git.OpenRepository.staged_tree_id(source)
         | let tree: git.ObjectId => env.out.print(tree.hex)
         | let err: git.GitError => _fail(env, err)
@@ -817,6 +824,9 @@ actor Main
       | let err: git.GitError => return _fail(env, err)
       end
     end
+    _write_pack(env, objects)
+
+  fun _write_pack(env: Env, objects: Array[git.GitObject] box) =>
     match \exhaustive\ git.WritePack(objects)
     | let pack: String => env.out.write(pack)
     | git.InvalidRequest =>

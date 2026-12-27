@@ -1680,6 +1680,23 @@ def staging_index(git, run, repo, env):
     dot = repo / ".git"
     index = dot / "index"
 
+    def check_pack(pack, root):
+        # Git also lists submodule commits with -rd.
+        listing = git("ls-tree", "-rd", "--format=%(objecttype) %(objectname)", root)
+        expected = {oid for kind, oid in map(bytes.split, listing.splitlines()) if kind == b"tree"}
+        expected.add(root)
+        assert pack[:8] == b"PACK\0\0\0\2"
+        assert int.from_bytes(pack[8:12], "big") == len(expected)
+        assert hashlib.sha1(pack[:-20]).digest() == pack[-20:]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "staged.pack"
+            path.write_bytes(pack)
+            git("index-pack", str(path))
+            records = git("verify-pack", "-v", str(path.with_suffix(".idx"))).splitlines()
+        rows = [line.split() for line in records[:len(expected)]]
+        assert all(row[1] == b"tree" for row in rows)
+        assert sorted(row[0] for row in rows) == sorted(expected)
+
     def verify(version, conflict=False):
         git("update-index", "--index-version=" + str(version))
         data = index.read_bytes()
@@ -1688,10 +1705,13 @@ def staging_index(git, run, repo, env):
         assert run("index", dot) == expected
         if conflict:
             assert not run("staged-tree-id", dot, failure=b"Unsupported")
+            assert not run("staged-tree-pack", dot, failure=b"Unsupported")
         else:
             actual = run("staged-tree-id", dot)
+            pack = run("staged-tree-pack", dot)
             assert index.read_bytes() == data
             assert actual == git("write-tree", "--missing-ok")
+            check_pack(pack, actual.strip())
 
     def compare(base, pin):
         raw = git("diff", "--cached", "--ita-invisible-in-index", "--raw",
@@ -1700,7 +1720,12 @@ def staging_index(git, run, repo, env):
 
     assert not run("index", dot)
     assert run("staged-tree-id", dot) == git("mktree")
+    check_pack(run("staged-tree-pack", dot), git("mktree").strip())
     assert not index.exists()
+    for args in ((), (dot, "extra")):
+        assert not run("staged-tree-pack", *args, failure=b"Check")
+    for command in ("check-staged-tree-pack", "shallow-staged-tree-pack"):
+        assert not run(command, dot, failure=b"Check")
     for command in ("check-staged-tree-id", "shallow-staged-tree-id"):
         assert not run(command, dot, failure=b"Check")
     assert not run("staged-tree-id", dot, "extra", failure=b"Check")
@@ -1718,11 +1743,14 @@ def staging_index(git, run, repo, env):
     assert with_directory != empty_tree
     assert not git("ls-files", "--stage")
     assert run("staged-tree-id", dot) == empty_tree + b"\n"
+    check_pack(run("staged-tree-pack", dot), empty_tree)
     git("read-tree", "--empty")
     verify(2)
     blob = git("hash-object", "-w", "--stdin", data=b"file").strip()
     parent = git("commit-tree", git("mktree").strip(), data=b"initial").strip()
     rows = [
+        b"100644 " + blob + b"\talso/a",
+        b"100755 " + blob + b"\talso/b",
         b"100644 " + blob + b"\tbin/lib/a",
         b"100755 " + blob + b"\tbin/lib/b",
         b"100644 " + blob + b"\tbin/next",
@@ -1769,19 +1797,28 @@ def staging_index(git, run, repo, env):
     compare(tip, tag)
     missing = git("hash-object", "--stdin", data=b"absent").strip()
     git("update-index", "--add", "--cacheinfo", "100644", missing, "missing")
+    git("update-index", "--add", "--cacheinfo", "100644", missing, "unwritten/file")
     staged = run("staged-tree-id", dot).strip()
+    original_index = index.read_bytes()
+    inventory = git("cat-file", "--batch-all-objects", "--batch-check")
+    pack = run("staged-tree-pack", dot)
+    assert index.read_bytes() == original_index
+    assert git("cat-file", "--batch-all-objects", "--batch-check") == inventory
     assert not run("diff-trees", "empty", staged, dot, failure=b"object is missing")
     compare(tip, tip)
     empty = run("diff-staged", "empty", dot)
     tree = git("write-tree", "--missing-ok")
     assert tree == staged + b"\n"
+    check_pack(pack, staged)
     with as_link(index):
         assert run("diff-trees", "empty", staged, dot) == empty
     with as_link(dot / "objects"):
         assert not run("diff-trees", "empty", "empty", dot, failure=b"Cannot read")
         assert run("staged-tree-id", dot) == tree
+        offline = run("staged-tree-pack", dot)
         assert not run("diff-staged", tip, dot, failure=b"Cannot read")
         assert run("diff-staged", "empty", dot) == empty
+    check_pack(offline, staged)
     clean = index.read_bytes()
     for stages in ((1,), (2,), (3,), (1, 2, 3)):
         index.write_bytes(clean)
@@ -1793,6 +1830,7 @@ def staging_index(git, run, repo, env):
             assert not run("diff-staged", base, dot, failure=b"Unsupported")
     good = index.read_bytes()
     with as_link(index):
+        assert not run("staged-tree-pack", dot, failure=b"Cannot read")
         assert not run("diff-staged", "empty", dot, failure=b"Cannot read")
         assert not run("index", dot, failure=b"Cannot read")
     with as_link(dot):
@@ -1800,6 +1838,7 @@ def staging_index(git, run, repo, env):
     index.write_bytes(good[:-1] + bytes([good[-1] ^ 1]))
     assert not run("index", dot, failure=b"malformed")
     assert not run("staged-tree-id", dot, failure=b"malformed")
+    assert not run("staged-tree-pack", dot, failure=b"malformed")
     assert not run("diff-staged", "empty", dot, failure=b"malformed")
     index.write_bytes(good[:-20] + bytes(20))
     assert not run("index", dot, failure=b"Unsupported")

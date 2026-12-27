@@ -10,9 +10,20 @@ class _StagedTree
     _trees = trees
 
   fun ref apply(): (ObjectId | InvalidData) =>
-    try ObjectId._create(_tree("")?) else InvalidData end
+    try ObjectId._create(_tree[None]("", None)?) else InvalidData end
 
-  fun ref _tree(prefix: String): String ? =>
+  fun ref build(): (StagedTree | InvalidData) =>
+    try
+      let collector: _TreeCollector = _TreeCollector
+      let id = _tree[_TreeCollector]("", collector)?
+      collector.finish(id)?
+    else
+      InvalidData
+    end
+
+  fun ref _tree[A: (None | _TreeCollector)](prefix: String, collector: A)
+    : String ?
+  =>
     _trees = _trees -? 1
     let files = Set[String]
     var body = recover iso String end
@@ -38,8 +49,30 @@ class _StagedTree
         // can separate them, for example a, a. and a/b.
         if files.contains(name) then error end
         // The slash sorts this entire subtree at its Git tree position.
-        let sub = _tree(path.trim(0, slash + 1))?
+        let sub = _tree[A](path.trim(0, slash + 1), collector)?
         body = _Tree.append(consume body, "40000", name, sub)?
       end
     end
-    _Object(2, consume body)?.id
+    let obj = _Object(2, consume body)?
+    iftype A <: _TreeCollector then collector.add(obj)? end
+    obj.id
+
+class _TreeCollector
+  embed _by_id: Map[String, GitObject] = Map[String, GitObject]
+  var _objects: Array[GitObject] iso = recover iso Array[GitObject] end
+
+  fun ref add(obj: _Object) ? =>
+    match try _by_id(obj.id)? end
+    | let prior: GitObject =>
+      if prior.body != obj.body then error end
+    else
+      let item = GitObject._create(ObjectId._create(obj.id), obj)?
+      _by_id(obj.id) = item
+      _objects.push(item)
+    end
+
+  fun ref finish(id: String): StagedTree ? =>
+    let root = _by_id(id)?
+    let objects: Array[GitObject] val =
+      _objects = recover iso Array[GitObject] end
+    StagedTree._create(root, objects)

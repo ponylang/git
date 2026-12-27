@@ -118,16 +118,29 @@ class \nodoc\ iso _TestStagingIndex is UnitTest
     let auth = FileAuth(h.env.root)
     let temp = FilePath.mkdtemp(auth, "tmp.git.")?
     try
-      _IndexFixture.write(temp, "index", data)?
       let caps =
         recover val
           FileCaps .> set(FileRead) .> set(FileStat) .> set(FileLookup)
         end
       let dir = FilePath(auth, temp.path, caps)
+      let empty = OpenRepository.staged_tree(dir) as StagedTree
+      h.assert_eq[USize](1, empty.objects.size())
+      h.assert_true(empty.objects(0)? is empty.root)
+      h.assert_true(empty.root.kind is TreeKind)
+      h.assert_eq[String]("", empty.root.body)
+      let missing_id = OpenRepository.staged_tree_id(dir) as ObjectId
+      h.assert_true(empty.root.id == missing_id)
+      _IndexFixture.write(temp, "index", data)?
       let tree = OpenRepository.staged_tree_id(dir) as ObjectId
       let raw = "01234567890123456789"
       let body: String = "100644 a\x00" + raw + "100644 b\x00" + raw
       h.assert_eq[String](_Hex(_Object(2, body)?.id), tree.hex)
+      let staged = OpenRepository.staged_tree(dir) as StagedTree
+      h.assert_eq[USize](1, staged.objects.size())
+      h.assert_true(staged.objects(0)? is staged.root)
+      h.assert_true(staged.root.kind is TreeKind)
+      h.assert_eq[String](body, staged.root.body)
+      h.assert_true(tree == staged.root.id)
       let entries = OpenRepository.index(dir) as Array[IndexEntry] val
       h.assert_eq[USize](3, entries.size())
       for missing in [FileRead; FileStat; FileLookup].values() do
@@ -135,6 +148,7 @@ class \nodoc\ iso _TestStagingIndex is UnitTest
         let denied = FilePath(auth, temp.path, rights)
         h.assert_true(OpenRepository.index(denied) is ReadFailed)
         h.assert_true(OpenRepository.staged_tree_id(denied) is ReadFailed)
+        h.assert_true(OpenRepository.staged_tree(denied) is ReadFailed)
       end
     else
       error
