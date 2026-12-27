@@ -210,6 +210,33 @@ primitive OpenRepository
     | InvalidRequest => InvalidRequest
     end
 
+  fun line_origins(
+    dir: FilePath,
+    target: (String | ObjectId),
+    path: String,
+    limit: USize)
+    : (LineOrigins | GitError)
+  =>
+    """
+    Trace first-parent file lines in a stable local repository.
+    Use the rights and targets of path_history. Only ref names can
+    lead through annotated tags. Keep the objects stable between
+    calls. See Snapshot.line_origins for the page limits and errors.
+    """
+    let parts = try _OriginPath(path, limit)? else return InvalidRequest end
+    _Local(dir).line_origins(target, parts, limit)
+
+  fun resume_line_origins(dir: FilePath, cursor: OriginCursor, limit: USize)
+    : (LineOrigins | GitError)
+  =>
+    """
+    Continue in the same object store without reading refs. Each page
+    opens the pack indexes again and uses a fresh indexed read budget.
+    Pass a limit from 1 through 1,000 first-parent steps.
+    """
+    if not _FirstParent.valid(limit) then return InvalidRequest end
+    _Local(dir).resume_line_origins(cursor, limit)
+
   fun path_history(
     dir: FilePath,
     target: (String | ObjectId),
@@ -711,6 +738,32 @@ class val Repository
     | MissingRef => MissingRef
     end
 
+  fun line_origins(target: (String | ObjectId), path: String, limit: USize)
+    : (LineOrigins | GitError)
+  =>
+    """
+    Trace lines of a regular file in first-parent order. Supply a commit
+    ID or an exact ref name. Only ref names can lead through annotated
+    tags. See Snapshot.line_origins for rules, limits and errors.
+    """
+    let parts = try _OriginPath(path, limit)? else return InvalidRequest end
+    match \exhaustive\ _target(target)
+    | let id: ObjectId =>
+      let peel = _FirstParent.peel_start(target)
+      _LineWalk(_objects).start(id, peel, parts, limit)
+    | MissingRef => MissingRef
+    end
+
+  fun resume_line_origins(cursor: OriginCursor, limit: USize)
+    : (LineOrigins | GitError)
+  =>
+    """
+    Continue in the same history for up to 1,000 first-parent steps.
+    Use the page limits of line_origins. This call ignores ref changes.
+    """
+    if not _FirstParent.valid(limit) then return InvalidRequest end
+    cursor._resume(_LineWalk(_objects), limit)
+
   fun path_history(target: (String | ObjectId), path: String, limit: USize)
     : (PathHistory | GitError)
   =>
@@ -1188,6 +1241,29 @@ class _Local
     | let store: _IndexedStore =>
       let peel = _FirstParent.peel_start(target)
       store.nearest_first_parent_tags(names, tip, peel, tag_prefix)
+    | let err: GitError => err
+    end
+
+  fun ref line_origins(
+    target: (String | ObjectId),
+    parts: Array[String] val,
+    limit: USize)
+    : (LineOrigins | GitError)
+  =>
+    match \exhaustive\ _indexed(target)
+    | (let tip: ObjectId, let store: _IndexedStore) =>
+      store.line_origins(tip, _FirstParent.peel_start(target), parts, limit)
+    | let err: GitError => err
+    end
+
+  fun ref resume_line_origins(cursor: OriginCursor, limit: USize)
+    : (LineOrigins | GitError)
+  =>
+    match _index_access()
+    | let err: GitError => return err
+    end
+    match \exhaustive\ _store()
+    | let store: _IndexedStore => store.resume_line_origins(cursor, limit)
     | let err: GitError => err
     end
 

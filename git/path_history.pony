@@ -18,8 +18,8 @@ primitive _PathHistory
     peel: Bool,
     parts: Array[String] val,
     limit: USize,
-    bytes: USize = 134_217_728,
-    entries: USize = 1_000_000)
+    bytes: USize = _HistoryLimits.bytes(),
+    entries: USize = _HistoryLimits.entries())
     : (PathHistory | GitError)
   =>
     let page =
@@ -33,7 +33,7 @@ primitive _PathHistory
     var child: (ObjectId | None) = None
     for (i, info) in page.pairs() do
       let entry =
-        match \exhaustive\ _lookup(store, info.tree, parts, budget)
+        match \exhaustive\ _HistoryEntry(store, info.tree, parts, budget)
         | let err: GitError => return err
         | let item: (Entry | None) => item
         end
@@ -61,7 +61,8 @@ primitive _PathHistory
     else false
     end
 
-  fun _lookup(
+primitive _HistoryEntry
+  fun apply(
     store: (_Objects | _IndexedStore),
     root: ObjectId,
     parts: Array[String] val,

@@ -80,7 +80,8 @@ Use OpenRepository.info to inspect a local commit and find its parents.
 The OpenRepository methods read_object, peel_object, entries, leaves,
 tree_entries, tree_leaves, lookup_tree_entry, tree_file,
 lookup_entry, file, snapshot, at_id, export_directory, resolve_ancestor,
-path_history, short_id, matching_ids, info, tag_info, first_parent_log, diff,
+line_origins, resume_line_origins, path_history, short_id, matching_ids,
+info, tag_info, first_parent_log, diff,
 diff_trees, merge_bases, compare_history, commit_range, reachable_commits,
 nearest_first_parent_tags, includes and additions use pack indexes.
 They skip the whole-pack checksum. OpenRepository.detect_renames
@@ -96,6 +97,8 @@ the nearest commit with a matching tag on that line and its matching names.
 Pass tag_prefix to select a literal prefix after refs/tags/.
 Find changes to a literal path with Repository.path_history,
 Snapshot.path_history or OpenRepository.path_history.
+Use line_origins and resume_line_origins on the same types to find
+which first-parent commit introduced each line of a regular file.
 Use ReadPack for a single self-contained pack and a pinned object ID.
 
 For a remote repository, start with Discover.upload. Select a ref with

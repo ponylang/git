@@ -21,6 +21,7 @@ List matching names with OpenRepository.matching_ids.
 Compute a tree ID with OpenRepository.staged_tree_id.
 Use staged-tree-pack to pack the trees from OpenRepository.staged_tree.
 Find commits that change a path with OpenRepository.path_history.
+Trace lines with OpenRepository.line_origins and resume_line_origins.
 Prepare a temporary branch deletion with Remote.delete_branch.
 Follow merge parents with OpenRepository.resolve_ancestor.
 Build a pack index with IndexPack.

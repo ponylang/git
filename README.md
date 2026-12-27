@@ -581,6 +581,20 @@ The walk reads one extra parent when available to compare the last commit. The 5
 
 Run the [update example](examples/update/) with `path-history HEAD .git 100 bundle.json` or `path-history-pin ID .git 100 bundle.json`. For a saved pack, set `UPDATE` to the absolute path of the executable. Run `"$UPDATE" pack-path-history "$COMMIT_ID" 100 bundle.json` in a private directory with `objects.pack`. Check that the commit ID has 40 lowercase hexadecimal digits. Reject arguments starting with `-pony` or `--pony` before launch. Require exit 0. Each matching ID occupies one line. A final `next=ID` line gives the continuation when available. A failed write can truncate the output even at exit 0. Use the library when you need a complete page.
 
+#### Tracing line origins
+
+To find the commit that introduced each line of a manifest, call `git.OpenRepository.line_origins(dir, "HEAD", "bundle.json", 100)`. In memory, use `repo.line_origins(target, "bundle.json", 100)` or `snapshot.line_origins("bundle.json", 100)`. Use the [path history](#finding-changes-to-one-path) rules for paths and targets. Include the history and the file contents. Local snapshots can lack parents.
+
+The result is a `LineOrigins` or a `GitError`. Read the file at `page.tip` even if the ref moves. Check that read separately. The file reader permits 100,000 tree entries along the path. On a larger tree the file read can return `InvalidData` even when the line origin search succeeds. Each entry in `page.lines` corresponds to one line of that file in order. An `ObjectId` identifies the commit. A `None` entry needs more history. While `page.next` contains an `OriginCursor`, call `git.OpenRepository.resume_line_origins(dir, cursor, 100)` or `resume_line_origins(cursor, 100)` on the repository or snapshot. Use the same object history. Each page replaces the previous result.
+
+Choose a limit of 1 to 1,000 first-parent steps per call. A page stops after comparing one pair of different blobs. Check `page.edges` for the number of steps taken, including changes to the executable bit alone. An empty file needs no steps. Give other actors time to run between pages.
+
+The walk assigns inserted lines to the child commit. It ignores mode changes between regular and executable files. At a root, the remaining lines belong to the root. If the parent lacks a regular file at this path, the remaining lines belong to the child. Renames and copies start new histories at new paths. At a merge, lines from another branch can belong to the merge commit. Repeated or reordered lines can align differently from Git's blame output.
+
+The tip must contain a regular file. An absent path gives `MissingPath`. A different file type gives `InvalidRequest`. A missing required object gives `MissingObject`. Each page has the tree and parent ID limits of path history. The local decoding limit includes blobs. The [line comparison limits](#comparing-lines) apply to each comparison. The byte and line limits also apply to the tip. Exceeding a limit on data gives `InvalidData`.
+
+Run the [update example](examples/update/) with `origins-pin ID .git 100 bundle.json`. Use a commit ID with 40 lowercase hexadecimal digits. Reject arguments starting with `-pony` or `--pony` before launch. The example spends up to 100 steps across pages. It prints one ID or `?` per line. Require exit 0. A failed write can truncate output even at exit 0. Use the library when you need every line.
+
 #### Building an annotated tag
 
 Use `git.WriteTag(obj.id, obj.kind, "refs/tags/releases/v1", tagger, message)` to build a tag without creating a ref. Supply a `git.Signature` for the tagger. If you have only the direct target ID and kind, you can supply them without reading the object. Check that the target exists and matches the kind. For a nested tag, use the ID of the inner tag and `git.TagKind`.
@@ -1348,7 +1362,7 @@ Other files can change between attempts. The command does not check whether the 
 
 ### Limits
 
-The reader permits 100,000 advertised refs including HEAD. It permits 100,000 local refs excluding HEAD. Ref names can contain up to 1,024 bytes. The local reader descends up to 64 directories under `refs` and follows up to 16 symbolic ref links. Each tree can contain up to 100,000 entries except during [path history](#finding-changes-to-one-path), which allows up to 1,000,000 entries per page.
+The reader permits 100,000 advertised refs including HEAD. It permits 100,000 local refs excluding HEAD. Ref names can contain up to 1,024 bytes. The local reader descends up to 64 directories under `refs` and follows up to 16 symbolic ref links. Each tree can contain up to 100,000 entries except during [path history](#finding-changes-to-one-path) and [line attribution](#tracing-line-origins), which allow up to 1,000,000 entries per page.
 
 Decoding runs synchronously on the calling actor. The HTTPS client does this work on a network actor. Limit response sizes in the transport. The reader accepts at most 8 MiB of advertisement data, 64 MiB of pack data, 100,000 objects and 128 MiB of decoded data including delta instructions and results. Delta instructions with their size headers must total at least four bytes per delta. The reader accepts at most 30 distance codes in a dynamic DEFLATE block. The reader allows 200,000 DEFLATE blocks, 64 delta levels and 32 tag levels when peeling. Paths can have up to 64 components and 4,096 bytes. Export counts each occurrence of a tree or file against 128 MiB and permits 100,000 entries with a total of 16 MiB of relative paths. Edits allow 128 MiB for the original trees on edited paths and 64 MiB for the contents of all puts, rebuilt trees and the commit. This limit counts duplicate input before deduplication. SHA-1 identifies Git objects. Authenticate the server separately.
 

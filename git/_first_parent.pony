@@ -1,3 +1,8 @@
+primitive _HistoryLimits
+  fun bytes(): USize => 134_217_728
+  fun entries(): USize => 1_000_000
+  fun links(): USize => 500_000
+
 primitive _FirstParent
   fun peel_start(target: (String | ObjectId)): Bool =>
     match target
@@ -22,7 +27,7 @@ primitive _FirstParent
     start: ObjectId,
     peel: Bool,
     limit: USize,
-    links: USize = 500_000)
+    links: USize = _HistoryLimits.links())
     : (Array[CommitInfo] val | GitError)
   =>
     let records = recover iso Array[CommitInfo] end
