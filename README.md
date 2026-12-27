@@ -1144,6 +1144,24 @@ On `UnknownOutcome`, the example checks `Snapshot.includes` at depth two. If `Sn
 - Exit 1 indicates a definite failure, including retry exhaustion.
 - Exit 2 means the outcome is unresolved. [Check the commit ID](#checking-a-saved-commit-id) on the `Unresolved` line in standard error. If the server applies that push, running the command again can append a duplicate entry.
 
+#### Updating VERSION
+
+**This command can push a commit to the branch.** Use the [retry example](examples/retry/) with a trusted test repository that accepts anonymous HTTPS pushes. Require a direct branch ref and fast-forward updates throughout the operation.
+
+```text
+build/release/libressl/retry --push-version HOST PORT /path.git refs/heads/BRANCH version=1.2.3 event=HEX [ca=CA_FILE]
+```
+
+Reject arguments that start with `-pony` or `--pony` before launch. The runtime can consume them before the example runs. Keep the `version=`, `event=` and `ca=` prefixes.
+
+Supply the trusted release event’s nonzero commit ID as 40 lowercase hexadecimal digits. Resolve an annotated tag to its commit first. Pass three groups of ASCII digits separated by dots. The example preserves leading zeros. It limits the version to 1,006 bytes so that `refs/tags/release-` and the version fit the library’s ref limit. The caller must check that the version belongs to this event. The example does not check the tag or version order. It does not check whether the event commit is an ancestor of the branch tip.
+
+The example fetches the event once and the branch before each attempt. Each depth-one fetch can transfer a full tree. Both revisions must contain a regular or executable `VERSION` file. If `VERSION` on the branch contains exactly the requested version followed by one LF byte, the example prints `unchanged` and stops. Otherwise the file must still have the event’s exact bytes. The example replaces those bytes and keeps the latest file mode. It leaves other paths alone.
+
+Follow the [retry and exit rules](#concurrent-edits-to-one-file) with one additional success result. On exit 0, require a full commit ID or `unchanged`. Either result must end with exactly one LF byte. Capture the output as bytes. `unchanged` describes the last branch read. A sixth rejection ends the command with exit 1 without another read. After a lost reply, matching file contents alone cannot confirm a push.
+
+The command leaves any local checkout untouched. Refresh it before the next job uses it. Check the intended release commit before tagging. A later commit can change `VERSION` even when the push succeeded.
+
 #### Collecting release notes
 
 The [retry example](examples/retry/) also demonstrates how a CI job can collect several files in one commit. **This command pushes a commit that deletes each named file from the branch.** Use a trusted test repository that permits anonymous HTTPS pushes and only fast-forward branch updates. Require a direct branch ref throughout the operation.

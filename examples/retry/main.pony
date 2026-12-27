@@ -5,8 +5,8 @@ use "time"
 use git = "../../git"
 use https = "../../git/https"
 
-type _Pinned is (_CheckDraft | _CheckNotes)
-type _Operation is (_Line | _Notes | _Rotate | _RemoveNotes)
+type _Pinned is (_CheckDraft | _CheckNotes | _CheckVersion)
+type _Operation is (_Line | _Notes | _Rotate | _RemoveNotes | _SetVersion)
 
 actor Main
   new create(env: Env) =>
@@ -19,6 +19,15 @@ actor Main
         match args(1)?
         | "--push" if stop == 8 =>
           _Line(_value(args(6)?, "file=")?, _value(args(7)?, "entry=")?)
+        | "--push-version" if stop == 8 =>
+          let version = _value(args(6)?, "version=")?
+          if (version.size() > (1024 - "refs/tags/release-".size())) or
+            not ReleaseVersion(version)
+          then
+            error
+          end
+          _CheckVersion(
+            git.ObjectId.from_hex(_value(args(7)?, "event=")?)?, version)
         | "--push-rotate" if stop == 8 =>
           let version = _value(args(6)?, "version=")?
           if (version.size() > (4096 - ".release-notes/.md".size())) or
@@ -88,7 +97,8 @@ actor Main
         "HOST PORT /path.git refs/heads/BRANCH event=HEX " +
         "note=NAME.md [note=...] [ca=CA_FILE] or --push-rotate " +
         "HOST PORT /path.git refs/heads/BRANCH version=X.Y.Z " +
-        "announced=HEX [ca=CA_FILE]")
+        "announced=HEX [ca=CA_FILE] or --push-version HOST PORT " +
+        "/path.git refs/heads/BRANCH version=X.Y.Z event=HEX [ca=CA_FILE]")
       env.exitcode(1)
     end
 
@@ -104,13 +114,14 @@ actor Main
       match \exhaustive\ result
       | let snapshot: git.Snapshot =>
         match \exhaustive\ request
+        | let version: _CheckVersion => version.prepare(snapshot)
         | let draft: _CheckDraft => draft.prepare(snapshot)
         | let notes: _CheckNotes => notes.prepare(snapshot)
         end
       | let err: https.Failure => err
       end
     match \exhaustive\ prepared
-    | let edit: (_Rotate | _RemoveNotes) =>
+    | let edit: (_Rotate | _RemoveNotes | _SetVersion) =>
       _Retry(env, server, branch, edit, author)
     | let err: https.Failure =>
       env.err.print(request.diagnostic() + err.string())
@@ -158,6 +169,7 @@ actor _Retry
       end
     match \exhaustive\ proposal
     | let err: https.Failure => _fail(err)
+    | _VersionCurrent => _env.out.print("unchanged")
     | ArchiveExists =>
       _env.err.print(ArchiveExists.string())
       _env.exitcode(1)

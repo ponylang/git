@@ -9,7 +9,7 @@ import sys
 import tempfile
 import threading
 
-from retry import NoteRetry, RemovalRetry, Retry, RotationRetry, single_want
+from retry import NoteRetry, RemovalRetry, Retry, RotationRetry, VersionRetry, single_want
 
 
 if not __debug__:
@@ -1035,6 +1035,9 @@ def test(root, program, retry_program):
             retry.exercise()
             assert git("rev-parse", "HEAD") == original_head
             retry = RemovalRetry(root, git, retry_program, port, cert, env, requests)
+            retry.exercise()
+            assert git("rev-parse", "HEAD") == original_head
+            retry = VersionRetry(root, git, retry_program, port, cert, env, requests)
             retry.exercise()
             assert git("rev-parse", "HEAD") == original_head
             git("fsck", "--strict", "--no-dangling")

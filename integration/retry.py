@@ -107,7 +107,7 @@ class Retry:
         if action == "absent":
             return None
         if action == "same":
-            self.commit(self.contents + self.entry.encode() + b"\n", parent=self.tip)
+            self.same()
             assert proposed != self.tip
             return None
         if action == "race":
@@ -123,6 +123,9 @@ class Retry:
             return None
         assert action == "ok"
         return result
+
+    def same(self):
+        self.commit(self.contents + self.entry.encode() + b"\n", parent=self.tip)
 
     def run(self, args, *, trusted=True):
         self.requests.clear()
@@ -151,7 +154,7 @@ class Retry:
         self.check_tip()
         print("Verified", steps, "depths", self.depths, "exit", status, flush=True)
 
-    def check_exchange(self, result, status, verify, *, pinned=False):
+    def check_exchange(self, result, status, verify, *, pinned=False, unchanged=False):
         steps = self.steps
         assert result.returncode == status, (steps, result, self.requests)
         proposed = re.findall(rb"^Proposed ([a-f0-9]{40})$", result.stderr, re.M)
@@ -169,7 +172,9 @@ class Retry:
         expected.extend(FETCH * len(reads))
         assert self.requests == expected, (steps, self.requests, expected)
         assert self.depths == ([1] * len(steps)) + reads, (steps, self.depths)
-        if status == 0:
+        if unchanged:
+            assert status == 0 and result.stdout == b"unchanged\n", result
+        elif status == 0:
             assert result.stdout == proposed[-1] + b"\n"
         else:
             assert not result.stdout
@@ -380,6 +385,10 @@ class PinnedRetry(NoteRetry):
             if self.change == "refused":
                 return b"0010ERR withheld"
             return self.git("upload-pack", "--stateless-rpc", ".", data=data)
+        if service == "git-upload-pack" and self.read_pin and self.change == "branch-pack":
+            assert data == single_want(self.tip, 1)
+            self.depths.append(1)
+            return self.incomplete(BRANCH, self.tip)
         return super().post(service, data)
 
     def start(self, steps, change):
@@ -393,7 +402,8 @@ class PinnedRetry(NoteRetry):
         self.pin = self.tip
         self.git("update-ref", self.source, self.pin)
 
-    def check_pinned(self, result, status, verify, diagnostic, failed_source, prefix):
+    def check_pinned(self, result, status, verify, diagnostic, failed_source, prefix,
+                     *, unchanged=False):
         assert self.read_pin and self.requests[:2] == FETCH, result
         assert self.git("rev-parse", self.source).strip() == self.pin
         if diagnostic:
@@ -404,7 +414,7 @@ class PinnedRetry(NoteRetry):
             assert result.returncode == 1 and not result.stdout, result
             assert self.requests == FETCH and not self.posts
         else:
-            self.check_exchange(result, status, verify, pinned=True)
+            self.check_exchange(result, status, verify, pinned=True, unchanged=unchanged)
         self.check_tip()
 
 
@@ -491,13 +501,6 @@ class RotationRetry(PinnedRetry):
 
 class RemovalRetry(PinnedRetry):
     source = "refs/tags/event"
-
-    def post(self, service, data):
-        if service == "git-upload-pack" and self.read_pin and self.change == "branch-pack":
-            assert data == single_want(self.tip, 1)
-            self.depths.append(1)
-            return self.incomplete(BRANCH, self.tip)
-        return super().post(service, data)
 
     def advance(self, remove=False):
         if remove:
@@ -591,3 +594,132 @@ class RemovalRetry(PinnedRetry):
         self.remove([], 1, "refused", diagnostic=b"server rejected the fetch")
         for change in ("partial", "branch-pack"):
             self.remove([], 1, change, diagnostic=b"object is missing")
+
+
+class VersionRetry(PinnedRetry):
+    source = "refs/tags/release-1.2.3"
+    target = "VERSION"
+
+    def tree(self):
+        rows = []
+        for name, (mode, data) in self.files.items():
+            oid = self.git("hash-object", "-w", "--stdin", data=data).strip()
+            rows.append(mode + b" blob " + oid + b"\t" + name.encode() + b"\n")
+        return self.git("mktree", data=b"".join(rows)).strip()
+
+    def incomplete(self, ref, commit):
+        ids = self.git("rev-parse", ref + "^{tree}", ref + ":sibling")
+        pack = self.git("pack-objects", "--stdout", data=commit + b"\n" + ids)
+        return b"00000008NAK\n" + pack
+
+    def check_tip(self):
+        assert self.git("rev-parse", BRANCH).strip() == self.tip
+        assert self.git("rev-parse", BRANCH + "^{tree}").strip() == self.tree()
+
+    def replace(self):
+        self.files[self.target] = (self.files[self.target][0], self.desired)
+
+    def same(self):
+        self.replace()
+        self.publish(self.tip)
+
+    def advance(self, remove=False):
+        self.files["sibling"] = (b"100644", b"later edit")
+        if remove:
+            del self.files[self.target]
+        elif self.change == "concurrent":
+            self.replace()
+        elif self.change == "conflict":
+            self.files[self.target] = (b"100644", b"another release\n")
+        else:
+            self.files[self.target] = (b"100755", self.files[self.target][1])
+        self.publish(self.tip)
+
+    def applied(self, proposed):
+        assert self.git("show", "-s", "--format=%P", proposed).strip() == self.tip
+        raw = self.git("cat-file", "commit", proposed)
+        assert raw.split(b"\n\n", 1)[1] == (
+            b"Update VERSION in preparation for " + self.desired[:-1] + b" release\n")
+        self.replace()
+        self.tip = proposed
+        self.check_tip()
+
+    def update(self, steps, status=0, change=None, verify=(), *, unchanged=False,
+               old=b"snapshot\n", mode=b"100644", version="1.2.3", diagnostic=None):
+        self.start(steps, change)
+        self.desired = version.encode() + b"\n"
+        self.files = {"sibling": (b"100644", b"keep")}
+        if change == "link-source":
+            self.files[self.target] = (b"120000", self.desired)
+        elif change != "missing-source":
+            self.files[self.target] = (mode, old)
+        source_files = self.files.copy()
+        failed_source = change in ("missing-source", "link-source", "partial", "refused")
+        self.save_pin()
+        if failed_source:
+            self.files[self.target] = (b"100644", b"valid\n")
+        elif change == "missing":
+            del self.files[self.target]
+        elif change == "link":
+            self.files[self.target] = (b"120000", self.desired)
+        elif change in ("current", "branch-pack", "tag"):
+            self.replace()
+        elif change == "different":
+            self.files[self.target] = (b"100644", ORIGINAL + b"changed")
+        elif change == "no-lf":
+            self.files[self.target] = (b"100644", self.desired[:-1])
+        if self.files != source_files:
+            self.publish(self.tip)
+        if change == "tag":
+            self.git("tag", "-a", "indirect", "-m", "Indirect", self.tip)
+            self.git("symbolic-ref", BRANCH, "refs/tags/indirect")
+            self.tip = self.git("rev-parse", BRANCH).strip()
+        result = self.run(self.args + ["version=" + version, "event=" + self.pin.decode()])
+        assert b"private" not in result.stdout + result.stderr
+        self.check_pinned(result, status, verify, diagnostic, failed_source,
+                          b"Cannot read VERSION at the event commit.", unchanged=unchanged)
+        if change == "tag":
+            self.git("update-ref", "--no-deref", BRANCH, self.tip + b"^{}")
+        print("Verified VERSION", steps, change, status, flush=True)
+
+    def exercise(self):
+        self.args[1] = "--push-version"
+        maximum = "01.2." + "3" * (1024 - len("refs/tags/release-01.2."))
+        event = "event=" + "1" * 40
+        version = "version=1.2.3"
+        for args in ([version], [version, event, event], [version, "event="],
+                     [version, "event=" + "0" * 40], [version, "event=" + "A" * 40],
+                     [version, event[:-1]], [version, "id=" + "1" * 40],
+                     ["release=1.2.3", event],
+                     ["version=1..2", event], ["version=1.2.٣", event],
+                     ["version=" + maximum + "3", event]):
+            result = self.run(self.args + args)
+            assert not self.requests and result.returncode == 1 and not result.stdout, result
+
+        result = self.run(self.args[:5] + ["refs/tags/base", version, event])
+        assert not self.requests and result.returncode == 1 and not result.stdout, result
+
+        self.update(["ok"], old=ORIGINAL, mode=b"100755")
+        self.update(["ok"])
+        self.update(["ok"], old=b"", version=maximum)
+        self.update(["ok"], old=b"1.2.3")
+        self.update([], old=b"1.2.3\n", unchanged=True)
+        self.update([], change="current", unchanged=True)
+        self.update(["stale", "ok"])
+        self.update(["race", "ok"])
+        self.update(["race"], 0, "concurrent", [1], unchanged=True)
+        self.update(["reject"] * 5 + ["race"], 1, "concurrent")
+        conflict = b"edited path changed"
+        self.update([], 1, "different", old=ORIGINAL, diagnostic=conflict)
+        self.update([], 1, "no-lf", diagnostic=conflict)
+        self.update(["stale"], 1, "conflict", [1], diagnostic=conflict)
+        self.update(["remove"], 1, diagnostic=b"path does not exist")
+        self.update([], 1, "refused")
+        for change in ("missing-source", "missing"):
+            self.update([], 1, change, diagnostic=b"path does not exist")
+        for change in ("link-source", "link", "tag"):
+            self.update([], 1, change, diagnostic=b"edit is invalid")
+        for change in ("partial", "branch-pack"):
+            self.update([], 1, change, diagnostic=b"object is missing")
+        self.update(["drop"], 0, verify=[2])
+        self.update(["same"], 2, verify=[2])
