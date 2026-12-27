@@ -812,6 +812,11 @@ def exercise(directory, program):
     git("init", "-q", "--bare", "--object-format=sha1", "--initial-branch=main")
     release_flow(directory, repo, git, run, fetch, push)
 
+    repo = directory / "move.git"
+    repo.mkdir()
+    git("init", "-q", "--bare", "--object-format=sha1", "--initial-branch=main")
+    replace_tag(directory, git, run, advertise, fetch, push)
+
     repo = directory / "atomic.git"
     repo.mkdir()
     git("init", "-q", "--bare", "--object-format=sha1", "--initial-branch=main")
@@ -1004,6 +1009,70 @@ def release_flow(directory, repo, git, run, fetch, push):
     assert run("includes", version, repo, start) == b"included\n"
     assert run("file", version, repo, "VERSION") == files["VERSION"]
     print("Verified shallow release edits, version and announcement tags")
+
+
+def replace_tag(directory, git, run, advertise, fetch, push):
+    branch = "refs/heads/main"
+    tag = "refs/tags/latest-release"
+    tree = git("mktree").strip()
+    old = git("commit-tree", tree, data=b"previous").strip()
+    tip = git("commit-tree", tree, "-p", old, data=b"current").strip()
+    winner = git("commit-tree", tree, "-p", old, data=b"competing").strip()
+    git("update-ref", branch, tip)
+    git("update-ref", tag, old)
+    git("update-ref", "refs/heads/other", winner)
+    fetch(branch, shallow=True)
+    op = "shallow-replace-tag-if"
+    expected = b"id=" + old
+    args = (op, branch, tag, expected)
+    stale = b"differs from the expected value"
+    advertise("receive-pack", "receive.refs")
+    request = run(*args)
+    assert request[4:44] == old and request[45:85] == tip
+    assert request[86:].startswith(tag.encode() + b"\0report-status\n0000PACK")
+    assert request[-32:-20] == b"PACK\0\0\0\2\0\0\0\0"
+    for invalid, diagnostic in (
+        ((op, branch, tag), b"last argument"),
+        ((*args, "extra"), b"last argument"),
+        ((op, branch, tag, b"id=" + b"0" * 40), b"40 lowercase"),
+        ((op, branch, tag, b"id=" + tip), stale),
+        ((op, branch, branch, expected), b"invalid"),
+        ((op, branch, "refs/tags/gone", expected), b"missing"),
+    ):
+        assert not run(*invalid, failure=diagnostic)
+    git("update-ref", tag, winner, old)
+    status = git("receive-pack", "--stateless-rpc", ".", data=request)
+    (directory / "status").write_bytes(status)
+    assert not run("check-" + op, branch, tag, b"id=" + tip, failure=stale)
+    assert not run("check-" + op, *args[1:], failure=b"rejected")
+    (directory / "status").unlink()
+    assert git("rev-parse", tag).strip() == winner
+    advertise("receive-pack", "receive.refs")
+    assert not run(*args, failure=stale)
+    git("update-ref", "-d", tag, winner)
+    advertise("receive-pack", "receive.refs")
+    assert not run(*args, failure=stale)
+    git("update-ref", tag, old)
+    push(*args)
+    assert git("rev-parse", tag).strip() == tip
+    assert not run("check-" + op, *args[1:], failure=b"incomplete")
+    fetch(branch)
+    args = ("replace-tag-if", branch, tag, b"id=" + tip)
+    assert not run(*args, status=2, diagnostic=b"unchanged")
+    assert not run("check-replace-tag-if", *args[1:], failure=b"unchanged")
+
+    # The annotation and the branch peel to the same commit.
+    git("tag", "-f", "-a", "latest-release", "-m", "release", tip)
+    annotated = git("rev-parse", tag).strip()
+    assert annotated != tip
+    fetch(branch)
+    assert not run(*args, failure=stale)
+    push("replace-tag-if", branch, tag, b"id=" + annotated)
+    assert git("rev-parse", tag).strip() == tip
+    assert git("rev-parse", branch).strip() == tip
+    assert git("rev-parse", "refs/heads/other").strip() == winner
+    git("fsck", "--strict", "--no-dangling")
+    print("Verified guarded tag replacement and competing updates")
 
 
 def atomic_tags(directory, git, run, advertise, fetch):

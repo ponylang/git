@@ -163,7 +163,7 @@ For every branch push, ensure the destination is never a symbolic ref. Git can f
 
 Choose an explicit branch such as `refs/heads/main` to prepare a commit. The default fetch requests all history. Pass `where depth = 1` for a shallow snapshot. If `Snapshot.includes` or `Snapshot.replay` needs more history, it can return `MissingObject`. Fetch again with a larger depth.
 
-Call `Snapshot.edit` with an array of `Put` and `Remove` operations, a `Signature` and a message. For tags use `Snapshot.tag_commit`, `Snapshot.annotate` or `Remote.delete_tag`. To start a new branch, call `CreateBranch` with the full branch name, a complete array of `Put` operations, a signature and a message. This proposes a commit with no parents. The push requires the branch to be absent. Send the resulting `Update` to the same repository. Only the callback receiving `None` confirms success.
+Call `Snapshot.edit` with an array of `Put` and `Remove` operations, a `Signature` and a message. For tags use [`Snapshot.replace_tag_with_commit`](#moving-a-release-tag), `Snapshot.tag_commit`, `Snapshot.annotate` or `Remote.delete_tag`. To start a new branch, call `CreateBranch` with the full branch name, a complete array of `Put` operations, a signature and a message. This proposes a commit with no parents. The push requires the branch to be absent. Send the resulting `Update` to the same repository. Only the callback receiving `None` confirms success.
 
 ### Fetching an exact commit
 
@@ -438,6 +438,22 @@ Use the same server conditions and Unix push procedure as above. Reject argument
 Both commands also check the receive listing. A mismatch gives `StaleRef` before the example writes a request. After sending the request, save the reply as `status`. Run the same command with `check-` before the operation name and exactly the same arguments and input files. For a deletion with an unknown outcome, inspect the tag before taking further action. A pending push can still complete.
 
 The original `delete` and `atomic` commands check the saved listings alone. Use the commands ending in `-if` to check the direct tag ID from a CI event. Older versions of `delete` ignore extra arguments.
+
+### Moving a release tag
+
+Use `snapshot.replace_tag_with_commit(observed)` to move an existing tag such as `refs/tags/latest-release`. Obtain the `TagRef` with `Remote.tag_ref` or `Snapshot.tag_ref` from the same trusted repository as the snapshot. Use only ordinary, nonsymbolic tags. A server can follow a symbolic ref and update its target. The server must already have the destination commit. To create a missing tag, use `snapshot.tag_commit(name)`.
+
+**Replacement creates a lightweight tag even when the old tag was annotated.** The new ref points directly to `snapshot.commit`. This can move the tag backwards. Confirm that the destination commit is eligible before preparing the replacement. A matching direct ID gives `NoChanges` based on the observation alone.
+
+Pass the proposal to `Update.push` with the receive advertisement from that repository. Without `report-status`, this returns `Unsupported`. Otherwise, a changed or missing tag in the advertisement gives `StaleRef`. A later change can cause the server to reject the push. A move away and back to the same ID passes the check. The update does not guard the source branch. After a conflict, check which release should win before preparing another push.
+
+For the [update example](examples/update/), set `UPDATE` to the absolute path of the executable. Work in a fresh private Unix directory for each attempt. Set `OLD_TAG_ID` to the trusted old direct tag ID. Save only the upload advertisement as `upload.refs`. Verify the selected commit ID on the trusted source branch. Fetch that branch with `shallow-want` and save its reply as `response`. Save the receive advertisement as `receive.refs`. Reject arguments starting with `-pony` or `--pony` before launch.
+
+```sh
+"$UPDATE" shallow-replace-tag-if refs/heads/main refs/tags/latest-release "id=$OLD_TAG_ID"
+```
+
+Capture standard output as raw bytes in memory. Exit 2 means the observed tag already points directly to the selected commit. Send no request. Require exit 0 and a complete, nonempty request before sending it to the same repository. Save only this POST’s reply as `status`. An earlier success for the same tag can pass the check because the reply identifies the ref by name alone. Keep all inputs unchanged and repeat the command with `check-shallow-replace-tag-if`. Only a successful check confirms the update. If the reply is missing or invalid, inspect the remote tag before deciding whether to retry. A pending push can still complete.
 
 ### Retrying a push
 

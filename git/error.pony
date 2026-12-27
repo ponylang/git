@@ -69,13 +69,13 @@ primitive MissingPath
 
 primitive NoChanges
   """
-  The edits leave the tree unchanged.
+  The requested update leaves the tree or ref unchanged.
   """
   fun string(): String =>
     """
     A diagnostic without server data.
     """
-    "The edits leave the tree unchanged."
+    "The requested update leaves the tree or ref unchanged."
 
 primitive StaleRef
   """

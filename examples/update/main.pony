@@ -313,6 +313,14 @@ actor Main
         | let err: git.GitError => _fail(env, err)
         end
       | "commit" => env.out.print(snapshot.commit.hex)
+      | "replace-tag-if" =>
+        let observed =
+          match \exhaustive\ remote.tag_ref(args(3)?)
+          | let seen: git.TagRef => seen
+          | let err: git.GitError => _fail(env, err); return
+          end
+        if not _matches_event(env, 4, observed.id) then return end
+        _replacement(env, check, snapshot.replace_tag_with_commit(observed))?
       | "tag" => _send(env, check, snapshot.tag_commit(args(3)?) as git.Update)?
       | "annotate" =>
         let tag_name = args(3)?
@@ -348,13 +356,7 @@ actor Main
       | "replace" =>
         let files = _files(env)?
         let result' = snapshot.replace_all_files(files, who, "Publish docs\n")
-        match \exhaustive\ result'
-        | let proposal: git.Update => _send(env, check, proposal)?
-        | let err: git.GitError =>
-          env.err.print(err.string())
-          let unchanged = not check and (err is git.NoChanges)
-          env.exitcode(if unchanged then 2 else 1 end)
-        end
+        _replacement(env, check, result')?
       | "rotate" =>
         if (args.size() != 4) or not name.at("refs/heads/") then
           _fail(env, git.InvalidRequest)
@@ -396,6 +398,17 @@ actor Main
     else
       env.err.print("Check the operation, ref, path and input files.")
       env.exitcode(1)
+    end
+
+  fun _replacement(env: Env, check: Bool, result: (git.Update | git.GitError))
+    ?
+  =>
+    match \exhaustive\ result
+    | let proposal: git.Update => _send(env, check, proposal)?
+    | let err: git.GitError =>
+      env.err.print(err.string())
+      let unchanged = not check and (err is git.NoChanges)
+      env.exitcode(if unchanged then 2 else 1 end)
     end
 
   fun _matches_event(env: Env, index: USize, observed: git.ObjectId): Bool =>

@@ -8,6 +8,7 @@ Export a tree or one directory from a saved pack and a commit ID.
 Export one local directory through OpenRepository.export_directory.
 Check local ancestry and list added paths through pack indexes.
 Pass the full tag ref to annotate or atomic. The message uses the short name.
+Use replace-tag-if to replace a tag at an observed direct ID.
 Use delete-if or atomic-if to check a direct tag ID from a CI event.
 Read snapshots and prepare branch and tag updates from saved Git messages.
 """
