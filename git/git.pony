@@ -28,6 +28,7 @@ Use Repository.read_object to read objects without opening a snapshot.
 Use Snapshot.read_object or OpenRepository.read_object to read raw objects.
 Use Snapshot.resolve_ancestor or OpenRepository.resolve_ancestor to
 select a commit by parent number.
+Use OpenRepository.head to read HEAD without resolving symbolic refs.
 Use OpenRepository.info to inspect a local commit and find its parents.
 The OpenRepository methods read_object, entries, file, snapshot, at_id,
 export_directory, resolve_ancestor, path_history, matching_ids,

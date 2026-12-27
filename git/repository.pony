@@ -69,6 +69,26 @@ primitive OpenRepository
     """
     _Local(dir).index()
 
+  fun head(dir: FilePath)
+    : (String | ObjectId | InvalidRequest | ReadFailed | InvalidData)
+  =>
+    """
+    Read HEAD from a stable, trusted SHA-1 Git directory. Return the
+    immediate full ref name or a detached object ID. A symbolic name
+    can refer to an unborn branch or another symbolic ref. This method
+    does not follow refs or check the object.
+
+    Grant FileRead, FileStat and FileLookup. Use a reliable directory
+    listing with at most 250,000 entries. A missing or malformed HEAD
+    gives InvalidData. Allow one optional trailing LF.
+    If the directory or HEAD is a symlink, return ReadFailed.
+
+    A symbolic HEAD starts with "ref: " and a full refs/ name of up
+    to 1,024 bytes. A detached HEAD must meet the ObjectId.from_hex
+    rules for a nonzero ID of 40 lowercase hexadecimal digits.
+    """
+    _Local(dir).head()
+
   fun refs(dir: FilePath)
     : (Map[String, ObjectId] val | InvalidRequest | ReadFailed | InvalidData)
   =>
@@ -482,11 +502,28 @@ class _Local
     | let err: (InvalidRequest | ReadFailed) => return err
     end
     try
-      if not _list(_dir)?.contains("index") then
+      if not _has_entry("index")? then
         return recover val Array[IndexEntry] end
       end
       let path = _dir.join("index")?
       _StagingIndex(_read(path, _StagingIndex.limit())?)
+    else
+      _failure
+    end
+
+  fun ref head()
+    : (String | ObjectId | InvalidRequest | ReadFailed | InvalidData)
+  =>
+    match _access()
+    | let err: (InvalidRequest | ReadFailed) => return err
+    end
+    try
+      if not _has_entry("HEAD")? then return InvalidData end
+      let limit = "ref: ".size() + _Names.max_length() + 1
+      let value = _strip_lf(_read(_dir.join("HEAD")?, limit)?)
+      if value.at("ref: ") then _symbolic(value)?
+      else ObjectId.from_hex(value)?
+      end
     else
       _failure
     end
@@ -509,9 +546,9 @@ class _Local
       if top.contains("packed-refs") then
         _packed(_metadata_file(_dir.join("packed-refs")?)?, names)?
       end
-      let head = _metadata_file(_dir.join("HEAD")?)?
+      let current = _metadata_file(_dir.join("HEAD")?)?
       _refs(_dir.join("refs")?, "refs/", names, 0)?
-      names("HEAD") = head
+      names("HEAD") = current
       _resolve(names)?
     else
       _failure
@@ -750,6 +787,12 @@ class _Local
   fun failure(): (ReadFailed | InvalidData) => _failure
 
   fun ref _list(dir: FilePath): Set[String] ? =>
+    Set[String] .> union(_listing(dir)?.values())
+
+  fun ref _has_entry(name: String): Bool ? =>
+    _listing(_dir)?.contains(name, {(l, r) => l == r })
+
+  fun ref _listing(dir: FilePath): Array[String] val ? =>
     _failure = ReadFailed
     if FileInfo(dir)?.symlink then error end
     let handle = Directory(dir)?
@@ -757,7 +800,7 @@ class _Local
       try handle.entries()? else error then handle.dispose() end
     _failure = InvalidData
     _entries = _entries -? items.size()
-    Set[String] .> union(items.values())
+    items
 
   fun ref _open(path: FilePath, limit: USize = -1): (File, USize) ? =>
     _failure = ReadFailed
@@ -784,7 +827,15 @@ class _Local
   fun ref _metadata_file(path: FilePath): String ? =>
     let data = _read(path, _metadata)?
     _metadata = _metadata - data.size()
+    _strip_lf(data)
+
+  fun _strip_lf(data: String): String =>
     if _Suffix(data, "\n") then data.trim(0, data.size() - 1) else data end
+
+  fun _symbolic(value: String): String ? =>
+    let target = value.trim(5)
+    if not _Names.valid(target) then error end
+    target
 
   fun _packed(data: String, names: Map[String, String] ref) ? =>
     var pos: USize = 0
@@ -842,8 +893,8 @@ class _Local
       var target = value
       var hops: USize = 0
       while target.at("ref: ") do
-        let key = target.trim(5)
-        if not _Names.valid(key) or (hops >= 16) then error end
+        let key = _symbolic(target)?
+        if hops >= 16 then error end
         if not names.contains(key) then break end
         target = names(key)?
         hops = hops + 1

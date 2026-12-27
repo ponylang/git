@@ -13,6 +13,7 @@ actor \nodoc\ Main is TestList
     test(_TestDiscovery)
     test(_TestFetchAll)
     test(_TestLocalRefs)
+    test(_TestReadHead)
     test(_TestIndex)
     test(_TestStagingIndex)
     test(_TestStagedTree)

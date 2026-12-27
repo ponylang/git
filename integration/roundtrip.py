@@ -182,7 +182,22 @@ def exercise(directory, program):
     local("HEAD", dot, "VERSION", failure=b"Check")
     head = dot / "HEAD"
     symbolic = head.read_bytes()
+    assert run("local-head", dot) == git("symbolic-ref", "--no-recurse", "HEAD")
+    for command in ("check-local-head", "shallow-local-head"):
+        assert not run(command, dot, failure=b"Check")
+    assert not run("local-head", dot, "extra", failure=b"Check")
+    with as_link(head):
+        assert not run("local-head", dot, failure=b"Cannot read")
+    alias = "refs/heads/alias"
+    git("symbolic-ref", alias, "refs/heads/main")
+    git("symbolic-ref", "HEAD", alias)
+    assert run("local-head", dot) == git("symbolic-ref", "--no-recurse", "HEAD")
+    assert run("local-head", dot) != git("symbolic-ref", "HEAD")
+    (dot / alias).write_bytes(b"ref: refs/heads/alias\n")
+    assert run("local-head", dot) == b"refs/heads/alias\n"
+    (dot / alias).unlink()
     head.unlink()
+    assert not run("local-head", dot, failure=b"malformed")
     assert local_id(failure=b"malformed") == b""
     local("HEAD", dot, "VERSION", failure=b"malformed")
     head.write_bytes(symbolic)
@@ -212,6 +227,11 @@ def exercise(directory, program):
     git("update-ref", topic, "HEAD")
     assert local_id() == git("rev-parse", "HEAD")
     assert local_id(topic) == git("rev-parse", topic)
+    assert run("local-head", dot) == git("symbolic-ref", "--no-recurse", "HEAD")
+    head.write_bytes(git("rev-parse", topic))
+    assert run("local-head", dot) == git("rev-parse", "HEAD")
+    head.write_bytes(symbolic)
+    print("Verified immediate HEAD names and detached IDs against Git")
     for invalid in ("check-local-id", "shallow-local-id"):
         assert run(invalid, "HEAD", dot, failure=b"Check") == b""
     assert run("local-id", "HEAD", dot, "extra", failure=b"Check") == b""
