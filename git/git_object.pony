@@ -48,7 +48,7 @@ class val GitObject
     Return InvalidData if the header and body exceed 128 MiB together
     or the compressed output exceeds 64 MiB.
     """
-    _loose_bytes(_ByteLimits.decoded(), _ByteLimits.encoded())
+    _loose_bytes(_ObjectLimits.decoded(), _ObjectLimits.encoded())
 
   fun _loose_bytes(decoded: USize, encoded: USize): (String | InvalidData) =>
     try

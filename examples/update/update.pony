@@ -20,6 +20,7 @@ Read exact object bytes with OpenRepository.read_object.
 Inspect one object with GitObject.parse.
 Follow annotated tags with OpenRepository.peel_object.
 Compare staged changes with OpenRepository.diff_staged.
+Write selected objects to a new pack with WritePack.
 List saved object IDs with Repository.object_ids.
 Read an object from a saved pack with ReadPack.repository.
 Read a bundled object with Repository.read_object.

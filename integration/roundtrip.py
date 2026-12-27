@@ -10,7 +10,7 @@ import tarfile
 import tempfile
 import zlib
 
-from indexed import as_link, exercise_indexed
+from indexed import as_link, exercise_indexed, verify_selection
 
 
 if not __debug__:
@@ -717,7 +717,7 @@ def exercise(directory, program):
     git("fsck", "--strict", "--no-dangling")
     repo = source
 
-    saved_objects(directory, git, run)
+    saved_objects(directory, git, run, env)
     external = directory / "from-git"
     external.mkdir()
     mirror = "refs/remotes/example/main"
@@ -986,7 +986,7 @@ def exercise(directory, program):
     atomic_tags(directory, git, run, advertise, fetch)
 
 
-def saved_objects(directory, git, run):
+def saved_objects(directory, git, run, env):
     cache = directory / "assets"
     cache.mkdir()
     path = cache / "repo.bundle"
@@ -1024,6 +1024,12 @@ def saved_objects(directory, git, run):
     print("Verified bundle objects against Git")
 
     objects = cache / "objects.pack"
+    select = "select-pack"
+    for args in ((select,), ("check-" + select, tag), ("shallow-" + select, tag)):
+        assert not run(*args, cwd=cache, failure=b"Check the operation")
+    for invalid in ("HEAD", "0" * 40, "A" * 40):
+        assert not run(select, tag, invalid, cwd=cache, failure=b"40 lowercase")
+    assert not run(select, tag, cwd=cache, failure=b"Cannot read objects.pack")
     listing = "pack-ids"
     for args in ((listing, "extra"), ("check-" + listing,), ("shallow-" + listing,)):
         assert not run(*args, cwd=cache, failure=b"Check the operation")
@@ -1039,16 +1045,21 @@ def saved_objects(directory, git, run):
     objects.write_bytes(git("pack-objects", "--stdout", data=blob + b"\n"))
     assert run(listing, cwd=cache) == blob + b"\n"
     compare(blob, op)
+    assert not run(select, blob, commit, cwd=cache, failure=b"object is missing")
     assert not run(op, commit, cwd=cache, failure=b"object is missing")
     ids = (tag, blob, commit, git("rev-parse", commit + b"^{tree}").strip())
     pack = git("pack-objects", "--stdout", data=b"\n".join(ids) + b"\n")
     objects.write_bytes(pack)
     assert run(listing, cwd=cache) == b"".join(oid + b"\n" for oid in sorted(ids))
+    for order in (ids, ids[::-1], (tag,)):
+        verify_selection(run, cache, env, order)
+    assert not run(select, tag, blob, tag, cwd=cache, failure=b"distinct object IDs")
     for oid in ids:
         compare(oid, op)
     objects.write_bytes(pack[:-1])
     assert not run(op, tag, cwd=cache, failure=b"malformed")
     assert not run(listing, cwd=cache, failure=b"malformed")
+    assert not run(select, tag, cwd=cache, failure=b"malformed")
     print("Verified saved pack objects and IDs against Git")
 
 
