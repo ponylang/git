@@ -116,7 +116,8 @@ def exercise(directory, program):
         if failure is None:
             assert result.returncode == status, (args, result.stderr)
         else:
-            assert result.returncode == 1 and failure in result.stderr, result
+            assert result.returncode == 1 and failure in result.stderr, (
+                args, result.returncode, result.stderr)
         if diagnostic is not None:
             assert diagnostic in result.stderr, result
         return result.stdout
@@ -965,7 +966,18 @@ def entries(git, run, repo):
         assert not run(bad, blob, repo, failure=b"Check")
     assert not run("matching-ids", blob, repo, "extra", failure=b"Check")
 
+    for cmd in ("check-parse-pin", "shallow-parse-pin"):
+        assert not run(cmd, tip, repo, failure=b"Check")
+    assert not run("parse-pin", "HEAD", repo, failure=b"40 lowercase")
+    assert not run("parse-pin", blob, repo, "extra", failure=b"Check")
+    assert not run("parse-pin", "0" * 40, repo, failure=b"all zeros")
+    assert not run("parse-pin", "1" * 40, repo, failure=b"object is missing")
+
     def verify():
+        assert run("parse-pin", tip, repo) == git("rev-parse", tip + b"^{tree}")
+        target = git("cat-file", "tag", tag).split(b"\n", 1)[0]
+        assert run("parse-pin", tag, repo) == target.split(b" ", 1)[1] + b"\n"
+        assert run("parse-pin", blob, repo) == git("cat-file", "-s", blob)
         for oid in (tip, child, tag, blob, previous):
             for digits in (4, 5, 39, 40):
                 matches(oid[:digits])
@@ -978,6 +990,7 @@ def entries(git, run, repo):
         saved = head.read_bytes()
         head.write_bytes(b"invalid")
         assert not run("entries", "HEAD", repo, "dir=", failure=b"malformed")
+        assert run("parse-pin", tip, repo) == tree + b"\n"
         assert run("entries-pin", tip, repo, "dir=")
         assert run("matching-ids", tip, repo) == tip + b"\n"
         head.write_bytes(saved)
@@ -989,6 +1002,8 @@ def entries(git, run, repo):
                 meta, name = record.split(b"\t", 1)
                 mode, _, oid = meta.split()
                 expected.extend(mode + b" " + oid + b"\t" + name + b"\0")
+            directory = git("rev-parse", tip + b":" + path).strip()
+            assert run("parse-pin", directory, repo) == expected
             for name in ("HEAD", "refs/tags/saved"):
                 actual = run("entries", name, repo, b"dir=" + path)
                 assert actual == expected, (name, path, actual, expected)
@@ -1017,7 +1032,12 @@ def entries(git, run, repo):
     assert not run("entries-pin", "HEAD", repo, "dir=", failure=b"40 lowercase")
     for cmd in ("check-entries", "shallow-entries-pin"):
         assert not run(cmd, tip, repo, "dir=", failure=b"Check")
-    print("Verified local directory listings against Git")
+    for kind in ("tree", "tag", "commit"):
+        oid = git("hash-object", "--literally", "-t", kind, "-w", "--stdin",
+                  data=b"bad").strip()
+        assert not run("parse-pin", oid, repo, failure=b"malformed")
+        assert run("object-pin", oid, repo) == kind.encode() + b" 3\nbad"
+    print("Verified parsed objects and local directory listings against Git")
     return (("blob", blob), ("tree", tree), ("commit", tip), ("tag", tag))
 
 
@@ -1411,8 +1431,11 @@ def selection_limit(directory, git, run, repo):
         else:
             assert not (cache / "result").exists()
             assert not (cache / "local").exists()
-    wide = git("mktree", data=files + files.replace(b"\ta", b"\tb") +
-               line + b"c\n" + line + b"d\n" + line + b"e\n").strip()
+    limit = files + files.replace(b"\ta", b"\tb") + line + b"c\n" + line + b"d\n"
+    exact = git("mktree", data=limit).strip()
+    assert run("parse-pin", exact, repo).count(b"\0") == 100_000
+    wide = git("mktree", data=limit + line + b"e\n").strip()
+    assert not run("parse-pin", wide, repo, failure=b"malformed")
     pin = git("commit-tree", wide, data=b"Wide tree").strip()
     assert run("path-history-pin", pin, repo, "1", "e") == pin + b"\n"
     print("Verified aggregate directory lookup limit")

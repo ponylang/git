@@ -84,7 +84,9 @@ primitive _Tree
     : Array[Entry] val ?
   =>
     if obj.kind != 2 then error end
-    let data = obj.body
+    parse(obj.body, remaining)?
+
+  fun parse(data: String, remaining: USize): Array[Entry] val ? =>
     let entries = recover iso Array[Entry] end
     let seen = Set[String]
     var pos: USize = 0

@@ -187,6 +187,23 @@ On Unix, set `UPDATE` and `GIT_DIR` to the absolute paths of the executable and 
 
 For a saved bundle, put `repo.bundle` in the private directory. Run `"$UPDATE" bundle-object "$ID" >object.bin` with the same precautions and output format. The ID can name any object in the bundle.
 
+#### Parsing one object
+
+Call `item.parse()` on a [GitObject](#reading-an-object-by-id) to inspect the body you already have. The call needs no access to the repository. For example, you can read the tree ID from a commit even when the tree is missing.
+
+| Object kind | Result | `parse-pin` output |
+| --- | --- | --- |
+| `CommitKind` | `CommitInfo` for this commit | Root tree ID and newline |
+| `TagKind` | `TagInfo` for this tag | Immediate target ID and newline |
+| `TreeKind` | `Array[Entry] val` with the immediate children in tree order | NUL-terminated records as in [`entries-pin`](#listing-one-local-directory) |
+| `BlobKind` | The original body as a `String` | Decimal byte count and newline |
+
+The parser returns `InvalidData` if the corresponding reader rejects the format. A tree can have up to 100,000 entries. The reader rejects names such as `..` and `.git`. A tree entry can contain the all-zero ID, which `ObjectId.from_hex` rejects.
+
+Parsing leaves the raw body available. The result can retain the entire body. Treat all fields as untrusted. Parsing checks neither signatures nor linked objects.
+
+On Unix, use `"$UPDATE" parse-pin "$ID" "$GIT_DIR"` with the same precautions as `object-pin`. Keep raw names out of logs. The output omits the object kind. Check `GitObject.kind` or use `object-pin` if you need it.
+
 #### Inspecting a commit
 
 Use `OpenRepository.info(dir, "HEAD")` to read a commit from a stable local repository. Supply the same rights as for `OpenRepository.file`. A string selects HEAD or a full ref name. An `ObjectId` skips ref discovery. Both forms follow annotated tags. The reader uses pack indexes and skips tree and parent traversal. It can still need other objects as delta bases.

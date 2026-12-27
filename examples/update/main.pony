@@ -130,8 +130,9 @@ actor Main
       let dates = (op == "local-times") or (op == "local-times-pin")
       let reading_tag = (op == "local-tag") or (op == "local-tag-pin")
       let building = (op == "build-index") or (op == "build-index-pin")
+      let reading_object = (op == "object-pin") or (op == "parse-pin")
       let inspecting =
-        building or dates or reading_tag or (op == "object-pin") or
+        building or dates or reading_tag or reading_object or
         (op == "local-info") or (op == "local-info-pin")
       let history = (op == "first-parent") or (op == "first-parent-pin")
       let filtered = (op == "path-history") or (op == "path-history-pin")
@@ -152,7 +153,8 @@ actor Main
           | "local-tag-pin" | "local-times-pin" | "local-info-pin" | "file-pin"
           | "added-pin" | "includes-pin" | "first-parent-pin" | "ancestor-pin"
           | "build-index-pin" | "path-history-pin"
-          | "entries-pin" | "object-pin" | "indexed-export-dir-pin" =>
+          | "entries-pin" | "object-pin" | "parse-pin"
+          | "indexed-export-dir-pin" =>
             try git.ObjectId.from_hex(name)?
             else
               _invalid_id(env, op)
@@ -167,9 +169,11 @@ actor Main
           end
           return
         end
-        if op == "object-pin" then
+        if reading_object then
           let obj = git.OpenRepository.read_object(dir, tip as git.ObjectId)
-          _object_body(env, obj)
+          if op == "parse-pin" then _parse_object(env, obj)
+          else _object_body(env, obj)
+          end
           return
         end
         if (op == "ancestor") or (op == "ancestor-pin") then
@@ -948,6 +952,19 @@ actor Main
       out .> append(entry.mode) .> push(' ') .> append(entry.id.hex)
     end
     out.push(0)
+
+  fun _parse_object(env: Env, result: (git.GitObject | git.GitError)) =>
+    match \exhaustive\ result
+    | let obj: git.GitObject =>
+      match \exhaustive\ obj.parse()
+      | let commit: git.CommitInfo => env.out.print(commit.tree.hex)
+      | let annotation: git.TagInfo => env.out.print(annotation.target.hex)
+      | let tree: Array[git.Entry] val => _entries(env, tree)
+      | let blob: String => env.out.print(blob.size().string())
+      | git.InvalidData => _fail(env, git.InvalidData)
+      end
+    | let err: git.GitError => _fail(env, err)
+    end
 
   fun _entries(env: Env, result: (Array[git.Entry] val | git.GitError)) =>
     match \exhaustive\ result

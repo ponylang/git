@@ -55,3 +55,57 @@ class \nodoc\ iso _TestGitObject is UnitTest
     h.assert_true(found.kind is kind)
     h.assert_true(ObjectId.from_body(found.kind, found.body)? == id)
     h.assert_eq[String](obj.body, found.body)
+
+class \nodoc\ iso _TestParseObject is UnitTest
+  fun name(): String => "git/parse-object"
+
+  fun apply(h: TestHelper) ? =>
+    let absent = _Object(3, "not in the bundle")?
+    let zero = _Hex.decode(_Names.zero())?
+    let entries: String =
+      "100644 file\x00" + absent.id + "100644 zero\x00" + zero
+    let directory = _Object(2, entries)?
+    let root = _Object(2, "")?
+    let tip = _Fixture.commit(root, [], "message\n")?
+    let text: String =
+      "object " + _Hex(absent.id) + "\ntype blob\ntag asset\n\nnote"
+    let annotation = _Object(4, text)?
+    let blob = _Object(3, "\xff\x00\n")?
+    let bad_tag = _Object(4, tip.body)?
+    let bad_commit = _Object(1, annotation.body)?
+    let bad_tree = _Object(2, "100644 .Git\x00" + absent.id)?
+    let items: Array[_Object] val =
+      recover val
+        [directory; tip; annotation; blob; bad_tag; bad_commit; bad_tree]
+      end
+    let pack = _WritePack(items)?
+    let header: String =
+      "# v2 git bundle\n" + _Hex(tip.id) + " refs/heads/main\n\n"
+    let repo = ReadBundle(header + pack) as Repository
+    h.assert_true(repo.read_object(ObjectId._create(root.id)) is MissingObject)
+    let missing = ObjectId._create(absent.id)
+    h.assert_true(repo.read_object(missing) is MissingObject)
+
+    let info = _read(repo, tip)?.parse() as CommitInfo
+    h.assert_eq[String](_Hex(tip.id), info.id.hex)
+    h.assert_eq[String](_Hex(root.id), info.tree.hex)
+    h.assert_eq[String]("message\n", info.message)
+    let parsed_tag = _read(repo, annotation)?.parse() as TagInfo
+    h.assert_eq[String](_Hex(annotation.id), parsed_tag.id.hex)
+    h.assert_eq[String](_Hex(absent.id), parsed_tag.target.hex)
+    h.assert_true(parsed_tag.target_kind is BlobKind)
+    let tree = _read(repo, directory)?.parse() as Array[Entry] val
+    h.assert_eq[USize](2, tree.size())
+    h.assert_eq[String]("file", tree(0)?.name)
+    h.assert_eq[String](_Hex(absent.id), tree(0)?.id.hex)
+    h.assert_eq[String]("zero", tree(1)?.name)
+    h.assert_eq[String](_Names.zero(), tree(1)?.id.hex)
+    h.assert_eq[String](blob.body, _read(repo, blob)?.parse() as String)
+    for bad in [bad_tag; bad_commit; bad_tree].values() do
+      let item = _read(repo, bad)?
+      h.assert_true(item.parse() is InvalidData)
+      h.assert_eq[String](bad.body, item.body)
+    end
+
+  fun _read(repo: Repository, obj: _Object): GitObject ? =>
+    repo.read_object(ObjectId._create(obj.id)) as GitObject

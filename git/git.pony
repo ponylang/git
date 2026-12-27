@@ -29,6 +29,7 @@ Use matching_ids on Repository, Snapshot or OpenRepository to list
 all names in that store that start with a given ID prefix.
 Use Repository.read_object to read objects without opening a snapshot.
 Use Snapshot.read_object or OpenRepository.read_object to read raw objects.
+Use GitObject.parse to inspect one body without reading linked objects.
 Use Snapshot.resolve_ancestor or OpenRepository.resolve_ancestor to
 select a commit by parent number.
 Use OpenRepository.head to read HEAD without resolving symbolic refs.
