@@ -127,6 +127,15 @@ class _IndexedStore
       _close()
     end
 
+  fun ref info(id: ObjectId): (CommitInfo | GitError) =>
+    let result =
+      match \exhaustive\ _prepare(_Index.limit())
+      | None => _Info(this, id, true)
+      | let err: GitError => err
+      end
+    _close()
+    result
+
   fun ref read_file(id: ObjectId, path: String): (String | GitError) =>
     let result =
       match \exhaustive\ _resolve(id, _Index.limit())

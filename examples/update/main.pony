@@ -22,12 +22,15 @@ actor Main
       end
       let exporting =
         (op == "indexed-export-dir") or (op == "indexed-export-dir-pin")
-      if exporting or (op == "indexed") or (op == "indexed-pin") or
+      let inspecting = (op == "local-info") or (op == "local-info-pin")
+      if inspecting or exporting or
+        (op == "indexed") or (op == "indexed-pin") or
         (op == "file") or (op == "file-pin") or
         (op == "includes") or (op == "includes-pin") or
         (op == "added") or (op == "added-pin")
       then
-        let count: USize = if exporting then 6 else 5 end
+        let count: USize =
+          if inspecting then 4 elseif exporting then 6 else 5 end
         if (args(1)? != op) or (args.size() != count) then error end
         let rights =
           recover val
@@ -38,10 +41,10 @@ actor Main
               .> set(FileSeek)
           end
         let dir = FilePath(FileAuth(env.root), args(3)?, rights)
-        let path = args(4)?
         let tip: (String | git.ObjectId) =
           match op
-          | "file-pin" | "added-pin" | "includes-pin" | "indexed-export-dir-pin" =>
+          | "local-info-pin" | "file-pin" | "added-pin" | "includes-pin"
+          | "indexed-export-dir-pin" =>
             try git.ObjectId.from_hex(name)?
             else
               _invalid_id(env, op)
@@ -49,6 +52,23 @@ actor Main
             end
           else name
           end
+        if inspecting then
+          match \exhaustive\ git.OpenRepository.info(dir, tip)
+          | let info: git.CommitInfo =>
+            let line = recover iso String end
+            line.>append(info.id.hex).>push(' ').>append(info.tree.hex)
+            for parent in info.parents.values() do
+              line.>push(' ').>append(parent.hex)
+            end
+            env.out.print(consume line)
+            env.out.print(info.author)
+            env.out.print(info.committer)
+            env.out.write(info.message)
+          | let err: git.GitError => _fail(env, err)
+          end
+          return
+        end
+        let path = args(4)?
         if exporting then
           let output = args(5)?
           if not path.at("dir=") or (path.size() == 4) or

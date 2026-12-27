@@ -1098,6 +1098,28 @@ def additions(directory, git, run, repo, env):
     git("update-ref", "refs/heads/main", merge)
     git("tag", "-a", "-m", "Tag", "event", side)
     annotation = git("rev-parse", "event").strip()
+    def expected_info(oid):
+        headers, message = git("cat-file", "commit", oid).split(b"\n\n", 1)
+        fields = [line.split(b" ", 1)[1] for line in headers.split(b"\n")]
+        return b"\n".join([b" ".join([oid, *fields[:-2]]), *fields[-2:], message])
+
+    def check_info(source):
+        for oid in (root, main, side, merge):
+            assert run("local-info-pin", oid, source) == expected_info(oid)
+        assert run("local-info", "HEAD", source) == expected_info(merge)
+        assert run("local-info", "refs/tags/event", source) == expected_info(side)
+        assert run("local-info-pin", annotation, source) == expected_info(side)
+
+    check_info(repo)
+    packed = directory / "packed-events"
+    git("clone", "--bare", "--no-local", "-q", ".", str(packed))
+    assert any((packed / "objects/pack").glob("*.idx"))
+    check_info(packed)
+    for op in ("check-local-info", "shallow-local-info", "check-local-info-pin"):
+        assert not run(op, "HEAD", repo, failure=b"Check")
+    assert not run("local-info", "HEAD", repo, "extra", failure=b"Check")
+    assert not run("local-info-pin", "0" * 40, repo, failure=b"40 lowercase")
+    print("Verified loose and packed commit metadata against Git")
     git("bundle", "create", "--version=2", cache / "repo.bundle", "--all")
     git("tag", "-f", "event", main)
     for ancestor, tip in ((main, merge), (side, merge), (root, merge),

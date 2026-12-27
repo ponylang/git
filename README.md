@@ -86,6 +86,28 @@ build/release/update indexed-export-dir-pin "$PIN" ../project/.git dir=packages 
 
 Use a full lowercase object ID for `PIN`. Reject arguments starting with `-pony` or `--pony` before launch. Check the exit status before using the files.
 
+#### Inspecting a commit
+
+Use `OpenRepository.info(dir, "HEAD")` to read a commit from a stable local repository. Supply the same rights as for `OpenRepository.file`. A string selects HEAD or a full ref name. An `ObjectId` skips ref discovery. Both forms follow annotated tags. The reader uses pack indexes and skips tree and parent traversal. It can still need other objects as delta bases.
+
+Use `snapshot.info()` for the commit of an open snapshot. Pass an explicit commit ID to inspect another commit in the same store. An explicit tag ID here returns `Unsupported`. A missing parent returns `MissingObject` when you try to read it. Shallow fetches and indexed snapshots can omit history.
+
+```pony
+use git = "git"
+
+primitive FirstParent
+  fun apply(view: git.Snapshot): (git.CommitInfo | None | git.GitError) =>
+    match view.info()
+    | let tip: git.CommitInfo =>
+      try view.info(tip.parents(0)?) else None end
+    | let err: git.GitError => err
+    end
+```
+
+`CommitInfo` gives the commit ID, tree ID and parent IDs in commit order. A root has no parents. The reader expects a tree, up to 100,000 parents, an author and a committer in that order. It skips optional headers such as signatures. It returns `InvalidData` for missing required headers or a missing blank line before the message. The reader preserves the raw author and committer values, including any dates, and all message bytes. It does not verify identities or signatures.
+
+On Unix, the [update example](examples/update/) accepts `local-info HEAD .git` or `local-info-pin ID .git`. It prints the commit, tree and parent IDs on one line, then the author and committer on separate lines, then the message. Treat the output as untrusted bytes. Keep it out of CI logs. Reject arguments that start with `-pony` or `--pony` before launch. Check the exit status. A failed write can truncate the message even at exit 0. Use the library directly when you need the complete message.
+
 #### Checking local history
 
 Use `OpenRepository.includes(dir, "HEAD", proposal)` to check a saved commit ID against a local tip. Pass a commit `ObjectId` for `proposal`. The search follows every parent until it finds the commit or exhausts the available history. It checks the matching commit itself. A parent ID alone does not establish a match. The search can succeed without the trees. It returns `false` only after a complete search. If the search finishes without a match and any parent is missing, it returns `MissingObject`. Other read errors stop the search.

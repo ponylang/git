@@ -163,6 +163,9 @@ def check_index(repo, env):
     repo.file(failure=BAD)
     idx.write_bytes(signed(change(index, 4, word(3))))
     repo.check(failure=UNSUPPORTED)
+    commit = repo.loose(b"commit", b"tree " + oid.hex().encode() +
+                        b"\nauthor A\ncommitter B\n\n")
+    assert not repo.run("local-info-pin", commit.hex(), repo.path, failure=UNSUPPORTED)
     large = change(index, offsets, word(1 << 31))
     idx.write_bytes(signed(large[:-40] + struct.pack(">Q", 1 << 31) + large[-40:]))
     repo.check(failure=UNSUPPORTED)
@@ -497,6 +500,19 @@ def check_history(repo, env):
     assert repo.run("added-pin", tip.hex(), repo.path, "dir=") == b"x\0"
     assert repo.run("includes-pin", tip.hex(), repo.path, root.hex()) == b"included\n"
 
+    absent = missing.hex().encode()
+    header = b"tree " + absent + b"\nparent " + absent + b"\n"
+    author = b"A\xff <a@example.org> 1 +0530"
+    committer = b"B <b@example.org> 2 -0400  "
+    message = b"\xffraw\n\nmessage\x00"
+    body = (header + b"author " + author + b"\ncommitter " + committer +
+            b"\ngpgsig first\n second\n\n" + message)
+    oid = repo.loose(b"commit", body).hex()
+    assert not repo.run("local-info", "HEAD", repo.path, failure=BAD)
+    assert repo.run("local-info-pin", oid, repo.path) == b"\n".join([
+        b" ".join([oid.encode(), absent, absent]), author, committer, message])
+    assert not repo.run("local-info-pin", missing.hex(), repo.path, failure=MISSING)
+    assert not repo.run("local-info-pin", tip.hex(), repo.path, failure=BAD)
     no_tree = commit(missing, root)
     assert repo.run("includes-pin", no_tree.hex(), repo.path, root.hex()) == b"included\n"
     invalid = repo.loose(b"commit", b"tree bad\n\n")
