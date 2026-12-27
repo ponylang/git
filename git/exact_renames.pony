@@ -16,7 +16,7 @@ class val ExactRename
 
 primitive ExactRenames
   """
-  Identify unique exact moves in a tree or staged comparison.
+  Identify possible exact moves in a tree or staged comparison.
   """
   fun apply(changes: Array[TreeChange] box)
     : (Array[(TreeChange | ExactRename)] val | InvalidRequest)
@@ -36,6 +36,28 @@ primitive ExactRenames
     unchanged. Return InvalidRequest for paths outside strictly increasing
     byte order, more than 200,000 changes or more than 32 MiB of paths.
     """
+    _match(changes, false)
+
+  fun prefer_basename(changes: Array[TreeChange] box)
+    : (Array[(TreeChange | ExactRename)] val | InvalidRequest)
+  =>
+    """
+    Use the same input, limits and result order as apply. Also pair
+    ambiguous additions and deletions with the same nonzero object ID
+    and file type.
+
+    Process additions in path byte order. For each addition, consider
+    the first 100 unused matching deletions in path byte order. Take
+    the first with the same final path component, compared byte for
+    byte. If none has that name, take the first available deletion.
+    An earlier addition can take a later addition's only name match.
+    Reversing the comparison can give different pairs.
+    """
+    _match(changes, true)
+
+  fun _match(changes: Array[TreeChange] box, prefer: Bool)
+    : (Array[(TreeChange | ExactRename)] val | InvalidRequest)
+  =>
     try
       let candidates = Array[_RenameCandidate]
       var adds: USize = 0
@@ -61,7 +83,7 @@ primitive ExactRenames
       for change in changes.values() do rows.push(change) end
       let pairs =
         if (adds > 0) and (adds < candidates.size()) then
-          _pair(candidates, rows)?
+          _pair(candidates, rows, prefer)?
         else
           USize(0)
         end
@@ -80,7 +102,8 @@ primitive ExactRenames
 
   fun _pair(
     candidates: Array[_RenameCandidate],
-    rows: Array[(TreeChange | ExactRename | None)])
+    rows: Array[(TreeChange | ExactRename | None)],
+    prefer: Bool)
     : USize ?
   =>
     var pairs: USize = 0
@@ -106,10 +129,62 @@ primitive ExactRenames
           rows(x)? = None
           pairs = pairs + 1
         end
+      elseif prefer and ((stop - i) > 2) then
+        pairs = pairs + _choose(candidates, i, stop, rows)?
       end
       i = stop
     end
     pairs
+
+  fun _choose(
+    candidates: Array[_RenameCandidate],
+    start: USize,
+    stop: USize,
+    rows: Array[(TreeChange | ExactRename | None)])
+    : USize ?
+  =>
+    let sources = Array[USize]
+    let targets = Array[USize]
+    for i in Range[USize].till(start, stop) do
+      let index = candidates(i)?.index
+      if (rows(index)? as TreeChange).after is None then
+        sources.push(index)
+      else
+        targets.push(index)
+      end
+    end
+    let count = sources.size().min(targets.size())
+    if count == 0 then return 0 end
+
+    // The group sort compares IDs and types. Restore path order on
+    // both sides before choosing among equal candidates.
+    Sort[Array[USize], USize](sources)
+    Sort[Array[USize], USize](targets)
+    let limit = sources.size().min(100)
+    let window = Array[(USize, String)](limit)
+    var next: USize = 0
+    for i in Range[USize].till(0, count) do
+      while (window.size() < limit) and (next < sources.size()) do
+        let index = sources(next)?
+        let path = (rows(index)? as TreeChange).path
+        window.push((index, _Path.basename(path)))
+        next = next + 1
+      end
+      let target = targets(i)?
+      let fresh = rows(target)? as TreeChange
+      let name = _Path.basename(fresh.path)
+      var pick: USize = 0
+      for (j, candidate) in window.pairs() do
+        if candidate._2 == name then
+          pick = j
+          break
+        end
+      end
+      let source = window.delete(pick)?._1
+      rows(target)? = ExactRename._create(rows(source)? as TreeChange, fresh)
+      rows(source)? = None
+    end
+    count
 
 class val _RenameCandidate is Comparable[_RenameCandidate]
   let index: USize

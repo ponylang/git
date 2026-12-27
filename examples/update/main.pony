@@ -305,7 +305,8 @@ actor Main
       let packed =
         (op == "pack-ahead-behind") or (op == "pack-range") or
           (op == "pack-diff")
-      if packed or (op == "diff-pins") or (op == "exact-renames") or
+      let renames = (op == "exact-renames") or (op == "match-renames")
+      if packed or (op == "diff-pins") or renames or
         (op == "merge-bases") or (op == "ahead-behind") or
         (op == "commit-range")
       then
@@ -330,8 +331,10 @@ actor Main
             return
           end
           let dir = _indexed_dir(env, args(4)?)
-          if op == "exact-renames" then
-            _renames(env, git.OpenRepository.diff(dir, base, tip))
+          if renames then
+            _renames(
+              env, git.OpenRepository.diff(dir, base, tip),
+              op == "match-renames")
           elseif op == "diff-pins" then
             _diff(env, git.OpenRepository.diff(dir, base, tip))
           elseif op == "ahead-behind" then
@@ -1682,10 +1685,18 @@ actor Main
       end
     FilePath(FileAuth(env.root), path, rights)
 
-  fun _renames(env: Env, result: (Array[git.TreeChange] val | git.GitError)) =>
+  fun _renames(
+    env: Env,
+    result: (Array[git.TreeChange] val | git.GitError),
+    prefer: Bool)
+  =>
     match \exhaustive\ result
     | let changes: Array[git.TreeChange] val =>
-      match \exhaustive\ git.ExactRenames(changes)
+      let pairs =
+        if prefer then git.ExactRenames.prefer_basename(changes)
+        else git.ExactRenames(changes)
+        end
+      match \exhaustive\ pairs
       | let rows: Array[(git.TreeChange | git.ExactRename)] val =>
         let out = recover iso String end
         for row in rows.values() do

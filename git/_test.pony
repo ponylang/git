@@ -86,6 +86,7 @@ actor \nodoc\ Main is TestList
     test(_TestAdditions)
     test(_TestDiffTrees)
     test(_TestExactRenames)
+    test(_TestRenamePreference)
     test(_TestRenameLimits)
     test(_TestTreeReads)
     test(_TestLiteralTrees)

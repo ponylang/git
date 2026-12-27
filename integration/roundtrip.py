@@ -1329,7 +1329,7 @@ def similarity(directory, git, run):
 
 
 def exact_renames(git, run, repo):
-    op = "exact-renames"
+    operations = ("exact-renames", "match-renames")
     modes = (b"100644", b"100755", b"120000", b"160000")
     regular, executable, link, module = modes
     blob = git("hash-object", "-w", "--stdin", data=b"body").strip()
@@ -1344,9 +1344,10 @@ def exact_renames(git, run, repo):
         tree = git("mktree", "-z", "--missing", data=data).strip()
         return git("commit-tree", tree, data=b"test\n").strip()
 
-    def compare(before, after):
+    def compare(before, after, commands=operations):
         expected = git("diff", "-M100%", "--name-status", "-z", before, after)
-        assert run(op, before, after, repo, stderr=b"") == expected
+        for op in commands:
+            assert run(op, before, after, repo, stderr=b"") == expected
 
     root = commit()
     compare(root, root)
@@ -1380,15 +1381,39 @@ def exact_renames(git, run, repo):
     b = git("mktree", "-z", data=suite(b"b"))
     before = git("commit-tree", a.strip(), data=b"a\n").strip()
     after = git("commit-tree", b.strip(), data=b"b\n").strip()
-    assert run(op, before, after, repo) == b"D\0other\0D\0test/a\0A\0test/b\0"
+    assert run("exact-renames", before, after, repo) == b"D\0other\0D\0test/a\0A\0test/b\0"
+    compare(before, after, ("match-renames",))
+
+    def nested(*paths):
+        directories = {}
+        for path in paths:
+            directory, name = path.split(b"/")
+            row = b"100644 blob " + blob + b"\t" + name + b"\0"
+            directories.setdefault(directory, bytearray()).extend(row)
+        data = bytearray()
+        for directory, entries in directories.items():
+            child = git("mktree", "-z", data=entries).strip()
+            data.extend(b"040000 tree " + child + b"\t" + directory + b"\0")
+        tree = git("mktree", "-z", data=data).strip()
+        return git("commit-tree", tree, data=b"test\n").strip()
+
+    old = nested(b"a/x", b"b/y")
+    new = nested(b"c/z", b"d/x")
+    compare(old, new, ("match-renames",))
+    compare(new, old, ("match-renames",))
+    many = nested(*(b"s/%03d" % i for i in range(101)))
+    for names in ((b"t/099",), (b"t/100",), (b"t/050", b"u/100", b"v/miss")):
+        compare(many, nested(*names), ("match-renames",))
+
     before = commit((b"a", regular, blob))
     after = commit((b"a", link, blob), (b"b", regular, blob))
-    assert run(op, before, after, repo) == b"T\0a\0A\0b\0"
-    for args in ((op, root, root), (op, root, root, repo, "extra"),
-                 ("check-" + op, root, root, repo), ("shallow-" + op, root, root, repo)):
-        assert not run(*args, failure=b"Check the operation")
-    assert not run(op, "bad", root, repo, failure=b"Each exact-renames ID")
-    assert not run(op, root, missing, repo, failure=b"object is missing")
+    for op in operations:
+        assert run(op, before, after, repo) == b"T\0a\0A\0b\0"
+        for args in ((op, root, root), (op, root, root, repo, "extra"),
+                     ("check-" + op, root, root, repo), ("shallow-" + op, root, root, repo)):
+            assert not run(*args, failure=b"Check the operation")
+        assert not run(op, "bad", root, repo, failure=f"Each {op} ID".encode())
+        assert not run(op, root, missing, repo, failure=b"object is missing")
     print("Verified exact renames against git diff -M100%")
 
 
