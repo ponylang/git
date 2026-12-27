@@ -2897,6 +2897,30 @@ def additions(directory, git, run, repo, env):
     git("tag", "-a", "-m", "Tree", "tree-tag", side + b"^{tree}")
     tree_tag = git("rev-parse", "tree-tag").strip()
 
+    git("update-ref", "refs/heads/root", root)
+
+    def check_nearest(source):
+        tags = {}
+        for row in git("for-each-ref", "--format=%(refname) %(objectname)",
+                       "refs/tags/").splitlines():
+            name, direct = row.split()
+            target = git("rev-parse", "--verify", direct + b"^{}").strip()
+            tags.setdefault(target, []).append(name)
+        for start, ref in ((merge, "HEAD"), (main, "refs/tags/light"),
+                           (side, "refs/tags/outer"), (root, "refs/heads/root")):
+            expected = b""
+            for distance, oid in enumerate(git("rev-list", "--first-parent", start).splitlines()):
+                if oid in tags:
+                    expected = oid + b" " + str(distance).encode() + b"\n"
+                    expected += b"".join(name + b"\n" for name in sorted(tags[oid]))
+                    break
+            assert run("nearest-tags-pin", start, source) == expected
+            assert run("nearest-tags", ref, source) == expected
+        assert not run("nearest-tags-pin", annotation, source, failure=b"Unsupported")
+        assert not run("nearest-tags-pin", "0" * 40, source, failure=b"40 lowercase")
+        assert not run("nearest-tags", "absent", source, failure=b"ref is missing")
+        assert not run("nearest-tags", "HEAD", source, "extra", failure=b"Check the operation")
+
     history = directory / "commits"
     history.mkdir()
     objects = history / "objects.pack"
@@ -3012,6 +3036,7 @@ def additions(directory, git, run, repo, env):
             assert actual == expected, (start, path, expected, actual)
 
     def check_info(source):
+        check_nearest(source)
         tree = git("rev-parse", merge + b"^{tree}").strip()
         blob = git("rev-parse", merge + b":shared/file").strip()
         for oid in (merge, tree, blob, annotation, outer):

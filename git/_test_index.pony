@@ -135,6 +135,9 @@ class \nodoc\ iso _TestIndexedAccess is UnitTest
     try
       let invalid = FilePath(auth, temp.path + "\x00bad")
       let hex = _Names.zero()
+      h.assert_true(
+        OpenRepository.nearest_first_parent_tags(invalid, "HEAD") is
+          InvalidRequest)
       h.assert_true(OpenRepository.snapshot(invalid, "HEAD") is InvalidRequest)
       h.assert_true(OpenRepository.at_id(invalid, hex) is InvalidRequest)
       h.assert_true(OpenRepository.at_id(temp, "abc") is InvalidRequest)
@@ -143,6 +146,8 @@ class \nodoc\ iso _TestIndexedAccess is UnitTest
       for missing in [FileRead; FileStat; FileLookup; FileSeek].values() do
         let rights = recover val FileCaps .> all() .> unset(missing) end
         let dir = FilePath(auth, temp.path, rights)
+        h.assert_true(
+          OpenRepository.nearest_first_parent_tags(dir, "HEAD") is ReadFailed)
         h.assert_true(OpenRepository.snapshot(dir, "HEAD") is ReadFailed)
         h.assert_true(OpenRepository.at_id(dir, hex) is ReadFailed)
         h.assert_true(OpenRepository.matching_ids(dir, "ffff") is ReadFailed)
@@ -360,6 +365,15 @@ class \nodoc\ iso _TestIndexedTree is UnitTest
     let peeled = chain.peel_object(annotation_id) as GitObject
     h.assert_true(id == peeled.id)
     _closed(h, dir)?
+    let tag_budget = _store(dir, _Budget(where count = 3))?
+    h.assert_true(
+      tag_budget.nearest_first_parent_tags(repo.refs, old, false) is None)
+    _closed(h, dir)?
+    let short_tags = _store(dir, _Budget(where count = 2))?
+    h.assert_true(
+      short_tags.nearest_first_parent_tags(repo.refs, old, false) is
+        InvalidData)
+    _closed(h, dir)?
     let short_chain = _store(dir, _Budget(where count = 2))?
     h.assert_true(short_chain.peel_object(annotation_id) is InvalidData)
     _closed(h, dir)?
@@ -509,6 +523,8 @@ class \nodoc\ iso _TestIndexedTree is UnitTest
     h.assert_true(OpenRepository.diff_trees(dir, sub, sub) is InvalidData)
     h.assert_true(OpenRepository.diff(dir, old, id) is InvalidData)
     h.assert_true(OpenRepository.merge_bases(dir, old, id) is InvalidData)
+    h.assert_true(
+      OpenRepository.nearest_first_parent_tags(dir, old) is InvalidData)
     h.assert_true(OpenRepository.additions(dir, id) is InvalidData)
     h.assert_true(OpenRepository.leaves(dir, id) is InvalidData)
     h.assert_true(OpenRepository.tree_leaves(dir, top) is InvalidData)

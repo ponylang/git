@@ -51,6 +51,7 @@ Compare commits with OpenRepository.diff. Pass commit IDs or annotated
 tags that lead to commits.
 Read commit metadata and parent IDs with OpenRepository.info.
 Use local-times or local-times-pin for author and committer dates.
+Use nearest-tags or nearest-tags-pin to find first-parent tags.
 Use first-parent or first-parent-pin to list commits along the first parent.
 Use local-tag or local-tag-pin to read an annotated tag.
 Read a local file with OpenRepository.file and a ref or an object ID.

@@ -72,13 +72,15 @@ tree_entries, tree_leaves, lookup_tree_entry, tree_file,
 lookup_entry, file, snapshot, at_id, export_directory, resolve_ancestor,
 path_history, short_id, matching_ids, info, tag_info, first_parent_log, diff,
 diff_trees, merge_bases, compare_history, commit_range, reachable_commits,
-includes and additions use pack indexes.
+nearest_first_parent_tags, includes and additions use pack indexes.
 They skip the whole-pack checksum.
 Use OpenRepository.tag_info or Snapshot.tag_info to inspect an annotated tag.
 Use Snapshot.info to inspect commits in memory.
 Read dates with CommitInfo.author_time and CommitInfo.committer_time.
 Follow the first parent with Snapshot.first_parent_log
 or OpenRepository.first_parent_log.
+Use nearest_first_parent_tags on Repository or OpenRepository to find
+the nearest tagged commit and all its tag names on that line.
 Find changes to a literal path with Repository.path_history,
 Snapshot.path_history or OpenRepository.path_history.
 Use ReadPack for a single self-contained pack and a pinned object ID.

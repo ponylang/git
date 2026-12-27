@@ -185,6 +185,20 @@ class _IndexedStore
     _close()
     result
 
+  fun ref nearest_first_parent_tags(
+    refs: Map[String, ObjectId] val,
+    start: ObjectId,
+    peel: Bool)
+    : (TaggedCommit | None | GitError)
+  =>
+    let result =
+      match \exhaustive\ _prepare(_Index.limit())
+      | None => _NearTags(this, refs, start, peel)
+      | let err: GitError => err
+      end
+    _close()
+    result
+
   fun ref first_parent_log(id: ObjectId, peel: Bool, limit: USize)
     : (Array[CommitInfo] val | GitError)
   =>

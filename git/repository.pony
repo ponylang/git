@@ -228,6 +228,18 @@ primitive OpenRepository
     let parts = try _Path.parts(path)? else return InvalidRequest end
     _Local(dir).path_history(target, parts, limit)
 
+  fun nearest_first_parent_tags(dir: FilePath, target: (String | ObjectId))
+    : (TaggedCommit | None | GitError)
+  =>
+    """
+    Find the nearest tagged commit on the first-parent line. Use the
+    directory and rights from first_parent_log. Read resolved refs
+    on every call, even for a pinned commit. All objects share one
+    indexed read budget. Even an exact match requires checking all
+    tags. See Repository.nearest_first_parent_tags for the rules.
+    """
+    _Local(dir).nearest_first_parent_tags(target)
+
   fun first_parent_log(
     dir: FilePath,
     target: (String | ObjectId),
@@ -669,6 +681,31 @@ class val Repository
     | MissingRef => MissingRef
     end
 
+  fun nearest_first_parent_tags(target: (String | ObjectId))
+    : (TaggedCommit | None | GitError)
+  =>
+    """
+    Return the first commit with tags and all its tag names. Use an
+    exact ref name or a commit ID. A missing name gives MissingRef.
+    Follow tags for names only. A noncommit start gives Unsupported.
+
+    Check each annotation and declared target kind as in peel_object,
+    including for the starting name. Check all resolved tag refs even
+    on an exact match. Ignore tags that lead to blobs or trees.
+    Missing objects give MissingObject. Malformed tags give InvalidData.
+
+    Check visited commits as in first_parent_log. Allow 100,000 commits
+    and 500,000 parent links. Count every parent of each visited commit.
+    Excess gives InvalidData. Stop before following a match's parents.
+    Return None if no available tag matches. If no tags lead to commits,
+    check only the starting commit. A pack by itself has no refs.
+    """
+    match \exhaustive\ _target(target)
+    | let id: ObjectId =>
+      _NearTags(_objects, refs, id, _FirstParent.peel_start(target))
+    | MissingRef => MissingRef
+    end
+
   fun first_parent_log(target: (String | ObjectId), limit: USize)
     : (Array[CommitInfo] val | GitError)
   =>
@@ -1040,6 +1077,29 @@ class _Local
     match \exhaustive\ _indexed(target)
     | (let tip: ObjectId, let store: _IndexedStore) =>
       store.resolve_ancestor(tip, steps)
+    | let err: GitError => err
+    end
+
+  fun ref nearest_first_parent_tags(target: (String | ObjectId))
+    : (TaggedCommit | None | GitError)
+  =>
+    match _index_access()
+    | let err: GitError => return err
+    end
+    let names =
+      match \exhaustive\ _read_refs()
+      | let found: Map[String, ObjectId] val => found
+      | let err: GitError => return err
+      end
+    let tip =
+      match \exhaustive\ target
+      | let id: ObjectId => id
+      | let name: String => try names(name)? else return MissingRef end
+      end
+    match \exhaustive\ _store()
+    | let store: _IndexedStore =>
+      let peel = _FirstParent.peel_start(target)
+      store.nearest_first_parent_tags(names, tip, peel)
     | let err: GitError => err
     end
 

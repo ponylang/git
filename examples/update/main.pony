@@ -317,8 +317,9 @@ actor Main
       let reading_object = (op == "object-pin") or (op == "parse-pin")
       let listing = (op == "leaves") or (op == "leaves-pin")
       let reachable = (op == "reachable") or (op == "reachable-pin")
+      let nearest = (op == "nearest-tags") or (op == "nearest-tags-pin")
       let inspecting =
-        reachable or
+        nearest or reachable or
         listing or building or dates or reading_tag or reading_object or
         (op == "peel-pin") or (op == "local-info") or (op == "local-info-pin")
       let history = (op == "first-parent") or (op == "first-parent-pin")
@@ -342,6 +343,7 @@ actor Main
           | "added-pin" | "includes-pin" | "first-parent-pin" | "ancestor-pin"
           | "build-index-pin" | "path-history-pin" | "leaves-pin"
           | "entries-pin" | "object-pin" | "parse-pin" | "peel-pin"
+          | "nearest-tags-pin"
           | "entry-pin" | "indexed-export-dir-pin" | "reachable-pin" =>
             try git.ObjectId.from_hex(name)?
             else
@@ -350,6 +352,10 @@ actor Main
             end
           else name
           end
+        if nearest then
+          _tags(env, git.OpenRepository.nearest_first_parent_tags(dir, tip))
+          return
+        end
         if reachable then
           _history_ids(env, git.OpenRepository.reachable_commits(dir, tip))
           return
@@ -1152,6 +1158,15 @@ actor Main
     | git.InvalidRequest =>
       env.err.print("Use a valid repository-relative path.")
       env.exitcode(1)
+    | let err: git.GitError => _fail(env, err)
+    end
+
+  fun _tags(env: Env, result: (git.TaggedCommit | None | git.GitError)) =>
+    match \exhaustive\ result
+    | let hit: git.TaggedCommit =>
+      env.out.print(hit.commit.hex + " " + hit.distance.string())
+      for name in hit.names.values() do env.out.print(name) end
+    | None => None
     | let err: git.GitError => _fail(env, err)
     end
 
