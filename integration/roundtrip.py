@@ -714,7 +714,7 @@ def exercise(directory, program):
     git("fsck", "--strict", "--no-dangling")
     repo = source
 
-    bundle_objects(directory, git, run)
+    saved_objects(directory, git, run)
     external = directory / "from-git"
     external.mkdir()
     mirror = "refs/remotes/example/main"
@@ -982,7 +982,7 @@ def exercise(directory, program):
     atomic_tags(directory, git, run, advertise, fetch)
 
 
-def bundle_objects(directory, git, run):
+def saved_objects(directory, git, run):
     cache = directory / "assets"
     cache.mkdir()
     path = cache / "repo.bundle"
@@ -1000,9 +1000,9 @@ def bundle_objects(directory, git, run):
         assert git("bundle", "list-heads", path) == oid + b" " + ref.encode() + b"\n"
         compare(oid)
 
-    def compare(oid):
+    def compare(oid, op=command):
         expected = git("cat-file", "--batch=%(objecttype) %(objectsize)", data=oid + b"\n")
-        assert run(command, oid, cwd=cache) + b"\n" == expected
+        assert run(op, oid, cwd=cache) + b"\n" == expected
 
     assert not run(command, "HEAD", cwd=cache, failure=b"40 lowercase")
     check(raw, blob)
@@ -1018,6 +1018,25 @@ def bundle_objects(directory, git, run):
     git("update-ref", "-d", raw)
     git("update-ref", "-d", annotated)
     print("Verified bundle objects against Git")
+
+    objects = cache / "objects.pack"
+    op = "pack-object"
+    for args in ((op,), (op, tag, "extra"), ("check-" + op, tag), ("shallow-" + op, tag)):
+        assert not run(*args, cwd=cache, failure=b"Check the operation")
+    for invalid in ("HEAD", "0" * 40, "A" * 40):
+        assert not run(op, invalid, cwd=cache, failure=b"40 lowercase")
+    assert not run(op, tag, cwd=cache, failure=b"Cannot read objects.pack")
+    objects.write_bytes(git("pack-objects", "--stdout", data=blob + b"\n"))
+    compare(blob, op)
+    assert not run(op, commit, cwd=cache, failure=b"object is missing")
+    ids = (tag, blob, commit, git("rev-parse", commit + b"^{tree}").strip())
+    pack = git("pack-objects", "--stdout", data=b"\n".join(ids) + b"\n")
+    objects.write_bytes(pack)
+    for oid in ids:
+        compare(oid, op)
+    objects.write_bytes(pack[:-1])
+    assert not run(op, tag, cwd=cache, failure=b"malformed")
+    print("Verified saved pack objects against Git")
 
 
 def entries(git, run, repo):

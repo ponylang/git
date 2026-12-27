@@ -23,7 +23,9 @@ class \nodoc\ iso _TestPack is UnitTest
       _reject(h, pack.trim(0, pack.size() - 1), 13)
       _reject(h, _pack(entries + "x")?, 14)
     end
-    _reject(h, _pack(full + "f\x01" + delta)?, 100)
+    let broken = _pack(full + "f\x01" + delta)?
+    _reject(h, broken, 100)
+    h.assert_true(ReadPack.repository(broken) is InvalidData)
     _reject(h, _pack("v" + result.id + delta + full)?, 100)
     for hex in ["030100"; "03019004"; "0301910301"; "03020161"].values() do
       try
@@ -100,3 +102,45 @@ class \nodoc\ iso _TestBudget is UnitTest
     _Pack(budget).read(pack)?
     _Pack(budget).read(pack)?
     _Loose(loose, budget)?
+
+class \nodoc\ iso _TestReadPackRepository is UnitTest
+  fun name(): String => "git/pack-repository"
+
+  fun apply(h: TestHelper) ? =>
+    let empty = ReadPack.repository(_WritePack([])?) as Repository
+    h.assert_eq[USize](0, empty.refs.size())
+    h.assert_true(empty.snapshot("HEAD") is MissingRef)
+    let file = _Object(3, "x\x00y")?
+    let id = ObjectId._create(file.id)
+    h.assert_true(empty.read_object(id) is MissingObject)
+    let one = ReadPack.repository(_WritePack([file])?) as Repository
+    let item = one.read_object(id) as GitObject
+    h.assert_eq[String](file.body, item.body)
+    h.assert_true(item.kind is BlobKind)
+    let ids = one.matching_ids(id.hex.trim(0, 4)) as Array[ObjectId] val
+    h.assert_eq[USize](1, ids.size())
+    h.assert_true(id == ids(0)?)
+    let tree = _Object(2, "100644 data\x00" + file.id)?
+    let old = _Object(2, "")?
+    let base = _Fixture.commit(old, [], "base")?
+    let tip = _Fixture.commit(tree, [base], "tip")?
+    let note: String =
+      "object " + _Hex(tip.id) + "\ntype commit\ntag v1\n\nnote"
+    let annotation = _Object(4, note)?
+    let objects = recover val [annotation; tip; base; tree; old; file] end
+    let pack = _WritePack(objects)?
+    let repo = ReadPack.repository(pack) as Repository
+    h.assert_eq[USize](0, repo.refs.size())
+    h.assert_true(repo.snapshot("refs/tags/v1") is MissingRef)
+    let before = repo.at_id(_Hex(base.id)) as Snapshot
+    h.assert_true(before.file("data") is MissingPath)
+    let after = repo.at_id(_Hex(tip.id)) as Snapshot
+    h.assert_eq[String](file.body, after.file("data") as String)
+    h.assert_eq[String]("", after.name)
+    let exact = repo.read_object(ObjectId._create(annotation.id)) as GitObject
+    h.assert_true(exact.kind is TagKind)
+    let peeled = repo.peel_object(exact.id) as GitObject
+    h.assert_eq[String](tip.body, peeled.body)
+    h.assert_true((repo.at_id(exact.id.hex) as Snapshot).commit == after.commit)
+    let short = pack.trim(0, pack.size() - 1)
+    h.assert_true(ReadPack.repository(short) is InvalidData)

@@ -205,6 +205,14 @@ On Unix, set `UPDATE` and `GIT_DIR` to the absolute paths of the executable and 
 
 For a saved bundle, put `repo.bundle` in the private directory. Run `"$UPDATE" bundle-object "$ID" >object.bin` with the same precautions and output format. The ID can name any object in the bundle.
 
+#### Reading several objects from a saved pack
+
+Use `git.ReadPack.repository(pack)` to decode a self-contained pack once. The result is a `Repository` with no refs or `InvalidData`. Empty packs and packs without commits are valid. The [pack limits](#limits) apply. Only share the repository with callers who can read every object in the pack.
+
+Call `repo.read_object(id)` for an exact object or `repo.at_id(hex)` for a snapshot at a commit or an annotated tag that resolves to a commit. The pack must contain the root tree. Use `repo.peel_object(id)` for tags that point to blobs or trees. You can select several commits from the same repository. A lookup can fail if an object is missing. Named lookups such as `repo.snapshot("HEAD")` give `MissingRef`.
+
+To inspect one object, put `objects.pack` in the private directory. Run `"$UPDATE" pack-object "$ID" >object.bin` with the [same precautions and output format](#reading-an-object-by-id) as `object-pin`.
+
 #### Parsing one object
 
 Call `item.parse()` on a [GitObject](#reading-an-object-by-id) to inspect the body you already have. The call needs no access to the repository. For example, you can read the tree ID from a commit even when the tree is missing.

@@ -932,7 +932,7 @@ class val Snapshot
 
 primitive ReadPack
   """
-  Open a snapshot from a self-contained version 2 pack without ref data.
+  Open a snapshot or repository from a self-contained version 2 pack.
   """
   fun apply(pack: String, hex: String): (Snapshot | GitError) =>
     """
@@ -949,6 +949,25 @@ primitive ReadPack
     try
       let objects: _Objects = recover val _Pack.read(pack)? end
       _Read.pinned(hex, objects)
+    else
+      InvalidData
+    end
+
+  fun repository(pack: String): (Repository | InvalidData) =>
+    """
+    Decode a self-contained version 2 pack once for repeated queries.
+    Accept empty packs and packs without commits. The repository has no
+    refs. Use read_object for an exact ID or at_id to open a snapshot.
+    Give access only to callers who can read every object in the pack.
+
+    The input limit is 64 MiB. See Limits in the README for other
+    bounds. Return InvalidData for malformed, unsupported or oversized
+    packs. Require all delta bases. A later query can still report a
+    missing object or malformed body.
+    """
+    try
+      let objects: _Objects = recover val _Pack.read(pack)? end
+      Repository._create(recover val Map[String, ObjectId] end, objects)
     else
       InvalidData
     end

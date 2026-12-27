@@ -469,7 +469,8 @@ primitive OpenRepository
 
 class val Repository
   """
-  Refs and objects from a local directory, a fetch or a bundle.
+  Refs and objects from a local directory, a fetch, a bundle or a pack.
+  A repository from ReadPack.repository has no refs.
   A symbolic ref has the ID of its target. The local reader omits symbolic
   refs with missing targets, such as an unborn HEAD. It rejects cycles and
   chains longer than 16 links.
@@ -517,7 +518,9 @@ class val Repository
 
   fun at_id(hex: String): (Snapshot | GitError) =>
     """
-    Open a pinned commit or annotated tag by its full lowercase ID.
+    Supply the full lowercase ID of a commit or an annotated tag that
+    resolves to a commit. The repository must contain the root tree.
+    Use peel_object for tags that point to blobs or trees.
     """
     _Read.pinned(hex, _objects)
 
