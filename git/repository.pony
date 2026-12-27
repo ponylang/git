@@ -38,7 +38,7 @@ primitive OpenRepository
     """
     Open one complete tree from HEAD or a full ref name. Supply a
     stable, trusted Git directory as for apply. Also grant FileSeek.
-    Use an explicit branch name to update an existing branch.
+    Use an explicit branch name to edit files on an existing branch.
 
     Read loose objects and selected records from v2 packs with v2
     indexes and ordinary offsets. Check the indexes, selected records
@@ -262,7 +262,7 @@ class val Repository
 
   fun snapshot(name: String): (Snapshot | GitError) =>
     """
-    Resolve HEAD or a full ref name. To update an existing branch,
+    Resolve HEAD or a full ref name. To edit files on an existing branch,
     use its full refs/heads/ name.
     """
     try _Read.snapshot(name, refs(name)?, _objects) else MissingRef end

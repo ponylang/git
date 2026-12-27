@@ -129,13 +129,13 @@ primitive Unsupported
 
 primitive Conflict
   """
-  The branch diverged or a path changed before replay.
+  The branch cannot fast-forward, or the branch or a path changed before replay.
   """
   fun string(): String =>
     """
     A diagnostic without server data.
     """
-    "The branch or an edited path changed."
+    "The branch cannot fast-forward or the edit conflicts with the branch."
 
 primitive ExportFailed
   """

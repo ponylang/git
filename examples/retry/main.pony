@@ -221,7 +221,11 @@ actor _Retry
     _env.exitcode(2)
 
   fun _fail(err: https.Failure) =>
-    _env.err.print(err.string())
+    if err is git.Conflict then
+      _env.err.print("The branch or an edited path changed.")
+    else
+      _env.err.print(err.string())
+    end
     _env.exitcode(1)
 
 class val _Line

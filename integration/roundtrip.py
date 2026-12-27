@@ -812,6 +812,11 @@ def exercise(directory, program):
     git("init", "-q", "--bare", "--object-format=sha1", "--initial-branch=main")
     release_flow(directory, repo, git, run, fetch, push)
 
+    repo = directory / "advance.git"
+    repo.mkdir()
+    git("init", "-q", "--bare", "--object-format=sha1", "--initial-branch=main")
+    fast_forward(directory, git, run, advertise, fetch, push)
+
     repo = directory / "branch.git"
     repo.mkdir()
     git("init", "-q", "--bare", "--object-format=sha1", "--initial-branch=main")
@@ -1014,6 +1019,70 @@ def release_flow(directory, repo, git, run, fetch, push):
     assert run("includes", version, repo, start) == b"included\n"
     assert run("file", version, repo, "VERSION") == files["VERSION"]
     print("Verified shallow release edits, version and announcement tags")
+
+
+def fast_forward(directory, git, run, advertise, fetch, push):
+    main = "refs/heads/main"
+    branch = "refs/heads/stable"
+    source = "refs/tags/candidate"
+    tree = git("mktree").strip()
+    base = git("commit-tree", tree, data=b"root").strip()
+    left = git("commit-tree", tree, "-p", base, data=b"left").strip()
+    old = git("commit-tree", tree, "-p", base, data=b"right").strip()
+    tip = git("commit-tree", tree, "-p", left, "-p", old, data=b"merge").strip()
+    other = git("commit-tree", tree, data=b"unrelated").strip()
+    git("update-ref", main, tip)
+    git("update-ref", branch, old)
+    git("update-ref", "refs/heads/other", other)
+    git("tag", "-a", "-m", "candidate", "candidate", tip)
+    op = "fast-forward"
+    stale = b"differs from the expected value"
+    args = (source, branch, b"id=" + old)
+    fetch(main, shallow=True)
+    assert not run("shallow-" + op, main, *args[1:], failure=b"object is missing")
+    fetch(source)
+    advertise("receive-pack", "receive.refs")
+    assert not run(op, source, main, b"id=" + tip, status=2, diagnostic=b"unchanged")
+    assert not run("check-" + op, source, main, b"id=" + tip, failure=b"unchanged")
+    assert not run(op, source, "refs/heads/other", b"id=" + other,
+                   failure=b"not a fast-forward")
+    assert not run(op, source, source, args[2], failure=b"invalid")
+    assert not run(op, source, "refs/heads/gone", args[2], failure=b"ref is missing")
+    assert not run(op, source, branch, failure=b"last argument")
+    assert not run(op, *args, "extra", failure=b"last argument")
+    assert not run(op, source, branch, b"id=0", failure=b"direct branch ID")
+    response = directory / "response"
+    saved = response.read_bytes()
+    response.write_bytes(b"")
+    for command in (op, "check-" + op):
+        assert not run(command, source, branch, b"id=" + tip, failure=stale)
+    response.write_bytes(saved)
+    request = run(op, *args)
+    assert request[4:44] == old and request[45:85] == tip
+    assert request[-32:-20] == b"PACK\0\0\0\2\0\0\0\0"
+    git("update-ref", branch, left, old)
+    reply = git("receive-pack", "--stateless-rpc", ".", data=request)
+    (directory / "status").write_bytes(reply)
+    assert not run("check-" + op, source, branch, b"id=" + left, failure=stale)
+    assert not run("check-" + op, *args, failure=b"rejected")
+    (directory / "status").unlink()
+    assert git("rev-parse", branch).strip() == left
+    advertise("receive-pack", "receive.refs")
+    assert not run(op, *args, failure=stale)
+    git("update-ref", branch, old, left)
+    push(op, *args)
+    assert git("rev-parse", branch).strip() == tip
+    original = "refs/heads/original"
+    git("update-ref", original, base)
+    fetch(main)
+    push(op, main, original, b"id=" + base)
+    assert git("rev-parse", original).strip() == tip
+    git("update-ref", "refs/heads/before", old)
+    fetch("refs/heads/before")
+    assert not run(op, "refs/heads/before", branch, b"id=" + tip,
+                   failure=b"not a fast-forward")
+    git("fsck", "--strict", "--no-dangling")
+    print("Verified fast-forward through second parent, races and divergence")
 
 
 def new_branch(directory, git, run, advertise, fetch, push):
