@@ -63,6 +63,28 @@ class val Signature
     bytes. Reject empty fields, leading or trailing spaces, control
     bytes and angle brackets.
     """
+    _line = _SignatureLine(name, email, seconds, 0)?
+
+  new val with_offset_minutes(
+    name: String,
+    email: String,
+    seconds: U64,
+    offset_minutes: I16)
+    ?
+  =>
+    """
+    Use the same name, email and Unix seconds as in create. Supply
+    signed minutes east of UTC from -1439 to 1439. The constructor
+    writes -0330 for -210 minutes and +0000 for zero. The seconds stay
+    unchanged.
+    """
+    _line = _SignatureLine(name, email, seconds, offset_minutes)?
+
+  fun _format(): String => _line
+
+primitive _SignatureLine
+  fun apply(name: String, email: String, seconds: U64, offset: I16): String ? =>
+    if (offset < -1439) or (offset > 1439) then error end
     for field in [name; email].values() do
       if (field.size() == 0) or (field.size() > 1024) or field.at(" ") or
         _Suffix(field, " ")
@@ -73,9 +95,20 @@ class val Signature
         if (c < 32) or (c == 127) or (c == '<') or (c == '>') then error end
       end
     end
-    _line = name + " <" + email + "> " + seconds.string() + " +0000\n"
-
-  fun _format(): String => _line
+    let stamp = seconds.string()
+    let magnitude = offset.abs()
+    let hours = (magnitude / 60).u8()
+    let minutes = (magnitude % 60).u8()
+    recover val
+      let out = String(name.size() + email.size() + stamp.size() + 11)
+      out .> append(name) .> append(" <") .> append(email) .> append("> ")
+      out .> append(stamp) .> push(' ')
+      out.push(if offset < 0 then '-' else '+' end)
+      out .> push('0' + (hours / 10)) .> push('0' + (hours % 10))
+      out .> push('0' + (minutes / 10)) .> push('0' + (minutes % 10))
+      out.push(10)
+      out
+    end
 
 primitive CreateBranch
   """

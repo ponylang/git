@@ -18,11 +18,11 @@ actor Main
         _select_pack(env)
         return
       end
-      if op == "commit-tree" then
+      if (op == "commit-tree") or (op == "commit-tree-offsets") then
         if (args(1)? != op) or (args.size() < 3) or (args.size() > 100_003) then
           error
         end
-        _commit_tree(env)
+        _commit_tree(env, op == "commit-tree-offsets")
         return
       end
       if op == "index-pack" then
@@ -778,7 +778,7 @@ actor Main
       env.exitcode(1)
     end
 
-  fun _commit_tree(env: Env) =>
+  fun _commit_tree(env: Env, offsets: Bool) =>
     let parents = Array[git.ObjectId](env.args.size() - 3)
     let tree =
       try
@@ -799,9 +799,20 @@ actor Main
         return
       end
     try
-      let who = git.Signature("CI Bot", "ci@example.org", 1700000000)?
-      let obj = git.CommitTree(tree, parents, who, message) as git.GitObject
-      env.out.write(obj.body)
+      let author =
+        if offsets then
+          git.Signature.with_offset_minutes(
+            "CI Bot", "ci@example.org", 1700000000, -210)?
+        else
+          git.Signature("CI Bot", "ci@example.org", 1700000000)?
+        end
+      let committer =
+        if offsets then
+          git.Signature.with_offset_minutes(
+            "CI Bot", "ci@example.org", 1700000000, 345)?
+        end
+      let obj = git.CommitTree(tree, parents, author, message, committer)
+      env.out.write((obj as git.GitObject).body)
     else
       env.err.print("Invalid commit. Check parents, message and body size.")
       env.exitcode(1)
