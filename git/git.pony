@@ -3,6 +3,8 @@ Compare raw file bodies with DiffLines. Render hunks with DiffLines.unified.
 Score two file bodies for possible moves with BlobSimilarity.
 Use ExactRenames to pair exact moves in a complete comparison. Choose
 prefer_basename to pair ambiguous moves as well.
+Use Repository.detect_renames or OpenRepository.detect_renames to include
+possible moves with edits.
 Apply exact unified hunks to one file with ApplyHunks.
 Combine changes to different paths with MergeLeaves.
 Combine edits to one file with MergeLines.
@@ -80,7 +82,9 @@ lookup_entry, file, snapshot, at_id, export_directory, resolve_ancestor,
 path_history, short_id, matching_ids, info, tag_info, first_parent_log, diff,
 diff_trees, merge_bases, compare_history, commit_range, reachable_commits,
 nearest_first_parent_tags, includes and additions use pack indexes.
-They skip the whole-pack checksum.
+They skip the whole-pack checksum. OpenRepository.detect_renames
+also uses pack indexes and skips the whole-pack checksum when
+candidate blobs are necessary.
 Use OpenRepository.tag_info or Snapshot.tag_info to inspect an annotated tag.
 Use Snapshot.info to inspect commits in memory.
 Read dates with CommitInfo.author_time and CommitInfo.committer_time.

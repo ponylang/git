@@ -424,6 +424,17 @@ class _IndexedStore
     _close()
     result
 
+  fun ref detect_renames(search: _RenameSearch)
+    : (Array[RenameChange] val | GitError)
+  =>
+    let result =
+      match \exhaustive\ _prepare(_Index.limit())
+      | None => search.detect(this)
+      | let err: GitError => err
+      end
+    _close()
+    result
+
   fun ref diff(base: ObjectId, tip: ObjectId): (Array[TreeChange] | GitError) =>
     let result =
       match \exhaustive\ _prepare(_Index.limit())
