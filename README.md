@@ -521,6 +521,26 @@ On case-sensitive Linux, you can export the saved tree or just one directory. Us
 
 Both commands require the exact lowercase commit ID. They reject an annotated tag object ID even if the pack contains its target. Check the exit status before using the files. A write failure can leave a partial directory. The [directory export limits](#exporting-one-directory) apply.
 
+### Archiving a snapshot
+
+Use `snapshot.tar_bytes()` to package a commit without creating a working tree. The result is a binary `String` with an uncompressed USTAR archive or a `GitError`. The same tree produces the same bytes. The archive has no enclosing directory or commit ID. Keep the ID with the artifact.
+
+**Check which files you publish.** The archive contains raw tracked files. `tar_bytes()` ignores attributes, including `export-ignore` and `export-subst`. A tracked secret can appear even when Git would omit it.
+
+The archive lists directories first, including empty ones, then files. Each group follows Git tree traversal order. Directories and executable files use mode 0755. Other files use 0644. User IDs, group IDs and modification times are zero. Names keep their original bytes. Only unpack trusted archives into fresh private directories on case-sensitive systems that preserve those bytes.
+
+Each path must fit in 100 bytes or split at a slash into a prefix of up to 155 bytes and a suffix of up to 100 bytes. The rule applies to each parent directory too. A path that does not fit, a path deeper than 64 components, a backslash, a link or a submodule gives `Unsupported`. A missing tree or blob gives `MissingObject`. Malformed trees, unexpected object types and excess data give `InvalidData`.
+
+`tar_bytes()` allows 100,000 entries, 16 MiB of paths, 128 MiB of tree and file data and 256 MiB of output. Repeated objects count each time. Allow memory for the snapshot, paths and entire output at once, plus allocator overhead.
+
+On Unix, run the example from a private directory with `objects.pack`. Supply a full lowercase commit ID from a trusted source. The command rejects annotated tag IDs. Redirect standard output to a new file. Keep the bytes out of logs.
+
+```sh
+update offline-tar "$PIN" > source.tar
+```
+
+Check for exit 0. A failed output write can still leave a truncated archive with a successful exit. Before publishing, compare the length or digest with a trusted value. Listing the archive can succeed without the final blocks.
+
 ### Refreshing one saved pack
 
 Use `--refresh-pack` to follow one ref when the full history exceeds the [reader limits](#limits). Start with a trusted, complete `objects.pack` from a depth-one fetch. Use the same repository, server and access rights. Keep the file stable in a private directory without a `saved` entry. For example, run this command from the directory that contains the pack.

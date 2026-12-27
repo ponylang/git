@@ -1,10 +1,12 @@
 """Exercise the example against Git's stateless servers without a network."""
 
 import hashlib
+import io
 import os
 from pathlib import Path
 import subprocess
 import sys
+import tarfile
 import tempfile
 import zlib
 
@@ -43,6 +45,84 @@ def packed_blobs(request):
         pos = end
     assert pos + 20 == len(request)
     return blobs
+
+
+def archive_pack(directory, git, run):
+    work = directory / "tar"
+    work.mkdir()
+    objects = work / "objects.pack"
+
+    def archive(pin, **kwargs):
+        return run("offline-tar", pin, cwd=work, **kwargs)
+
+    for bad in ("a" * 39, "a" * 41, "A" * 40, "g" * 40, "0" * 40):
+        assert not archive(bad, failure=b"40 lowercase")
+    valid = "a" * 40
+    for args in (("offline-tar",), ("offline-tar", valid, "extra"),
+                 ("check-offline-tar", valid), ("shallow-offline-tar", valid)):
+        assert not run(*args, cwd=work, failure=b"Check the operation")
+    assert not archive(valid, failure=b"Cannot read objects.pack")
+
+    ids = []
+
+    def save(*args, data=b""):
+        oid = git(*args, data=data).strip()
+        ids.append(oid)
+        return oid
+
+    def file(name, body, mode=b"100644"):
+        oid = save("hash-object", "-w", "--stdin", data=body)
+        return mode + b" blob " + oid + b"\t" + name + b"\0"
+
+    def tree(*rows):
+        return save("mktree", "-z", data=b"".join(rows))
+
+    def subdir(name, oid):
+        return b"040000 tree " + oid + b"\t" + name + b"\0"
+
+    child = tree(file(b"x\n\xff", b"\0" * 1024 + b"end", b"100755"),
+                 file(b"y", b"$Format:%H$"))
+    root = tree(subdir(b"empty", tree()), subdir(b"n" * 100, child),
+                file(b".gitattributes", b"ignored export-ignore\ny export-subst\n"),
+                file(b"ignored", b"tracked"), file(b"zero", b""))
+    parent = git("commit-tree", root, data=b"absent\n").strip()
+    tip = save("commit-tree", root, "-p", parent, data=b"archive\n")
+    tag = save("mktag", data=b"object " + tip + b"\ntype commit\ntag saved\n"
+               b"tagger A <a@b> 1700000000 +0000\n\narchive\n")
+    other = save("commit-tree", tree(file(b"other", b"separate")), data=b"other\n")
+    linked = save("commit-tree", tree(file(b"link", b"path", b"120000")))
+    pack = git("pack-objects", "--stdout", data=b"\n".join(ids) + b"\n")
+    objects.write_bytes(pack)
+    for pin in (tip, other):
+        raw = archive(pin)
+        assert raw == archive(pin)
+        rows = git("ls-tree", "-rtz", pin).split(b"\0")[:-1]
+        rows.sort(key=lambda row: not row.startswith(b"040000 "))
+        length = 1024
+        with tarfile.open(fileobj=io.BytesIO(raw), mode="r:", encoding="utf-8",
+                          errors="surrogateescape") as stream:
+            members = stream.getmembers()
+            assert len(members) == len(rows)
+            for member, row in zip(members, rows):
+                meta, name = row.split(b"\t", 1)
+                mode, kind, oid = meta.split()
+                assert member.name.encode("utf-8", "surrogateescape") == name
+                assert member.uid == member.gid == member.mtime == 0
+                assert member.uname == member.gname == ""
+                assert member.mode == (0o644 if mode == b"100644" else 0o755)
+                if kind == b"tree":
+                    assert member.isdir() and member.size == 0
+                else:
+                    assert member.isfile()
+                    assert stream.extractfile(member).read() == git("cat-file", "blob", oid)
+                length += 512 + ((member.size + 511) // 512) * 512
+        assert len(raw) == length and raw[-1024:] == bytes(1024)
+    assert not archive(tag, failure=b"Supply the commit ID")
+    assert not archive(parent, failure=b"object is missing")
+    assert not archive(linked, failure=b"Unsupported")
+    objects.write_bytes(pack[:-1])
+    assert not archive(tip, failure=b"malformed")
+    print("Verified snapshot archives against Git and tarfile")
 
 
 def export_pack(directory, git, run, objects, pin):
@@ -101,7 +181,6 @@ def exercise(directory, program):
         "GIT_COMMITTER_EMAIL": "ci@example.org",
         "GIT_COMMITTER_DATE": "1700000000 +0000",
     }
-    repo = directory / "repo"
 
     def git(*args, data=b""):
         return subprocess.check_output(
@@ -167,7 +246,13 @@ def exercise(directory, program):
         print("Verified", *args, "(race)" if race else "")
         return request
 
+    repo = directory / "tar.git"
+    repo.mkdir()
+    git("init", "-q", "--bare", "--object-format=sha1", "--initial-branch=main")
+    archive_pack(directory, git, run)
+
     line_changes(directory, run, env)
+    repo = directory / "repo"
     repo.mkdir()
     git("init", "-q", "--initial-branch=main", "--object-format=sha1")
 
