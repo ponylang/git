@@ -25,3 +25,28 @@ class val GitObject
       | 4 => TagKind
       else error
       end
+
+  fun parse()
+    : (CommitInfo | TagInfo | Array[Entry] val | String | InvalidData)
+  =>
+    """
+    Inspect this body without looking up any other object. Return commit
+    or tag metadata, immediate tree entries or the original blob bytes.
+    The result can retain the entire body.
+
+    Apply the same format checks as the commit, tag and tree readers.
+    Reject unsupported tree names and trees with over 100,000 entries.
+    Tree entries can contain the all-zero ID, which ObjectId.from_hex
+    rejects. Return InvalidData on a parse failure. Treat all fields as
+    untrusted. This method checks neither signatures nor linked objects.
+    """
+    try
+      match \exhaustive\ kind
+      | CommitKind => CommitInfo._parse(id, body)?
+      | TagKind => TagInfo._parse(id, body)?
+      | TreeKind => _Tree.parse(body, _Tree.limit())?
+      | BlobKind => body
+      end
+    else
+      InvalidData
+    end

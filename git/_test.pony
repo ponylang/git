@@ -54,6 +54,7 @@ actor \nodoc\ Main is TestList
     test(_TestObjectId)
     test(_TestListDirectory)
     test(_TestGitObject)
+    test(_TestParseObject)
     test(_TestHistory)
     test(_TestMergeBases)
     test(_TestCommitRange)

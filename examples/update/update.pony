@@ -14,6 +14,7 @@ List one local directory with OpenRepository.entries.
 List commits in a two-dot range with OpenRepository.commit_range.
 Read staging entries and conflict stages with OpenRepository.index.
 Read exact object bytes with OpenRepository.read_object.
+Inspect one object with GitObject.parse.
 Compare staged changes with OpenRepository.diff_staged.
 Read a bundled object with Repository.read_object.
 Count commits ahead and behind with OpenRepository.compare_history.
