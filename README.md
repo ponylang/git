@@ -108,6 +108,16 @@ primitive FirstParent
 
 On Unix, the [update example](examples/update/) accepts `local-info HEAD .git` or `local-info-pin ID .git`. It prints the commit, tree and parent IDs on one line, then the author and committer on separate lines, then the message. Treat the output as untrusted bytes. Keep it out of CI logs. Reject arguments that start with `-pony` or `--pony` before launch. Check the exit status. A failed write can truncate the message even at exit 0. Use the library directly when you need the complete message.
 
+#### Reading commit dates
+
+Use `info.committer_time()` to read the date from the committer header. Use `info.author_time()` for the author header. A rebase can preserve the author date and change the committer date. Neither date proves when a change occurred. Clocks can disagree and a parent can have a later date than its child.
+
+Each method returns a `GitTime` or `InvalidData` independently. Compare `seconds` directly with a Unix timestamp. The signed `offset_minutes` gives the local offset east of UTC. For example, `-0330` gives -210 minutes. Both zero offsets give 0.
+
+The reader expects a space after the first `>`, an unsigned decimal `U64` without leading zeros, a space and a signed four-digit offset. It accepts hours from 00 to 23 and minutes from 00 to 59. Git can store other values. Use the raw fields on `CommitInfo` to inspect them.
+
+On Unix, run the [update example](examples/update/) with `local-times HEAD .git` or `local-times-pin ID .git`. It prints seconds and offset minutes on one line for the author, then one for the committer. It checks both dates before printing. Reject arguments that start with `-pony` or `--pony` before launch. Require exit 0 and exactly two newline-terminated lines. Each line must contain two decimal integers separated by one space.
+
 #### Comparing two commits
 
 Use `git.DiffTrees(base, tip)` to compare two snapshots. They can come from different repositories. To compare two object IDs in one stable Git directory, use `git.OpenRepository.diff(dir, base_id, tip_id)`. Both IDs can name commits or annotated tags that lead to commits. Use `OpenRepository.refs` to look up IDs by name.

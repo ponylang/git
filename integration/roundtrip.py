@@ -1231,7 +1231,11 @@ def additions(directory, git, run, repo, env):
     moved = [b".release-notes/moved", b"file/x", b"dir", b"a.", b"a/n", b"a0",
              b"--ponynoscale/x", b"raw/\xff", b"raw/line\nbreak", b"raw/back\\slash"]
     root = commit(initial)
+    saved = env.copy()
+    env.update(GIT_AUTHOR_NAME="A", GIT_AUTHOR_EMAIL="a@example.org",
+               GIT_AUTHOR_DATE="1600000000 +0545", GIT_COMMITTER_DATE="1600000042 -0330")
     side = commit(moved, root, content=b"edited")
+    env.update(saved)
     main = commit(initial + [b"other"], root)
     merge = commit(moved + [b"other"], main, side)
     git("update-ref", "refs/heads/main", merge)
@@ -1242,9 +1246,23 @@ def additions(directory, git, run, repo, env):
         fields = [line.split(b" ", 1)[1] for line in headers.split(b"\n")]
         return b"\n".join([b" ".join([oid, *fields[:-2]]), *fields[-2:], message])
 
+    def expected_times(oid):
+        lines = git("log", "-1", "--format=%at %ai%n%ct %ci", oid).splitlines()
+        expected = bytearray()
+        for line in lines:
+            seconds, _, _, offset = line.split()
+            minutes = int(offset[1:3]) * 60 + int(offset[3:])
+            if offset.startswith(b"-"):
+                minutes = -minutes
+            expected.extend(b"%s %d\n" % (seconds, minutes))
+        return bytes(expected)
+
     def check_info(source):
         for oid in (root, main, side, merge):
             assert run("local-info-pin", oid, source) == expected_info(oid)
+            assert run("local-times-pin", oid, source) == expected_times(oid)
+        assert run("local-times", "refs/tags/event", source) == expected_times(side)
+        assert run("local-times-pin", annotation, source) == expected_times(side)
         assert run("local-info", "HEAD", source) == expected_info(merge)
         assert run("local-info", "refs/tags/event", source) == expected_info(side)
         assert run("local-info-pin", annotation, source) == expected_info(side)
@@ -1279,7 +1297,9 @@ def additions(directory, git, run, repo, env):
         assert not run(op, "HEAD", repo, failure=b"Check")
     assert not run("local-info", "HEAD", repo, "extra", failure=b"Check")
     assert not run("local-info-pin", "0" * 40, repo, failure=b"40 lowercase")
-    print("Verified loose and packed commit metadata against Git")
+    assert not run("local-times", "HEAD", repo, "extra", failure=b"Check")
+    assert not run("local-times-pin", "0" * 40, repo, failure=b"40 lowercase")
+    print("Verified loose and packed commit metadata and dates against Git")
     git("bundle", "create", "--version=2", cache / "repo.bundle", "--all")
     git("tag", "-f", "event", main)
     for ancestor, tip in ((main, merge), (side, merge), (root, merge),

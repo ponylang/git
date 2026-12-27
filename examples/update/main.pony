@@ -52,7 +52,8 @@ actor Main
       end
       let exporting =
         (op == "indexed-export-dir") or (op == "indexed-export-dir-pin")
-      let inspecting = (op == "local-info") or (op == "local-info-pin")
+      let dates = (op == "local-times") or (op == "local-times-pin")
+      let inspecting = dates or (op == "local-info") or (op == "local-info-pin")
       if inspecting or exporting or
         (op == "indexed") or (op == "indexed-pin") or
         (op == "file") or (op == "file-pin") or
@@ -65,8 +66,8 @@ actor Main
         let dir = _indexed_dir(env, args(3)?)
         let tip: (String | git.ObjectId) =
           match op
-          | "local-info-pin" | "file-pin" | "added-pin" | "includes-pin"
-          | "indexed-export-dir-pin" =>
+          | "local-times-pin" | "local-info-pin" | "file-pin"
+          | "added-pin" | "includes-pin" | "indexed-export-dir-pin" =>
             try git.ObjectId.from_hex(name)?
             else
               _invalid_id(env, op)
@@ -77,6 +78,10 @@ actor Main
         if inspecting then
           match \exhaustive\ git.OpenRepository.info(dir, tip)
           | let info: git.CommitInfo =>
+            if dates then
+              _dates(env, info)
+              return
+            end
             let line = recover iso String end
             line.>append(info.id.hex).>push(' ').>append(info.tree.hex)
             for parent in info.parents.values() do
@@ -409,6 +414,15 @@ actor Main
       env.err.print(err.string())
       let unchanged = not check and (err is git.NoChanges)
       env.exitcode(if unchanged then 2 else 1 end)
+    end
+
+  fun _dates(env: Env, info: git.CommitInfo) =>
+    match (info.author_time(), info.committer_time())
+    | (let a: git.GitTime, let c: git.GitTime) =>
+      for date in [a; c].values() do
+        env.out.print(date.seconds.string() + " " + date.offset_minutes.string())
+      end
+    else _fail(env, git.InvalidData)
     end
 
   fun _matches_event(env: Env, index: USize, observed: git.ObjectId): Bool =>

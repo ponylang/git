@@ -85,3 +85,63 @@ class \nodoc\ iso _TestCommitHeaders is UnitTest
     h.assert_eq[USize](100_000, full.parents.size())
     h.assert_error(
       {() ? => CommitInfo._parse(view.commit, prefix + line + who + "\n")? })
+
+class \nodoc\ iso _TestCommitTimes is UnitTest
+  fun name(): String => "git/commit-times"
+
+  fun apply(h: TestHelper) ? =>
+    let tree = _Object(2, "")?
+    let prefix: String = "tree " + _Hex(tree.id) + "\nauthor "
+    let valid = "A <a@example.org> 1234567890 +0545"
+    let late = "B <b@example.org> 18446744073709551615 -2359"
+    let both = _info(prefix, valid, late)?
+    let author = both.author_time() as GitTime
+    h.assert_eq[U64](1234567890, author.seconds)
+    h.assert_eq[I16](345, author.offset_minutes)
+    let committer = both.committer_time() as GitTime
+    h.assert_eq[U64](U64.max_value(), committer.seconds)
+    h.assert_eq[I16](-1439, committer.offset_minutes)
+    for zone in ["+0000"; "-0000"].values() do
+      let epoch = GitTime._parse("A <> 0 " + zone)?
+      h.assert_eq[U64](0, epoch.seconds)
+      h.assert_eq[I16](0, epoch.offset_minutes)
+    end
+    let invalid: Array[String] =
+      [
+        "x 1 +0000"
+        "A <> extra > 1 +0000"
+        "A <>"
+        "A <>1 +0000"
+        "A <>  +0000"
+        "A <>x1 +0000"
+        "A <> 1x+0000"
+        "A <> 18446744073709551620 +0000"
+        "A <>  1 +0000"
+        "A <> 1  +0000"
+        "A <> 01 +0000"
+        "A <> 1_2 +0000"
+        "A <> -1 +0000"
+        "A <> 18446744073709551616 +0000"
+        "A <> 100000000000000000000 +0000"
+        "A <> 1 -2400"
+        "A <> 1 +1260"
+        "A <> 1 00000"
+        "A <> 1 +0A00"
+        "A <> 1 +000/"
+        "A <> 1 +000"
+        "A <> 1 +0000 "
+      ]
+    for bad in invalid.values() do
+      let info = _info(prefix, bad, valid)?
+      h.assert_eq[String](bad, info.author)
+      h.assert_true(info.author_time() is InvalidData, bad)
+      h.assert_eq[I16](345, (info.committer_time() as GitTime).offset_minutes)
+    end
+    let partial = _info(prefix, valid, "bad")?
+    h.assert_true(partial.committer_time() is InvalidData)
+    h.assert_eq[U64](1234567890, (partial.author_time() as GitTime).seconds)
+
+  fun _info(prefix: String, author: String, committer: String): CommitInfo ? =>
+    let data: String = prefix + author + "\ncommitter " + committer + "\n\n"
+    let obj = _Object(1, data)?
+    CommitInfo._parse(ObjectId.from_hex(_Hex(obj.id))?, data)?

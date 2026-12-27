@@ -28,6 +28,22 @@ class val CommitInfo
     committer = _Info.field(input, "committer ")?
     message = _Info.message(data, input.pos)?
 
+  fun author_time(): (GitTime | InvalidData) =>
+    """
+    Read the date after the first '>' in the author header. Expect one
+    space, unsigned decimal U64 seconds without padding, one space and
+    a signed HHMM offset from 00:00 to 23:59 in either direction.
+    Return InvalidData for any other suffix. Ignore the identity.
+    """
+    try GitTime._parse(author)? else InvalidData end
+
+  fun committer_time(): (GitTime | InvalidData) =>
+    """
+    Read the committer date using the same rules as author_time.
+    The two dates can differ. Neither date proves when a change occurred.
+    """
+    try GitTime._parse(committer)? else InvalidData end
+
 primitive _Info
   fun apply(objects: (_Objects | _IndexedStore), id: ObjectId, peel: Bool)
     : (CommitInfo | GitError)
