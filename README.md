@@ -59,6 +59,26 @@ Allow 128 MiB of tree data and 100,000 entries across all tree visits. Each visi
 
 On Unix, set `UPDATE` and `GIT_DIR` to absolute paths for the executable and Git directory. Run `"$UPDATE" build-index HEAD "$GIT_DIR" >new.index` in a fresh private directory outside the worktree. Use `build-index-pin "$ID"` in place of `build-index HEAD` for a full lowercase ID. Reject arguments starting with `-pony` or `--pony` before launch. Keep raw paths out of logs. Check the exit status and validate the checksum. A failed write can truncate the output even at exit 0.
 
+#### Building an index from paths
+
+Call `git.WriteIndex.from_paths(leaves)` to build a fresh version 2 SHA-1 index without a commit. Supply a complete array of [TreeLeaf values](#building-trees-from-paths) in any order. The writer leaves the input unchanged. It returns a binary `String` or `InvalidRequest`. It does not read the working tree, saved index or objects.
+
+For example, to change the mode of the first file in a nonempty listing of regular files, replace the entry in a copy.
+
+```pony
+let original = snapshot.leaves() as Array[git.TreeLeaf] val
+let edited: Array[git.TreeLeaf] = original.clone()
+let first = edited(0)?
+edited(0)? = git.TreeLeaf(first.path, first.entry.id, "100755")?
+let bytes = git.WriteIndex.from_paths(edited) as String
+```
+
+An empty array gives an empty index. Each entry has stage zero and zero stat fields except for its mode. The index has no extensions. The writer rejects duplicate paths, zero IDs and file and directory conflicts such as `a` and `a/b`.
+
+Allow 100,000 leaves and 16 MiB for the entire index including padding and checksum. This writer builds no directories. A valid index can describe more directories than [the staged tree builder](#building-the-staged-trees) accepts.
+
+On Unix, prepare `tree.paths` as a stable regular file in a fresh private directory outside the worktree as for [make-trees](#building-trees-from-paths). Check the producer’s exit status and verify the complete list of expected paths independently. Run `"$UPDATE" make-index >new.index`. Check for exit 0 and verify the index checksum. A truncated input can give a valid index with missing paths. Even an empty input succeeds.
+
 #### Reading the staging index
 
 Use `git.OpenRepository.index(dir)` to read the saved index in a trusted, stable Git directory. Grant `FileRead`, `FileStat` and `FileLookup`. This reads the file named `index` in that directory. It ignores configuration and `GIT_INDEX_FILE`. It does not open the working tree, refs or objects. A missing index gives an empty array.
@@ -167,7 +187,7 @@ You can also edit a copy of `snapshot.leaves()`. The writer rejects duplicate pa
 
 Allow 100,000 leaves, 16 MiB of full leaf paths and 100,000 directories including the root. Count repeated directories before the writer combines identical trees. The [leaf reader](#listing-all-leaf-paths) counts directory entries and their paths as well. A pack can hold 100,000 objects in total. Count any commits and blobs that you add to the trees.
 
-On Unix, set `UPDATE` and `GIT_DIR` to absolute paths for the executable and Git directory. Run `"$UPDATE" leaves HEAD "$GIT_DIR" >tree.paths` in a fresh private directory outside the worktree. Each record contains a six-digit mode, a space, a full lowercase ID, a tab, the raw path and a NUL byte. Omit object kinds and stage numbers. Limit the file to 24 MiB.
+On Unix, set `UPDATE` and `GIT_DIR` to absolute paths for the executable and Git directory. Run `"$UPDATE" leaves HEAD "$GIT_DIR" >tree.paths` in a fresh private directory outside the worktree. Use a stable regular file for `tree.paths`. Each record contains a six-digit mode, a space, a full lowercase ID, a tab, the raw path and a NUL byte. Omit object kinds and stage numbers. Limit the file to 24 MiB.
 
 Require exit 0 and check that the listing is complete before you run `"$UPDATE" make-trees >trees.pack`. A truncated listing can produce a valid pack. Check the exit status and verify the pack before use. Keep both files private. The pack contains only the distinct trees. It has no root marker. Use the library to get the root ID with the trees.
 

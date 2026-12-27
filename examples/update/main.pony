@@ -59,9 +59,9 @@ actor Main
         _make_tag(env)
         return
       end
-      if op == "make-trees" then
+      if (op == "make-trees") or (op == "make-index") then
         if (args(1)? != op) or (args.size() != 2) then error end
-        _make_trees(env)
+        _from_paths(env, op == "make-index")
         return
       end
       if op == "make-tree" then
@@ -1261,7 +1261,7 @@ actor Main
     let stop = data.find("\x00", (pos + 48).isize())?.usize()
     (mode, id, data.trim(pos + 48, stop), stop + 1)
 
-  fun _make_trees(env: Env) =>
+  fun _from_paths(env: Env, index: Bool) =>
     let data =
       try ReadInput(env, "tree.paths", 25_165_824)?
       else
@@ -1282,8 +1282,12 @@ actor Main
         leaves.push(git.TreeLeaf(path, id, mode)?)
         pos = after
       end
-      let trees = git.WriteTree.from_paths(leaves) as git.StagedTree
-      _write_pack(env, trees.objects)
+      if index then
+        env.out.write(git.WriteIndex.from_paths(leaves) as String)
+      else
+        let trees = git.WriteTree.from_paths(leaves) as git.StagedTree
+        _write_pack(env, trees.objects)
+      end
     else
       env.err.print("Invalid tree paths. Check paths, modes, IDs and limits.")
       env.exitcode(1)

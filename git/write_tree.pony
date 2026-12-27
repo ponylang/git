@@ -35,23 +35,11 @@ primitive WriteTree
     trees: USize)
     : (StagedTree | InvalidRequest)
   =>
-    if leaves.size() > count then return InvalidRequest end
     try
-      var remaining = bytes
-      for leaf in leaves.values() do
-        remaining = remaining -? leaf.path.size()
-        // A snapshot can contain a zero ID.
-        if leaf.entry.id.hex == _Names.zero() then error end
-      end
-      let rows = Array[_PathRow](leaves.size())
-      for leaf in leaves.values() do rows.push(_PathRow(leaf)) end
-      Sort[Array[_PathRow], _PathRow](rows)
+      let rows = _SortedLeaves(leaves, count, bytes)?
       let items = recover iso Array[IndexEntry](leaves.size()) end
-      var previous = ""
       for row in rows.values() do
         let leaf = row.leaf
-        if leaf.path == previous then error end
-        previous = leaf.path
         let entry = leaf.entry
         items.push(IndexEntry._create(leaf.path, entry.mode, entry.id, 0, 0))
       end
@@ -78,11 +66,3 @@ primitive WriteTree
     else
       InvalidRequest
     end
-
-class val _PathRow is Comparable[_PathRow]
-  let leaf: TreeLeaf
-
-  new val create(item: TreeLeaf) => leaf = item
-
-  fun eq(that: _PathRow box): Bool => leaf.path == that.leaf.path
-  fun lt(that: _PathRow box): Bool => leaf.path < that.leaf.path

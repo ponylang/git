@@ -16,6 +16,8 @@ Prepare a temporary branch deletion with Remote.delete_branch.
 Follow merge parents with OpenRepository.resolve_ancestor.
 Build a pack index with IndexPack.
 Build staging index bytes with OpenRepository.index_bytes.
+Use make-index with WriteIndex.from_paths to build an index from a
+complete list of leaves.
 Set the executable bit with Put.with_executable.
 List one local directory with OpenRepository.entries.
 List commits in a two-dot range with OpenRepository.commit_range.
