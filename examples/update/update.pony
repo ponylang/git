@@ -14,6 +14,7 @@ Use merge-lines to combine changes in left and right relative to base.
 Use objects-pin to read several local objects with OpenRepository.read_objects.
 Compute an ID from raw bytes with ObjectId.from_body.
 Assemble a repository with OpenRepository.from_objects.
+Use local-message-pin with CommitInfo.message_parts for the subject and body.
 Build a commit from a tree and ordered parents with CommitTree.
 Set a UTC offset with Signature.with_offset_minutes.
 Read the advertised name of HEAD with Remote.head_target.

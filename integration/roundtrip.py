@@ -320,6 +320,7 @@ def exercise(directory, program):
     repo.mkdir()
     git("init", "-q", "--bare", "--object-format=sha1", "--initial-branch=main")
     commit_tree(directory, git, run)
+    commit_messages(git, run, repo)
     line_changes(directory, run, env)
     merge_lines(directory, run, env)
     repo = directory / "repo"
@@ -2078,6 +2079,23 @@ def hash_object(directory, git, run, object_ids):
     print("Verified all four object kinds against git hash-object")
 
 
+def commit_messages(git, run, repo):
+    op = "local-message-pin"
+    tree = git("mktree").strip()
+    who = b"CI Bot <ci@example.org> 1700000000 +0000\n"
+    header = b"tree " + tree + b"\nauthor " + who + b"committer " + who + b"\n"
+    for msg in (b"", b"\n \t\r\n", b"\n a \nsecond\n\n\n b \n\n",
+                b"\xff\n\x0b\n\nbody", b"a \r\n b\r\n\r\n\ttext\r\n", b"no LF",
+                b"one\ntwo \t"):
+        pin = git("hash-object", "-w", "-t", "commit", "--stdin", data=header + msg).strip()
+        expected = git("show", "-s", "--encoding=none", "--format=format:%s%n%b", pin)
+        assert run(op, pin, repo, stderr=b"") == expected
+    assert not run(op, "HEAD", repo, failure=b"40 lowercase")
+    assert not run(op, pin, repo, "extra", failure=b"Check")
+    assert not run("check-" + op, pin, repo, failure=b"Check")
+    print("Verified commit subjects and bodies against Git")
+
+
 def commit_tree(directory, git, run):
     work = directory / "commit-input"
     work.mkdir()
@@ -3732,6 +3750,10 @@ def additions(directory, git, run, repo, env):
         assert run("local-info", "HEAD", source) == expected_info(merge)
         assert run("local-info", "refs/tags/event", source) == expected_info(side)
         assert run("local-info-pin", annotation, source) == expected_info(side)
+        for oid in (merge, annotation):
+            expected = git("show", "-s", "--encoding=none", "--format=format:%s%n%b",
+                           oid + b"^{commit}")
+            assert run("local-message-pin", oid, source, stderr=b"") == expected
 
         for start, suffix in (
                 (merge, b"^"), (merge, b"^02"), (merge, b"^2~1"),
