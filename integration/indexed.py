@@ -167,6 +167,7 @@ def check_index(repo, env):
     commit = repo.loose(b"commit", b"tree " + oid.hex().encode() +
                         b"\nauthor A\ncommitter B\n\n")
     assert not repo.run("local-info-pin", commit.hex(), repo.path, failure=UNSUPPORTED)
+    assert not repo.run("object-pin", commit.hex(), repo.path, failure=UNSUPPORTED)
     assert not repo.run("local-tag-pin", commit.hex(), repo.path, failure=UNSUPPORTED)
     assert not repo.run("diff-pins", commit.hex(), commit.hex(), repo.path,
                         failure=UNSUPPORTED)
@@ -231,11 +232,23 @@ def check_deltas(repo, env):
     subprocess.run(["git", "verify-pack", idx], check=True, env=env, timeout=15)
     repo.check(final)
     repo.file(final)
+
+    def raw_object(oid, **kwargs):
+        return repo.run("object-pin", oid.hex(), repo.path, **kwargs)
+
+    assert raw_object(blob(final)) == b"blob 3\n456"
+    assert raw_object(blob(base)) == b"blob 160\n" + base
+    assert not raw_object(blob(b"missing"), failure=MISSING)
+    with as_link(repo.path):
+        assert not raw_object(blob(final), failure=IO)
+    with as_link(repo.path / "HEAD"):
+        assert raw_object(blob(mid)) == b"blob 3\n123"
     for row in range(3):
         pos = 1032 + 60 + (4 * row)
         idx.write_bytes(signed(change(index, pos, bytes([index[pos] ^ 1]))))
         repo.check(failure=BAD)
         repo.file(failure=BAD)
+        assert not raw_object(blob(final), failure=BAD)
     idx.unlink()
     path.unlink()
     repo.loose(b"blob", mid)
@@ -253,6 +266,7 @@ def check_deltas(repo, env):
     ):
         broken = repo.install(pack(invalid))
         repo.check(failure=BAD)
+        assert not raw_object(blob(final), failure=BAD)
         broken.unlink()
         broken.with_suffix(".idx").unlink()
 
@@ -499,7 +513,10 @@ def check_history(repo, env):
     missing = bytes([1]) * 20
     shared = b"100644 a\0" + missing
     root = repo.select(shared)
-    tree = repo.loose(b"tree", shared + b"100644 x\0" + missing)
+    tree_body = shared + b"100644 x\0" + missing
+    tree = repo.loose(b"tree", tree_body)
+    assert repo.run("object-pin", tree.hex(), repo.path) == (
+        b"tree %d\n" % len(tree_body) + tree_body)
     tip = commit(tree, root, missing)
     head = repo.path / "HEAD"
     head.write_text(tip.hex() + "\n")
@@ -538,6 +555,8 @@ def check_history(repo, env):
     body = (header + b"author " + author + b"\ncommitter " + committer +
             b"\ngpgsig first\n second\n\n" + message)
     oid = repo.loose(b"commit", body).hex()
+    assert repo.run("object-pin", oid, repo.path) == (
+        b"commit %d\n" % len(body) + body)
     assert not repo.run("local-info", "HEAD", repo.path, failure=BAD)
     assert repo.run("local-info-pin", oid, repo.path) == b"\n".join([
         b" ".join([oid.encode(), absent, absent]), author, committer, message])

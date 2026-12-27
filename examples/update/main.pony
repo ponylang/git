@@ -77,7 +77,8 @@ actor Main
       let dates = (op == "local-times") or (op == "local-times-pin")
       let reading_tag = (op == "local-tag") or (op == "local-tag-pin")
       let inspecting =
-        dates or reading_tag or (op == "local-info") or (op == "local-info-pin")
+        dates or reading_tag or (op == "object-pin") or
+        (op == "local-info") or (op == "local-info-pin")
       let history = (op == "first-parent") or (op == "first-parent-pin")
       if inspecting or exporting or history or
         (op == "indexed") or (op == "indexed-pin") or
@@ -94,7 +95,7 @@ actor Main
           match op
           | "local-tag-pin" | "local-times-pin" | "local-info-pin" | "file-pin"
           | "added-pin" | "includes-pin" | "first-parent-pin"
-          | "entries-pin" | "indexed-export-dir-pin" =>
+          | "entries-pin" | "object-pin" | "indexed-export-dir-pin" =>
             try git.ObjectId.from_hex(name)?
             else
               _invalid_id(env, op)
@@ -102,6 +103,17 @@ actor Main
             end
           else name
           end
+        if op == "object-pin" then
+          let obj = git.OpenRepository.read_object(dir, tip as git.ObjectId)
+          match \exhaustive\ obj
+          | let item: git.GitObject =>
+            let kind = _kind_name(item.kind)
+            env.out.print(kind + " " + item.body.size().string())
+            env.out.write(item.body)
+          | let err: git.GitError => _fail(env, err)
+          end
+          return
+        end
         if reading_tag then
           match \exhaustive\ git.OpenRepository.tag_info(dir, tip)
           | let info: git.TagInfo => _tag_body(env, info)
@@ -521,14 +533,16 @@ actor Main
       env.exitcode(if unchanged then 2 else 1 end)
     end
 
+  fun _kind_name(kind: git.ObjectKind): String =>
+    match \exhaustive\ kind
+    | git.CommitKind => "commit"
+    | git.TreeKind => "tree"
+    | git.BlobKind => "blob"
+    | git.TagKind => "tag"
+    end
+
   fun _tag_body(env: Env, info: git.TagInfo) =>
-    let kind =
-      match \exhaustive\ info.target_kind
-      | git.CommitKind => "commit"
-      | git.TreeKind => "tree"
-      | git.BlobKind => "blob"
-      | git.TagKind => "tag"
-      end
+    let kind = _kind_name(info.target_kind)
     let data = recover iso String end
     data.>append("object ").>append(info.target.hex).>append("\ntype ")
     data.>append(kind).>append("\ntag ").>append(info.name).>push(10)

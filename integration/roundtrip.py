@@ -1539,6 +1539,18 @@ def additions(directory, git, run, repo, env):
         return bytes(expected)
 
     def check_info(source):
+        tree = git("rev-parse", merge + b"^{tree}").strip()
+        blob = git("rev-parse", merge + b":shared/file").strip()
+        for oid in (merge, tree, blob, annotation, outer):
+            record = git("cat-file", "--batch=%(objecttype) %(objectsize)",
+                         data=oid + b"\n")
+            assert record.endswith(b"\n")
+            assert run("object-pin", oid, source) == record[:-1]
+        for cmd in ("check-object-pin", "shallow-object-pin"):
+            assert not run(cmd, blob, source, failure=b"Check")
+        assert not run("object-pin", "HEAD", source, failure=b"40 lowercase")
+        assert not run("object-pin", blob, source, "extra", failure=b"Check")
+
         for name, oid in (("event", annotation), ("outer", outer), ("tree-tag", tree_tag)):
             expected = git("cat-file", "tag", oid)
             assert run("local-tag", "refs/tags/" + name, source) == expected
@@ -1589,6 +1601,7 @@ def additions(directory, git, run, repo, env):
     git("clone", "--bare", "--no-local", "-q", ".", str(packed))
     assert any((packed / "objects/pack").glob("*.idx"))
     check_info(packed)
+    print("Verified loose and packed raw objects against git cat-file")
     check_diff(packed)
     print("Verified changes against git diff-tree for loose and packed commits")
     for count in ("0", "-1", "01", "1_0", "1001", "10000", "2x", ""):

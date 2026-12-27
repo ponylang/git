@@ -124,6 +124,18 @@ primitive _Read
     | let err: GitError => err
     end
 
+  fun read_object(objects: (_Objects | _IndexedStore), id: ObjectId)
+    : (GitObject | GitError)
+  =>
+    try
+      match \exhaustive\ _get(objects, id._raw()?)
+      | let item: _Object => GitObject._create(id, item)?
+      | let err: GitError => err
+      end
+    else
+      InvalidData
+    end
+
   fun _get(objects: (_Objects | _IndexedStore), key: String)
     : (_Object | GitError)
   =>
@@ -404,6 +416,15 @@ class val Snapshot
     | let start: ObjectId => _FirstParent(_objects, start, false, limit)
     else _FirstParent(_objects, commit, false, limit)
     end
+
+  fun read_object(id: ObjectId): (GitObject | GitError) =>
+    """
+    Read the exact object by ID without peeling tags. A missing object
+    gives MissingObject. Check that the caller can access this object.
+    The store can contain objects unrelated to this commit. This call
+    does not check reachability, file modes or paths.
+    """
+    _Read.read_object(_objects, id)
 
   fun tag_info(id: (ObjectId | None) = None): (TagInfo | None | GitError) =>
     """

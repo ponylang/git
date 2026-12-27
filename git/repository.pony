@@ -96,6 +96,18 @@ primitive OpenRepository
     if not _FirstParent.valid(limit) then return InvalidRequest end
     _Local(dir).read_log(target, limit)
 
+  fun read_object(dir: FilePath, id: ObjectId): (GitObject | GitError) =>
+    """
+    Read an object by ID from a stable, trusted SHA-1 Git directory.
+    Use the same rights and indexed read limits as for file. Skip refs
+    and return the object itself, even for an annotated tag.
+
+    Authorize the ID before reading. The object can be unreachable
+    from any ref. A missing ID gives MissingObject. A missing pack
+    delta base gives InvalidData.
+    """
+    _Local(dir).read_object(id)
+
   fun tag_info(dir: FilePath, target: (String | ObjectId))
     : (TagInfo | None | GitError)
   =>
@@ -418,6 +430,12 @@ class _Local
         else false
         end
       store.first_parent_log(tip, peel, limit)
+    | let err: GitError => err
+    end
+
+  fun ref read_object(id: ObjectId): (GitObject | GitError) =>
+    match \exhaustive\ _indexed(id)
+    | (_, let store: _IndexedStore) => store.read_object(id)
     | let err: GitError => err
     end
 
