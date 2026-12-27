@@ -138,6 +138,13 @@ actor Main
         end
         return
       end
+      match op
+      | "tree-leaves" | "tree-entries" | "tree-entry" | "tree-file"
+      | "pack-tree-leaves" | "pack-tree-entries" | "pack-tree-entry"
+      | "pack-tree-file" =>
+        _read_tree(env, op, name)?
+        return
+      end
       if op == "diff-staged" then
         if (args(1)? != op) or (args.size() != 4) then error end
         let dir = _indexed_dir(env, args(3)? where seek = name != "empty")
@@ -348,19 +355,7 @@ actor Main
           return
         end
         if listing then
-          match \exhaustive\ git.OpenRepository.leaves(dir, tip)
-          | let items: Array[git.TreeLeaf] val =>
-            let lines =
-              recover iso
-                let out = String(items.size() * 49)
-                for leaf in items.values() do
-                  _record(out, leaf.entry, leaf.path)
-                end
-                out
-              end
-            env.out.write(consume lines)
-          | let err: git.GitError => _fail(env, err)
-          end
+          _leaves(env, git.OpenRepository.leaves(dir, tip))
           return
         end
         if building then
@@ -483,13 +478,7 @@ actor Main
         | "entry" | "entry-pin" =>
           if not path.at("path=") then _invalid_path(env); return end
           let found = git.OpenRepository.lookup_entry(dir, tip, path.trim(5))
-          match \exhaustive\ found
-          | let item: git.Entry =>
-            let mode = if item.mode == "40000" then "040000" else item.mode end
-            env.out.print(mode + " " + item.id.hex)
-          | git.InvalidRequest => _invalid_path(env)
-          | let err: git.GitError => _fail(env, err)
-          end
+          _entry(env, found)
           return
         | "entries" | "entries-pin" =>
           if not path.at("dir=") then _invalid_directory(env); return end
@@ -1551,6 +1540,98 @@ actor Main
     | let err: git.GitError => _fail(env, err)
     end
 
+  fun _read_tree(env: Env, op: String, name: String) ? =>
+    let args = env.args
+    let packed = op.at("pack-")
+    let command = if packed then op.trim(5) else op end
+    let pos: USize = if packed then 3 else 4 end
+    let count = if command == "tree-leaves" then pos else pos + 1 end
+    if (args(1)? != op) or (args.size() != count) then error end
+    let id =
+      try git.ObjectId.from_hex(name)?
+      else
+        _invalid_id(env, "The tree ID")
+        return
+      end
+    let path =
+      match command
+      | "tree-leaves" => ""
+      | "tree-entries" =>
+        if not args(pos)?.at("dir=") then _invalid_directory(env); return end
+        args(pos)?.trim(4)
+      else
+        if not args(pos)?.at("path=") then _invalid_path(env); return end
+        args(pos)?.trim(5)
+      end
+    let store =
+      if packed then
+        match \exhaustive\ _pack_repository(env)
+        | let repo: git.Repository => repo
+        | let err: git.GitError => _fail(env, err); return
+        | None => return
+        end
+      else
+        _indexed_dir(env, args(3)?)
+      end
+    match command
+    | "tree-leaves" =>
+      _leaves(env,
+        match \exhaustive\ store
+        | let dir: FilePath => git.OpenRepository.tree_leaves(dir, id)
+        | let repo: git.Repository => repo.tree_leaves(id)
+        end)
+    | "tree-entries" =>
+      _entries(env,
+        match \exhaustive\ store
+        | let dir: FilePath => git.OpenRepository.tree_entries(dir, id, path)
+        | let repo: git.Repository => repo.tree_entries(id, path)
+        end)
+    | "tree-entry" =>
+      _entry(env,
+        match \exhaustive\ store
+        | let dir: FilePath =>
+          git.OpenRepository.lookup_tree_entry(dir, id, path)
+        | let repo: git.Repository => repo.lookup_tree_entry(id, path)
+        end)
+    | "tree-file" =>
+      let result =
+        match \exhaustive\ store
+        | let dir: FilePath => git.OpenRepository.tree_file(dir, id, path)
+        | let repo: git.Repository => repo.tree_file(id, path)
+        end
+      match \exhaustive\ result
+      | let bytes: String => env.out.write(bytes)
+      | git.InvalidRequest => _invalid_file(env)
+      | let err: git.GitError => _fail(env, err)
+      end
+    end
+
+  fun _leaves(env: Env, result: (Array[git.TreeLeaf] val | git.GitError)) =>
+    match \exhaustive\ result
+    | let items: Array[git.TreeLeaf] val =>
+      let lines =
+        recover iso
+          var size = items.size() * 49
+          for leaf in items.values() do size = size + leaf.path.size() end
+          let out = String(size)
+          for leaf in items.values() do
+            _record(out, leaf.entry, leaf.path)
+          end
+          out
+        end
+      env.out.write(consume lines)
+    | let err: git.GitError => _fail(env, err)
+    end
+
+  fun _entry(env: Env, result: (git.Entry | git.GitError)) =>
+    match \exhaustive\ result
+    | let item: git.Entry =>
+      let mode = if item.mode == "40000" then "040000" else item.mode end
+      env.out.print(mode + " " + item.id.hex)
+    | git.InvalidRequest => _invalid_path(env)
+    | let err: git.GitError => _fail(env, err)
+    end
+
   fun tag _record(out: String ref, item: git.Entry, path: String) =>
     if item.mode == "40000" then out.push('0') end
     out.>append(item.mode).>push(' ').>append(item.id.hex).>push(9)
@@ -1561,7 +1642,9 @@ actor Main
     | let entries: Array[git.Entry] val =>
       let lines =
         recover iso
-          let out = String(entries.size() * 49)
+          var size = entries.size() * 49
+          for item in entries.values() do size = size + item.name.size() end
+          let out = String(size)
           for item in entries.values() do
             _record(out, item, item.name)
           end

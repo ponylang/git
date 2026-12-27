@@ -370,6 +370,15 @@ primitive _Read
       InvalidData
     end
 
+  fun tree_root(objects: (_Objects | _IndexedStore), id: ObjectId)
+    : (String | GitError)
+  =>
+    let raw = try id._raw()? else return InvalidData end
+    match \exhaustive\ _get(objects, raw)
+    | let obj: _Object => if obj.kind == 2 then raw else Unsupported end
+    | let err: GitError => err
+    end
+
   fun entries(
     objects: (_Objects | _IndexedStore),
     raw: String,

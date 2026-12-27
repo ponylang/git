@@ -116,7 +116,7 @@ Use `git.OpenRepository.staged_tree(dir)` when you need the actual trees for a c
 
 Call `git.WritePack(staged.objects)` to [build a pack](#writing-a-pack-of-selected-objects) or `git.OpenRepository.from_objects(staged.objects)` to [assemble a repository](#assembling-a-repository-in-memory). The trees include names, modes and IDs. They omit file contents and submodule commits. Share them only with callers who can read the staged names and IDs.
 
-In the resulting repository, use `repo.diff_trees(None, staged.root.id)` to list the staged leaves as additions. The [comparison limits](#comparing-two-directories-by-tree-id) apply separately. A comparison counts directory entries and file entries on each visit, even for shared trees. To compare two staged results, combine their objects by ID before calling `from_objects`. It rejects duplicate IDs.
+In the resulting repository, call [`repo.tree_leaves(staged.root.id)`](#reading-a-tree-by-id) to list the staged leaves. Use the same `StagedTree` for `from_objects` and `tree_leaves`. To see the leaves as additions, use `repo.diff_trees(None, staged.root.id)`. The [comparison limits](#comparing-two-directories-by-tree-id) apply separately. A comparison counts directory entries and file entries on each visit, even for shared trees. To compare two staged results, combine their objects by ID before calling `from_objects`. It rejects duplicate IDs.
 
 On Unix, set `UPDATE` and `GIT_DIR` to absolute paths for the executable and Git directory. Run `"$UPDATE" staged-tree-pack "$GIT_DIR" >staged.pack` in a fresh private directory outside the worktree. Reject arguments starting with `-pony` or `--pony` before launch. Check the exit status and verify the pack before use. A failed write can truncate the output even at exit 0. The pack does not identify the root. A separate `staged-tree-id` command can read a changed index. Use one `StagedTree` when you need a matching ID and pack.
 
@@ -154,6 +154,36 @@ Call `snapshot.lookup_entry("VERSION")` or `git.OpenRepository.lookup_entry(dir,
 Supply a nonempty path relative to the repository root. The last component can name a file, directory, link or submodule. The lookup stops at the entry. An absent component gives `MissingPath`. A missing tree on the way gives `MissingObject`. An invalid path or traversal through a file, link or submodule gives `InvalidRequest`. The snapshot reader allows up to 100,000 entries per directory. The local reader shares that limit across the path.
 
 On Unix, run `build/release/update entry HEAD .git path=VERSION` or use `entry-pin` with a full lowercase ID. Reject arguments starting with `-pony` or `--pony` before launch. Check for exit 0 and a six-digit octal mode, one space, the full ID and a newline.
+
+#### Reading a tree by ID
+
+To inspect a directory without a commit, pass its tree ID as `root`. For example, pass a directory entry’s `id` to read paths relative to that directory. Use a `Repository` that the caller can read in full. For a stable local Git directory, use the corresponding `git.OpenRepository` method with `dir` first.
+
+| Call on a repository | Result on success |
+| --- | --- |
+| `repo.tree_entries(root)` | Immediate entries in Git order |
+| `repo.tree_entries(root, "src")` | Immediate entries of `src` |
+| `repo.tree_leaves(root)` | All files, links and submodules in path byte order |
+| `repo.lookup_tree_entry(root, "src/main.pony")` | One entry with its basename, mode and ID |
+| `repo.tree_file(root, "src/main.pony")` | Regular or executable file bytes |
+
+Call `git.OpenRepository.tree_file(dir, root, path)` directly when you need local file bytes. A separate lookup repeats the index preparation and path traversal. The [local file rules](#reading-one-local-file) for rights and indexed reads apply. These methods skip ref discovery. Packed objects can need delta bases.
+
+Each call can return a `GitError`. The reader checks the root kind before the path. A missing root gives `MissingObject`. A commit, tag or blob gives `Unsupported`. The reader checks the path before it parses tree entries. A missing component gives `MissingPath`. A missing tree on the path or a missing file body requested by `tree_file` gives `MissingObject`. A malformed tree on the path gives `InvalidData`.
+
+The [entry lookup rules](#looking-up-one-entry) apply to paths and entry limits. Only `tree_entries` accepts an empty path. It lists the root. Only `tree_file` needs the file body. It rejects directories, links and submodules with `InvalidRequest`. The [recursive listing limits](#listing-all-leaf-paths) apply to `tree_leaves`.
+
+On Unix, set `UPDATE` to the absolute path of the example and `TREE` to the full lowercase ID. Reject arguments starting with `-pony` or `--pony` before launch. Set `OUT` to the absolute path of a fresh private directory. For a [saved pack](#reading-several-objects-from-a-saved-pack), put `objects.pack` there and run the last command in that directory. To use any of the other commands on the pack, prefix its name with `pack-` and omit the Git directory.
+
+```sh
+"$UPDATE" tree-entries "$TREE" .git dir=src >"$OUT/entries"
+"$UPDATE" tree-leaves "$TREE" .git >"$OUT/leaves"
+"$UPDATE" tree-entry "$TREE" .git path=src/main.pony
+"$UPDATE" tree-file "$TREE" .git path=src/main.pony >"$OUT/file"
+(cd "$OUT" && "$UPDATE" pack-tree-leaves "$TREE" >leaves.bin)
+```
+
+Check the exit status and verify the output before use. A failed write can truncate the output even at exit 0. The listings use the [NUL-terminated format](#listing-one-local-directory). After the tab, `tree-entries` writes a basename and `tree-leaves` writes a path relative to the supplied tree. The entry command prints the mode and ID. The file command writes raw bytes.
 
 #### Building a pack index
 

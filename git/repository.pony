@@ -508,6 +508,44 @@ primitive OpenRepository
     """
     recover val _Local(dir).diff_staged(base) end
 
+  fun tree_leaves(dir: FilePath, root: ObjectId)
+    : (Array[TreeLeaf] val | GitError)
+  =>
+    """
+    List all leaves as in Repository.tree_leaves. Use the same stable
+    Git directory, rights and indexed read limits as tree_entries.
+    """
+    recover val _Local(dir).tree_leaves(root) end
+
+  fun tree_entries(dir: FilePath, root: ObjectId, path: String = "")
+    : (Array[Entry] val | GitError)
+  =>
+    """
+    List one directory as in Repository.tree_entries. Use a stable
+    Git directory with the rights and indexed read limits of file.
+    Skip ref discovery. Allow 100,000 entries across all directories
+    on the path. A pack can require additional objects as delta bases.
+    """
+    _Local(dir).tree_entries(root, path)
+
+  fun lookup_tree_entry(dir: FilePath, root: ObjectId, path: String)
+    : (Entry | GitError)
+  =>
+    """
+    Look up one entry as in Repository.lookup_tree_entry. Use the same
+    directory, rights and cumulative limits as tree_entries.
+    """
+    _Local(dir).lookup_tree_entry(root, path)
+
+  fun tree_file(dir: FilePath, root: ObjectId, path: String)
+    : (String | GitError)
+  =>
+    """
+    Read a file as in Repository.tree_file. Use the same directory,
+    rights and cumulative limits as tree_entries.
+    """
+    _Local(dir).tree_file(root, path)
+
   fun diff_trees(
     dir: FilePath,
     base: (ObjectId | None),
@@ -697,6 +735,58 @@ class val Repository
     match \exhaustive\ _target(target)
     | let id: ObjectId => _Read.includes_target(_objects, id, ancestor)
     | MissingRef => MissingRef
+    end
+
+  fun tree_leaves(root: ObjectId): (Array[TreeLeaf] val | GitError) =>
+    """
+    List all leaves as in Snapshot.leaves. Paths start at root.
+    Pass a tree ID as for tree_entries. Visit every directory.
+    A missing tree gives MissingObject. Leaf objects can be absent.
+    """
+    match \exhaustive\ _Read.tree_root(_objects, root)
+    | let raw: String => recover val _ListLeaves(_objects, raw) end
+    | let err: GitError => err
+    end
+
+  fun tree_entries(root: ObjectId, path: String = "")
+    : (Array[Entry] val | GitError)
+  =>
+    """
+    List one directory as in Snapshot.entries. Omit path for the root.
+    Supply a tree ID. A missing root gives MissingObject. A commit,
+    tag or blob gives Unsupported. Authorize access to the whole store.
+
+    Read only the trees on the path, including the selected directory.
+    Allow 100,000 entries per directory. The objects named in the
+    listing can be absent.
+    """
+    match \exhaustive\ _Read.tree_root(_objects, root)
+    | let raw: String =>
+      _Read.list_directory(_objects, raw, path, USize.max_value())
+    | let err: GitError => err
+    end
+
+  fun lookup_tree_entry(root: ObjectId, path: String): (Entry | GitError) =>
+    """
+    Look up one entry as in Snapshot.lookup_entry. Start at a tree ID
+    as for tree_entries. Supply a nonempty relative path. The entry
+    can name a missing object.
+    """
+    match \exhaustive\ _Read.tree_root(_objects, root)
+    | let raw: String =>
+      _Read.lookup_entry(_objects, raw, path, USize.max_value())
+    | let err: GitError => err
+    end
+
+  fun tree_file(root: ObjectId, path: String): (String | GitError) =>
+    """
+    Read a regular or executable file as in Snapshot.file. Start at a
+    tree ID as for tree_entries. Read the trees on the path and the
+    selected blob. A missing blob gives MissingObject.
+    """
+    match \exhaustive\ _Read.tree_root(_objects, root)
+    | let raw: String => _Read.file(_objects, raw, path, USize.max_value())
+    | let err: GitError => err
     end
 
   fun diff_trees(base: (ObjectId | None), tip: (ObjectId | None))
@@ -1107,6 +1197,32 @@ class _Local
       else
         _StagedDiff(items)(None)
       end
+    | let err: GitError => err
+    end
+
+  fun ref tree_leaves(root: ObjectId): (Array[TreeLeaf] | GitError) =>
+    match \exhaustive\ _indexed(root)
+    | (_, let store: _IndexedStore) => store.tree_leaves(root)
+    | let err: GitError => err
+    end
+
+  fun ref tree_entries(root: ObjectId, path: String)
+    : (Array[Entry] val | GitError)
+  =>
+    match \exhaustive\ _indexed(root)
+    | (_, let store: _IndexedStore) => store.tree_entries(root, path)
+    | let err: GitError => err
+    end
+
+  fun ref lookup_tree_entry(root: ObjectId, path: String): (Entry | GitError) =>
+    match \exhaustive\ _indexed(root)
+    | (_, let store: _IndexedStore) => store.lookup_tree_entry(root, path)
+    | let err: GitError => err
+    end
+
+  fun ref tree_file(root: ObjectId, path: String): (String | GitError) =>
+    match \exhaustive\ _indexed(root)
+    | (_, let store: _IndexedStore) => store.tree_file(root, path)
     | let err: GitError => err
     end
 

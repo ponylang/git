@@ -13,6 +13,8 @@ Set or clear the executable bit on a file with Put.with_executable.
 Use Remote.head_target to read the advertised name of HEAD.
 Use OpenRepository for a stable local Git directory.
 Use OpenRepository.entries to list one local directory.
+Start at a tree ID with tree_entries, tree_leaves, lookup_tree_entry or
+tree_file on Repository or OpenRepository.
 Use Snapshot.leaves or OpenRepository.leaves to list files, links and
 submodules recursively.
 Use Snapshot.lookup_entry or OpenRepository.lookup_entry for the mode
@@ -66,6 +68,7 @@ select a commit by parent number.
 Use OpenRepository.head to read HEAD without resolving symbolic refs.
 Use OpenRepository.info to inspect a local commit and find its parents.
 The OpenRepository methods read_object, peel_object, entries, leaves,
+tree_entries, tree_leaves, lookup_tree_entry, tree_file,
 lookup_entry, file, snapshot, at_id, export_directory, resolve_ancestor,
 path_history, short_id, matching_ids, info, tag_info, first_parent_log, diff,
 diff_trees, merge_bases, compare_history, commit_range, reachable_commits,

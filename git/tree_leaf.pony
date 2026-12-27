@@ -1,7 +1,7 @@
 class val TreeLeaf
   """
   A file, link or submodule in a tree. The path starts at the
-  repository root. The entry gives the basename, mode and object ID.
+  selected root. The entry gives the basename, mode and object ID.
   Both path and basename contain raw bytes.
   """
   let path: String

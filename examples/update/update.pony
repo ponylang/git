@@ -22,6 +22,8 @@ Use make-index with WriteIndex.from_paths to build an index from a
 complete list of leaves.
 Set the executable bit with Put.with_executable.
 List one local directory with OpenRepository.entries.
+Use tree_entries, tree_leaves, lookup_tree_entry and tree_file on
+Repository or OpenRepository to read a tree by ID without a commit.
 List the full history with OpenRepository.reachable_commits or
 Repository.reachable_commits for a saved pack.
 List commits in a two-dot range with OpenRepository.commit_range.
