@@ -1,6 +1,7 @@
 """
 Compare raw file bodies with DiffLines. Render hunks with DiffLines.unified.
 Compute an ID from raw bytes with ObjectId.from_body.
+Assemble a repository with OpenRepository.from_objects.
 Build a commit from a tree and ordered parents with CommitTree.
 Set a UTC offset with Signature.with_offset_minutes.
 Read the advertised name of HEAD with Remote.head_target.

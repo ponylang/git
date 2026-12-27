@@ -11,6 +11,7 @@ actor \nodoc\ Main is TestList
     test(_TestDeflateRoundtrip)
     test(_TestPack)
     test(_TestReadPackRepository)
+    test(_TestFromObjects)
     test(_TestIndexPack)
     test(_TestWritePack)
     test(_TestDiscovery)

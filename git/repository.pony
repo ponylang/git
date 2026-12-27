@@ -3,7 +3,8 @@ use "files"
 
 primitive OpenRepository
   """
-  Read a stable, trusted .git directory or bare repository into memory.
+  Read a stable, trusted .git directory or bare repository. Use
+  from_objects to assemble a repository in memory without file access.
   """
   fun apply(dir: FilePath): (Repository | GitError) =>
     """
@@ -18,6 +19,42 @@ primitive OpenRepository
     | (let names: Map[String, ObjectId] val, let store: _Objects) =>
       Repository._create(names, store)
     | let err: GitError => err
+    end
+
+  fun from_objects(objects: Array[GitObject] box)
+    : (Repository | InvalidRequest | InvalidData)
+  =>
+    """
+    Assemble a repository without refs. Accept an empty selection.
+    Return InvalidRequest for duplicate IDs or more than 100,000
+    objects. Return InvalidData for more than 128 MiB of body bytes.
+    The repository shares the immutable bodies. A slice can retain
+    a larger allocation.
+
+    This call does not parse bodies or follow links. Treat the bytes
+    as untrusted. Queries can fail if a required object is absent.
+    Share the repository and its snapshots only with callers who can
+    read every selected object.
+    """
+    _from_objects(objects, _ObjectLimits.objects(), _ObjectLimits.decoded())
+
+  fun _from_objects(objects: Array[GitObject] box, count: USize, bytes: USize)
+    : (Repository | InvalidRequest | InvalidData)
+  =>
+    if objects.size() > count then return InvalidRequest end
+    let store = recover iso Map[String, _Object](objects.size()) end
+    var remaining = bytes
+    try
+      for obj in objects.values() do
+        let item = _Object.from_git_object(obj)?
+        let before = store.size()
+        store(item.id) = item
+        if store.size() == before then return InvalidRequest end
+        remaining = remaining -? item.body.size()
+      end
+      Repository._create(recover val Map[String, ObjectId] end, consume store)
+    else
+      InvalidData
     end
 
   fun leaves(dir: FilePath, target: (String | ObjectId))
@@ -469,8 +506,9 @@ primitive OpenRepository
 
 class val Repository
   """
-  Refs and objects from a local directory, a fetch, a bundle or a pack.
-  A repository from ReadPack.repository has no refs.
+  Refs and objects from a local directory, a fetch, a bundle, a pack or
+  an explicit selection. A repository from ReadPack.repository or
+  OpenRepository.from_objects has no refs.
   A symbolic ref has the ID of its target. The local reader omits symbolic
   refs with missing targets, such as an unborn HEAD. It rejects cycles and
   chains longer than 16 links.

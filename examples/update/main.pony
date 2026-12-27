@@ -34,6 +34,18 @@ actor Main
         _from_body(env, op)?
         return
       end
+      if op == "loose-file" then
+        if (args(1)? != op) or (args.size() < 4) or (args.size() > 1027) then
+          error
+        end
+        let arg = args(3)?
+        if not arg.at("path=") or (arg.size() == 5) then
+          _invalid_path(env)
+          return
+        end
+        _loose_file(env, args(2)?, arg.trim(5))
+        return
+      end
       if op == "decode-loose" then
         _decode_loose(env)
         return
@@ -410,8 +422,7 @@ actor Main
         match \exhaustive\ contents
         | let bytes: String => env.out.write(bytes)
         | git.InvalidRequest if (op == "file") or (op == "file-pin") =>
-          env.err.print("Supply a valid path to a regular or executable file.")
-          env.exitcode(1)
+          _invalid_file(env)
         | let err: git.GitError => _fail(env, err)
         end
         return
@@ -903,6 +914,63 @@ actor Main
       end
     end
 
+  fun _loose_file(env: Env, tip: String, path: String) =>
+    let objects = Array[git.GitObject](env.args.size() - 3)
+    var encoded: USize = 67_108_864
+    var decoded: USize = 134_217_728
+    for (i, text) in env.args.pairs() do
+      if (i < 2) or (i == 3) then continue end
+      let id =
+        try git.ObjectId.from_hex(text)?
+        else
+          _invalid_id(env, "Each object ID")
+          return
+        end
+      let bytes =
+        try ReadInput(env, id.hex + ".zlib", encoded)?
+        else
+          env.err.print("Cannot read a loose object within the 64 MiB limit.")
+          env.exitcode(1)
+          return
+        end
+      encoded = encoded - bytes.size()
+      let obj =
+        try git.GitObject.from_loose(bytes)?
+        else
+          env.err.print("Cannot decode a loose object.")
+          env.exitcode(1)
+          return
+        end
+      if obj.id != id then
+        env.err.print("The loose object ID does not match the filename.")
+        env.exitcode(1)
+        return
+      end
+      if obj.body.size() > decoded then
+        env.err.print("The selected bodies exceed 128 MiB.")
+        env.exitcode(1)
+        return
+      end
+      decoded = decoded - obj.body.size()
+      objects.push(obj)
+    end
+    match \exhaustive\ git.OpenRepository.from_objects(objects)
+    | let repo: git.Repository =>
+      match \exhaustive\ repo.at_id(tip)
+      | let view: git.Snapshot =>
+        match \exhaustive\ view.file(path)
+        | let body: String => env.out.write(body)
+        | git.InvalidRequest => _invalid_file(env)
+        | let err: git.GitError => _fail(env, err)
+        end
+      | let err: git.GitError => _fail(env, err)
+      end
+    | git.InvalidRequest =>
+      env.err.print("Supply distinct object IDs.")
+      env.exitcode(1)
+    | git.InvalidData => _fail(env, git.InvalidData)
+    end
+
   fun _decode_loose(env: Env) =>
     try
       if (env.args.size() != 2) or (env.args(1)? != "decode-loose") then
@@ -1205,6 +1273,10 @@ actor Main
     env.err.print(
       label + " requires 40 lowercase hexadecimal digits. " +
       "The ID cannot be all zeros.")
+    env.exitcode(1)
+
+  fun _invalid_file(env: Env) =>
+    env.err.print("Supply a valid path to a regular or executable file.")
     env.exitcode(1)
 
   fun _invalid_path(env: Env) =>
