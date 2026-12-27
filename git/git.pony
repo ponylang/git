@@ -3,6 +3,7 @@ Compare raw file bodies with DiffLines. Render hunks with DiffLines.unified.
 Compute an ID from raw bytes with ObjectId.from_body.
 Assemble a repository with OpenRepository.from_objects.
 Build a tree from immediate entries with WriteTree.
+Build all directories from a list of leaves with WriteTree.from_paths.
 Build a commit from a tree and ordered parents with CommitTree.
 Build an annotated tag for a direct target with WriteTag.
 Set a UTC offset with Signature.with_offset_minutes.

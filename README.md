@@ -157,6 +157,20 @@ On Unix, put a single directory listing in a stable regular file named `tree.ent
 
 The command writes the raw tree body. It adds no header or newline. A failed write can truncate the input listing between records or truncate the output. After exit 0, run `"$UPDATE" hash-object tree` and compare the [object ID](#computing-an-object-id) with the expected tree ID.
 
+#### Building trees from paths
+
+Use `git.WriteTree.from_paths(leaves)` to build a complete directory hierarchy without a staging index. Supply an array of `TreeLeaf` values in any order. The writer leaves the array unchanged. It returns a [StagedTree](#building-the-staged-trees) or `InvalidRequest`. An empty array gives one empty root.
+
+Create each leaf with `git.TreeLeaf("src/main.pony", id, "100644")?`. Supply a nonzero ID and a [mode](#building-one-tree) for a file, symbolic link or submodule. The constructor checks each component as an entry name. Separate components with slashes. Use up to 64 components and 4,096 bytes per path. The writer does not check whether the objects exist or have the expected kind.
+
+You can also edit a copy of `snapshot.leaves()`. The writer rejects duplicate paths, zero IDs and paths that require the same name for a file and a directory. A leaf list omits empty directories. Rebuilding the trees can change the root ID. To preserve empty directories, build [one tree at a time](#building-one-tree).
+
+Allow 100,000 leaves, 16 MiB of full leaf paths and 100,000 directories including the root. Count repeated directories before the writer combines identical trees. The [leaf reader](#listing-all-leaf-paths) counts directory entries and their paths as well. A pack can hold 100,000 objects in total. Count any commits and blobs that you add to the trees.
+
+On Unix, set `UPDATE` and `GIT_DIR` to absolute paths for the executable and Git directory. Run `"$UPDATE" leaves HEAD "$GIT_DIR" >tree.paths` in a fresh private directory outside the worktree. Each record contains a six-digit mode, a space, a full lowercase ID, a tab, the raw path and a NUL byte. Omit object kinds and stage numbers. Limit the file to 24 MiB.
+
+Require exit 0 and check that the listing is complete before you run `"$UPDATE" make-trees >trees.pack`. A truncated listing can produce a valid pack. Check the exit status and verify the pack before use. Keep both files private. The pack contains only the distinct trees. It has no root marker. Use the library to get the root ID with the trees.
+
 #### Listing one local directory
 
 Call `git.OpenRepository.entries(dir, "HEAD", "docs")` to list the immediate children of `docs`. Omit the path to list the root. The [local file rules](#reading-one-local-file) apply to targets, permissions, path syntax and indexed reads. The limit of 100,000 entries includes the selected listing and all its ancestor listings.

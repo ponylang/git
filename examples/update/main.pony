@@ -59,6 +59,11 @@ actor Main
         _make_tag(env)
         return
       end
+      if op == "make-trees" then
+        if (args(1)? != op) or (args.size() != 2) then error end
+        _make_trees(env)
+        return
+      end
       if op == "make-tree" then
         if (args(1)? != op) or (args.size() != 2) then error end
         _make_tree(env)
@@ -1246,6 +1251,44 @@ actor Main
       end
     end
 
+  fun _tree_record(data: String, pos: USize)
+    : (String, git.ObjectId, String, USize) ?
+  =>
+    if (data(pos + 6)? != ' ') or (data(pos + 47)? != 9) then error end
+    let field = data.trim(pos, pos + 6)
+    let mode: String = if field == "040000" then "40000" else field end
+    let id = git.ObjectId.from_hex(data.trim(pos + 7, pos + 47))?
+    let stop = data.find("\x00", (pos + 48).isize())?.usize()
+    (mode, id, data.trim(pos + 48, stop), stop + 1)
+
+  fun _make_trees(env: Env) =>
+    let data =
+      try ReadInput(env, "tree.paths", 25_165_824)?
+      else
+        env.err.print("Cannot read tree.paths. The limit is 24 MiB.")
+        env.exitcode(1)
+        return
+      end
+    let leaves = Array[git.TreeLeaf]
+    var pos: USize = 0
+    try
+      while pos < data.size() do
+        if leaves.size() >= 100_000 then
+          env.err.print("Supply at most 100,000 leaves.")
+          env.exitcode(1)
+          return
+        end
+        (let mode, let id, let path, let after) = _tree_record(data, pos)?
+        leaves.push(git.TreeLeaf(path, id, mode)?)
+        pos = after
+      end
+      let trees = git.WriteTree.from_paths(leaves) as git.StagedTree
+      _write_pack(env, trees.objects)
+    else
+      env.err.print("Invalid tree paths. Check paths, modes, IDs and limits.")
+      env.exitcode(1)
+    end
+
   fun _make_tree(env: Env) =>
     let data =
       try ReadInput(env, "tree.entries", 67_108_864)?
@@ -1263,13 +1306,9 @@ actor Main
           env.exitcode(1)
           return
         end
-        if (data(pos + 6)? != ' ') or (data(pos + 47)? != 9) then error end
-        let field = data.trim(pos, pos + 6)
-        let mode: String = if field == "040000" then "40000" else field end
-        let id = git.ObjectId.from_hex(data.trim(pos + 7, pos + 47))?
-        let stop = data.find("\x00", (pos + 48).isize())?.usize()
-        entries.push(git.Entry(data.trim(pos + 48, stop), id, mode)?)
-        pos = stop + 1
+        (let mode, let id, let name, let after) = _tree_record(data, pos)?
+        entries.push(git.Entry(name, id, mode)?)
+        pos = after
       end
       env.out.write((git.WriteTree(entries) as git.GitObject).body)
     else
