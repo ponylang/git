@@ -631,6 +631,26 @@ The result is a binary `String` or `InvalidData`. Equal inputs within the limits
 
 Run `update diff-hunks` with the same `before` and `after` files. Redirect the output to a file. It can include secrets, terminal control codes and other raw bytes. Check the exit status and use the library when you need complete output.
 
+#### Merging file contents
+
+Use `git.MergeLines` for two edits of the same file. Supply the original body as `base`. Put the edited bodies in either order. The file must exist in all three revisions. Handle deletion, creation and mode changes separately. An empty file is a valid input. This example writes raw bytes. Redirect standard output to a new file in a private directory.
+
+```pony
+match \exhaustive\ git.MergeLines(where base = original, left = draft, right = latest)
+| let body: String => env.out.write(body)
+| git.LineConflict => env.err.print("Review the conflicting edits.")
+| git.InvalidData => env.err.print("Line merge exceeded a limit.")
+end
+```
+
+The merge [compares lines](#comparing-lines) on each side against the base. It applies identical replacements of the same base range once. This includes identical insertions in the same gap. Different edits from opposite sides need at least one unchanged base line between them. Adjacent changes conflict. So does an insertion at either end of a range that the other side replaces or deletes.
+
+A successful result contains the exact merged bytes. The merge adds no line endings or conflict markers. A conflict gives `LineConflict` without a partial file. Review the result before committing it. Repeated lines can align in several ways. The merge uses the alignment from `DiffLines`, which can differ from Git’s. If both sides move a line to different places, the result can contain two copies. The call does not update a branch or change how `Snapshot.replay` handles conflicts.
+
+Each comparison has its own [limits](#comparing-lines). Exceeding a limit gives `InvalidData` even when two inputs are identical. The result can retain an input. Its size and line count cannot exceed the sums for the two sides. A result can be too large to use as input to another merge. Allow memory for both comparisons, the line indexes and the output in one actor behavior.
+
+On Unix, set `UPDATE` to the absolute path of the example executable. In a private directory, save three stable files named `base`, `left` and `right`. Run the [update example](examples/update/) with `"$UPDATE" merge-lines >merged`. Use a new output file. Redirecting to an input file truncates it before the command starts. Exit 0 gives the merged bytes on standard output. Exit 2 means a conflict. Exit 1 means a usage error, read failure or comparison limit. The output can include secrets and terminal control codes. Keep it out of logs. A failed write can truncate output even at exit 0. Use the library when you need the complete file.
+
 #### Finding merge bases
 
 Use `git.MergeBases(left, right)` for two snapshots or `git.OpenRepository.merge_bases(dir, left_id, right_id)` for two local IDs. The local reader uses the same [directory rights and indexed read limits](#reading-one-local-snapshot) as `OpenRepository.diff`. It skips ref discovery and peels annotated tags.

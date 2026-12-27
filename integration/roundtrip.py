@@ -321,6 +321,7 @@ def exercise(directory, program):
     git("init", "-q", "--bare", "--object-format=sha1", "--initial-branch=main")
     commit_tree(directory, git, run)
     line_changes(directory, run, env)
+    merge_lines(directory, run, env)
     repo = directory / "repo"
     repo.mkdir()
     git("init", "-q", "--initial-branch=main", "--object-format=sha1")
@@ -1797,6 +1798,54 @@ def make_tag(directory, git, run):
         failure = invalid if size <= limit else unreadable
         assert not run(*args, cwd=work, failure=failure, timeout=60)
     print("Verified annotated tag construction against Git")
+
+
+def merge_lines(directory, run, env):
+    work = directory / "merge"
+    work.mkdir()
+    paths = [work / name for name in ("base", "left", "right")]
+    for args in (("merge-lines", "extra"), ("check-merge-lines",), ("shallow-merge-lines",)):
+        assert not run(*args, cwd=work, failure=b"Use merge-lines with no arguments.")
+
+    def write(base, left, right):
+        for path, data in zip(paths, (base, left, right)):
+            path.write_bytes(data)
+
+    def compare(base, left, right, conflict=False):
+        write(base, left, right)
+        result = subprocess.run(
+            ["git", "merge-file", "-p", "left", "base", "right"],
+            env=env, cwd=work, capture_output=True, timeout=15)
+        assert result.returncode == int(conflict), result
+        if conflict:
+            assert not run("merge-lines", cwd=work, status=2,
+                           stderr=b"The line changes conflict.\n")
+        else:
+            assert run("merge-lines", cwd=work, stderr=b"") == result.stdout
+
+    compare(b"original\n", b"", b"")
+    compare(b"", b"new", b"")
+    compare(b"a\nb\nc\n", b"x\nb\nc\n", b"a\nb\ny")
+    compare(b"a\nb\nc\n", b"b\nc\n", b"a\nb\nc\nmore\n")
+    compare(b"base\n", b"private\n", b"other\n", conflict=True)
+    compare(b"a\nb\nc\n", b"x\nb\nprivate\n", b"a\nb\nother\n", conflict=True)
+    compare(b"a\nb\n", b"x\nb\n", b"a\ny\n", conflict=True)
+    compare(b"a\n", b"x\na\n", b"y\na\n", conflict=True)
+    middle = b"<<<<<<< left\n\x00\xff\r\n"
+    write(b"a\n" + middle + b"b\n", b"x\n" + middle + b"b\n", b"a\n" + middle + b"y")
+    assert run("merge-lines", cwd=work, stderr=b"") == b"x\n" + middle + b"y"
+
+    unreadable = b"Cannot read base, left or right. The limit is 16 MiB each.\n"
+    for path in paths:
+        path.unlink()
+        assert not run("merge-lines", cwd=work, status=1, stderr=unreadable)
+        with path.open("wb") as stream:
+            stream.truncate(16_777_217)
+        assert not run("merge-lines", cwd=work, status=1, stderr=unreadable)
+        path.write_bytes(b"")
+    write(b"a\n", b"a\n", b"b\n" * 2050)
+    assert not run("merge-lines", cwd=work, status=1, stderr=b"Line merge exceeded a limit.\n")
+    print("Verified three-way line merges against git merge-file")
 
 
 def line_changes(directory, run, env):

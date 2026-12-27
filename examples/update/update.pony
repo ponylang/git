@@ -1,5 +1,6 @@
 """
 Compare raw file bodies with DiffLines. Render hunks with DiffLines.unified.
+Use merge-lines to combine changes in left and right relative to base.
 Compute an ID from raw bytes with ObjectId.from_body.
 Assemble a repository with OpenRepository.from_objects.
 Build a commit from a tree and ordered parents with CommitTree.

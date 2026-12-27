@@ -50,6 +50,15 @@ actor Main
         _decode_loose(env)
         return
       end
+      if op == "merge-lines" then
+        if (args(1)? != op) or (args.size() != 2) then
+          env.err.print("Use merge-lines with no arguments.")
+          env.exitcode(1)
+          return
+        end
+        _merge_lines(env)
+        return
+      end
       if (op == "diff-lines") or (op == "diff-hunks") then
         _diff_lines(env, op)
         return
@@ -1102,6 +1111,25 @@ actor Main
       _object_body(env, git.GitObject.from_loose(data)?)
     else
       env.err.print("Cannot decode object.zlib. The input limit is 64 MiB.")
+      env.exitcode(1)
+    end
+
+  fun _merge_lines(env: Env) =>
+    try
+      let base = ReadInput(env, "base", 16_777_216)?
+      let left = ReadInput(env, "left", 16_777_216)?
+      let right = ReadInput(env, "right", 16_777_216)?
+      match \exhaustive\ git.MergeLines(base, left, right)
+      | let body: String => env.out.write(body)
+      | git.LineConflict =>
+        env.err.print(git.LineConflict.string())
+        env.exitcode(2)
+      | git.InvalidData =>
+        env.err.print("Line merge exceeded a limit.")
+        env.exitcode(1)
+      end
+    else
+      env.err.print("Cannot read base, left or right. The limit is 16 MiB each.")
       env.exitcode(1)
     end
 
