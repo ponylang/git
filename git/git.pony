@@ -1,6 +1,8 @@
 """
 Compare raw file bodies with DiffLines. Render hunks with DiffLines.unified.
 Compute an ID from raw bytes with ObjectId.from_body.
+Use GitObject.from_body for a kind and raw body. Decode a loose object
+with GitObject.from_loose and encode one with GitObject.loose_bytes.
 Set or clear the executable bit on a file with Put.with_executable.
 Use Remote.head_target to read the advertised name of HEAD.
 Use OpenRepository for a stable local Git directory.

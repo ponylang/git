@@ -16,8 +16,12 @@ actor Main
         _index_pack(env)
         return
       end
-      if op == "hash-object" then
-        _hash_object(env)?
+      if (op == "hash-object") or (op == "encode-loose") then
+        _from_body(env, op)?
+        return
+      end
+      if op == "decode-loose" then
+        _decode_loose(env)
         return
       end
       if (op == "diff-lines") or (op == "diff-hunks") then
@@ -730,11 +734,11 @@ actor Main
       env.exitcode(1)
     end
 
-  fun _hash_object(env: Env) ? =>
+  fun _from_body(env: Env, op: String) ? =>
     let kind: git.ObjectKind =
       try
         let args = env.args
-        if (args(1)? != "hash-object") or (args.size() != 3) then error end
+        if (args(1)? != op) or (args.size() != 3) then error end
         match args(2)?
         | "commit" => git.CommitKind
         | "tree" => git.TreeKind
@@ -743,7 +747,7 @@ actor Main
         else error
         end
       else
-        env.err.print("Run hash-object with blob, tree, commit or tag.")
+        env.err.print("Run " + op + " with blob, tree, commit or tag.")
         env.exitcode(1)
         return
       end
@@ -754,7 +758,30 @@ actor Main
         env.exitcode(1)
         return
       end
-    env.out.print(git.ObjectId.from_body(kind, body)?.hex)
+    if op == "hash-object" then
+      env.out.print(git.ObjectId.from_body(kind, body)?.hex)
+    else
+      match \exhaustive\ git.GitObject.from_body(kind, body)?.loose_bytes()
+      | let bytes: String => env.out.write(bytes)
+      | git.InvalidData =>
+        env.err.print("The compressed object exceeds 64 MiB.")
+        env.exitcode(1)
+      end
+    end
+
+  fun _decode_loose(env: Env) =>
+    try
+      if (env.args.size() != 2) or (env.args(1)? != "decode-loose") then
+        env.err.print("Run decode-loose with no arguments.")
+        env.exitcode(1)
+        return
+      end
+      let data = ReadInput(env, "object.zlib", 67_108_864)?
+      _object_body(env, git.GitObject.from_loose(data)?)
+    else
+      env.err.print("Cannot decode object.zlib. The input limit is 64 MiB.")
+      env.exitcode(1)
+    end
 
   fun _diff_lines(env: Env, op: String) =>
     try

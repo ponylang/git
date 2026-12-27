@@ -205,6 +205,16 @@ You can also pass `git.CommitKind`, `git.TreeKind` or `git.TagKind`. For a [GitO
 
 To try it, put the body in a stable file named `object.body` in a private directory. Run the [update example](examples/update/) there with `hash-object blob`. Use `commit`, `tree` or `tag` for other kinds. The example accepts up to 64 MiB and prints the full ID with a newline. Check for exit 0 and a complete ID before using the output.
 
+#### Converting loose objects
+
+Use `git.GitObject.from_body(kind, body)?` to inspect raw bytes without a repository. Supply the body without a Git header. Call `item.loose_bytes()` to get the compressed bytes for a loose object or `InvalidData` if the object exceeds a limit.
+
+Use `git.GitObject.from_loose(bytes)?` to read one compressed object. The constructor checks the stream and header and computes the ID. Compare `item.id` with the ID you expect. Neither constructor checks the structure of the body. Use [parse](#parsing-one-object) for that.
+
+Both conversions between a GitObject and compressed bytes allow 64 MiB of compressed data and 128 MiB of uncompressed data including the header. The decoder accepts at most 200,000 DEFLATE blocks. Two encoders can produce different bytes for the same object.
+
+On Unix, run `"$UPDATE" encode-loose blob >object.zlib` with the [same inputs as hash-object](#computing-an-object-id). Run `"$UPDATE" decode-loose >object.bin` to read `object.zlib`. The [object-pin output format and precautions](#reading-an-object-by-id) apply.
+
 #### Reading an object by ID
 
 Use `git.OpenRepository.read_object(dir, id)` for a local object. In memory, use `Repository.read_object(id)` or `Snapshot.read_object(id)`. For example, a bundle can contain a blob and a tag ref that names it, with no commit to open. Supply an `ObjectId`. For example, pass the ID of a regular file from `snapshot.entries()` to read its blob. Check for `BlobKind` before using the body as file contents. The result is a `GitObject` or a `GitError`.
