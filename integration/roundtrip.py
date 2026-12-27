@@ -254,6 +254,12 @@ def exercise(directory, program):
     git("init", "-q", "--bare", "--object-format=sha1", "--initial-branch=main")
     archive_pack(directory, git, run)
 
+    repo = directory / "tags.git"
+    repo.mkdir()
+    git("init", "-q", "--bare", "--object-format=sha1", "--initial-branch=main")
+    make_tag(directory, git, run)
+
+
     repo = directory / "commits.git"
     repo.mkdir()
     git("init", "-q", "--bare", "--object-format=sha1", "--initial-branch=main")
@@ -1406,6 +1412,61 @@ def commit_tree(directory, git, run):
         stream.write(b"x" * len(header))
     assert not run(command, tree, cwd=work, failure=unreadable)
     print("Verified commit construction against Git")
+
+
+def make_tag(directory, git, run):
+    work = directory / "tag-input"
+    work.mkdir()
+    path = work / "tag.message"
+    blob = git("hash-object", "-w", "--stdin", data=b"value").strip()
+    tree = git("mktree").strip()
+    commit = git("commit-tree", tree, data=b"base").strip()
+    command = "make-tag"
+    full = "refs/tags/test"
+    args = (command, "blob", blob, full)
+    unreadable = b"Cannot read tag.message"
+    invalid = b"Invalid tag"
+    assert not run(*args, cwd=work, failure=unreadable)
+
+    def compare(kind, target, name, msg):
+        git("-c", "advice.nestedTag=false", "tag", "-a", "--cleanup=verbatim",
+            "-F", "-", name, target, data=msg)
+        ref = "refs/tags/" + name
+        oid = git("rev-parse", ref).strip()
+        path.write_bytes(msg)
+        actual = run(command, kind, target, ref, cwd=work)
+        assert actual == git("cat-file", "tag", oid)
+        assert oid == git("hash-object", "-t", "tag", "--stdin", data=actual).strip()
+        return oid
+
+    inner = compare("blob", blob, "objects/v1", b"hello\x00\xff")
+    compare("tag", inner, "v2", b"")
+    compare("tree", tree, "refs/tags/v3", b"tree\n\n")
+    compare("commit", commit, "v4", b"commit")
+    for bad in (args[:-1], (*args, "x"), ("check-" + command, *args[1:]),
+                ("shallow-" + command, *args[1:])):
+        assert not run(*bad, cwd=work, failure=b"Check the operation")
+    for bad in (b"0" * 40, b"A" * 40, blob[:-1], blob + b"1"):
+        assert not run(command, "blob", bad, full, cwd=work, failure=b"40 lowercase")
+    assert not run(command, "unknown", blob, full, cwd=work, failure=b"target kind")
+    for bad in ("test", "refs/heads/test", "refs/tags/a.lock"):
+        assert not run(command, "blob", blob, bad, cwd=work, failure=invalid)
+
+    header = (b"object " + blob + b"\ntype blob\ntag test\n"
+              b"tagger CI Bot <ci@example.org> 1700000000 +0000\n\n")
+    limit = 67_108_864
+    with path.open("wb") as stream:
+        stream.truncate(limit - len(header))
+    result = run(*args, cwd=work, timeout=90)
+    assert len(result) == limit and result.startswith(header)
+    assert result.count(b"\0", len(header)) == limit - len(header)
+    del result
+    for size in (limit - len(header) + 1, limit, limit + 1):
+        with path.open("ab") as stream:
+            stream.truncate(size)
+        failure = invalid if size <= limit else unreadable
+        assert not run(*args, cwd=work, failure=failure, timeout=60)
+    print("Verified annotated tag construction against Git")
 
 
 def line_changes(directory, run, env):

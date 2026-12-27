@@ -23,6 +23,7 @@ Follow annotated tags with OpenRepository.peel_object.
 Compare staged changes with OpenRepository.diff_staged.
 Write selected objects to a new pack with WritePack.
 Build one tree with WriteTree.
+Build an annotated tag with WriteTag.
 List saved object IDs with Repository.object_ids.
 Read an object from a saved pack with ReadPack.repository.
 Read a bundled object with Repository.read_object.

@@ -366,6 +366,16 @@ The walk reads one extra parent when available to compare the last commit. The 5
 
 Run the [update example](examples/update/) with `path-history HEAD .git 100 bundle.json` or `path-history-pin ID .git 100 bundle.json`. Reject arguments starting with `-pony` or `--pony` before launch. Require exit 0. Each matching ID occupies one line. A final `next=ID` line gives the continuation when available. A failed write can truncate the output even at exit 0. Use the library when you need a complete page.
 
+#### Building an annotated tag
+
+Use `git.WriteTag(obj.id, obj.kind, "refs/tags/releases/v1", tagger, message)` to build a tag without creating a ref. Supply a `git.Signature` for the tagger. If you have only the direct target ID and kind, you can supply them without reading the object. Check that the target exists and matches the kind. For a nested tag, use the ID of the inner tag and `git.TagKind`.
+
+Use a full tag ref. The writer removes one `refs/tags/` prefix for the internal name. It uses the library's ref rules. For example, it accepts `refs/tags/-release` even though Git's `tag` command rejects the short name `-release`. The result is a [GitObject](#reading-an-object-by-id) of kind `TagKind`. The writer returns `InvalidRequest` for a zero target ID, an invalid tag ref, a ref over 1,024 bytes or a tag body over 64 MiB. Handle `InvalidData` separately if the [loose encoding](#converting-loose-objects) or [pack](#writing-a-pack-of-selected-objects) exceeds its limits.
+
+The standalone writer keeps every message byte. It accepts empty messages and NUL bytes. [Snapshot.annotate](#publishing-a-version-tag) rejects both. A [TagInfo](#inspecting-an-annotated-tag) message can contain a signature. Changing the headers can invalidate it. Keep the original object for an exact copy.
+
+On Unix, save the message in a stable regular file named `tag.message` in a fresh private directory. Run `"$UPDATE" make-tag KIND ID REF >object.body`. Before launch, check that the kind is `blob`, `tree`, `commit` or `tag`, the ID has 40 lowercase hexadecimal digits and the ref is a full tag ref. The Pony runtime can remove options such as `--ponymaxthreads` before `Main` reads the arguments. The example uses `CI Bot <ci@example.org> 1700000000 +0000` as the tagger. Require exit 0. A failed write can still truncate the body. Verify the direct target, kind, internal name, tagger, blank line and message bytes before running `"$UPDATE" hash-object tag`.
+
 #### Inspecting an annotated tag
 
 Use `git.OpenRepository.tag_info(dir, target)` to inspect a tag. A `String` always selects a ref. Pass `HEAD` or a full ref name. For a direct ID, pass an `ObjectId` such as `git.ObjectId.from_hex(hex)?`. `OpenRepository.tag_info` uses the same [directory rights and indexed read limits](#reading-one-local-snapshot) as `OpenRepository.info`. In memory, use `snapshot.tag_info()` for the direct tip or `snapshot.tag_info(id)` for another object in its store.

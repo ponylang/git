@@ -843,14 +843,14 @@ class val Snapshot
     if not _Names.tag_name(ref_name) or not _Commit.valid(message) then
       return InvalidRequest
     end
-    try
-      let header: String =
-        "object " + commit.hex + "\ntype commit\ntag " + ref_name.trim(10) +
-        "\ntagger " + tagger._format() + "\n"
-      if (header.size() + message.size()) > _Commit.limit() then
+    let body =
+      try
+        WriteTag._body(
+          commit, CommitKind, ref_name, tagger, message, _Commit.limit())?
+      else
         return InvalidRequest
       end
-      let body: String = header + message
+    try
       let obj = _Object(4, body)?
       let pack = _WritePack(recover val [obj] end)?
       (ObjectId._create(obj.id), pack)

@@ -42,6 +42,11 @@ actor Main
         _diff_lines(env, op)
         return
       end
+      if op == "make-tag" then
+        if (args(1)? != op) or (args.size() != 5) then error end
+        _make_tag(env)
+        return
+      end
       if op == "make-tree" then
         if (args(1)? != op) or (args.size() != 2) then error end
         _make_tree(env)
@@ -818,18 +823,52 @@ actor Main
       env.exitcode(1)
     end
 
+  fun _object_kind(text: String): git.ObjectKind ? =>
+    match text
+    | "commit" => git.CommitKind
+    | "tree" => git.TreeKind
+    | "blob" => git.BlobKind
+    | "tag" => git.TagKind
+    else error
+    end
+
+  fun _make_tag(env: Env) =>
+    let kind =
+      try _object_kind(env.args(2)?)?
+      else
+        env.err.print("Use blob, tree, commit or tag for the target kind.")
+        env.exitcode(1)
+        return
+      end
+    let id =
+      try git.ObjectId.from_hex(env.args(3)?)?
+      else
+        _invalid_id(env, "The target ID")
+        return
+      end
+    let message =
+      try ReadInput(env, "tag.message", 67_108_864)?
+      else
+        env.err.print("Cannot read tag.message. The limit is 64 MiB.")
+        env.exitcode(1)
+        return
+      end
+    try
+      let who = git.Signature("CI Bot", "ci@example.org", 1700000000)?
+      let obj =
+        git.WriteTag(id, kind, env.args(4)?, who, message) as git.GitObject
+      env.out.write(obj.body)
+    else
+      env.err.print("Invalid tag. Check the full tag ref and body size.")
+      env.exitcode(1)
+    end
+
   fun _from_body(env: Env, op: String) ? =>
     let kind: git.ObjectKind =
       try
         let args = env.args
         if (args(1)? != op) or (args.size() != 3) then error end
-        match args(2)?
-        | "commit" => git.CommitKind
-        | "tree" => git.TreeKind
-        | "blob" => git.BlobKind
-        | "tag" => git.TagKind
-        else error
-        end
+        _object_kind(args(2)?)?
       else
         env.err.print("Run " + op + " with blob, tree, commit or tag.")
         env.exitcode(1)
