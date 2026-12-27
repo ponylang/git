@@ -116,13 +116,7 @@ actor Main
           end
         if op == "object-pin" then
           let obj = git.OpenRepository.read_object(dir, tip as git.ObjectId)
-          match \exhaustive\ obj
-          | let item: git.GitObject =>
-            let kind = _kind_name(item.kind)
-            env.out.print(kind + " " + item.body.size().string())
-            env.out.write(item.body)
-          | let err: git.GitError => _fail(env, err)
-          end
+          _object_body(env, obj)
           return
         end
         if reading_tag then
@@ -544,6 +538,15 @@ actor Main
       env.exitcode(if unchanged then 2 else 1 end)
     end
 
+  fun _object_body(env: Env, obj: (git.GitObject | git.GitError)) =>
+    match \exhaustive\ obj
+    | let item: git.GitObject =>
+      let kind = _kind_name(item.kind)
+      env.out.print(kind + " " + item.body.size().string())
+      env.out.write(item.body)
+    | let err: git.GitError => _fail(env, err)
+    end
+
   fun _kind_name(kind: git.ObjectKind): String =>
     match \exhaustive\ kind
     | git.CommitKind => "commit"
@@ -641,12 +644,26 @@ actor Main
     end
 
   fun _open_bundle(env: Env, op: String, name: String) ? =>
+    let id =
+      if op == "bundle-object" then
+        if (env.args.size() != 3) or (env.args(1)? != op) then error end
+        try git.ObjectId.from_hex(name)?
+        else
+          _invalid_id(env, "The object ID")
+          return
+        end
+      end
     let data = ReadInput.bundle(env)?
     let saved =
       match \exhaustive\ git.ReadBundle(data)
       | let repo: git.Repository => repo
       | let err: git.GitError => _fail(env, err); return
       end
+    match id
+    | let pin: git.ObjectId =>
+      _object_body(env, saved.read_object(pin))
+      return
+    end
     let result =
       match op
       | "bundle-id" | "bundle-export" | "bundle-export-dir" | "bundle-added" =>

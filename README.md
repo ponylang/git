@@ -127,7 +127,7 @@ Use a full lowercase object ID for `PIN`. Reject arguments starting with `-pony`
 
 #### Reading an object by ID
 
-Use `git.OpenRepository.read_object(dir, id)` for a local object or `snapshot.read_object(id)` for an object in memory. In memory, you need an existing snapshot. Supply an `ObjectId`. For example, pass the ID of a regular file from `snapshot.entries()` to read its blob. Check for `BlobKind` before using the body as file contents. The result is a `GitObject` or a `GitError`.
+Use `git.OpenRepository.read_object(dir, id)` for a local object. In memory, use `Repository.read_object(id)` or `Snapshot.read_object(id)`. For example, a bundle can contain a blob and a tag ref that names it, with no commit to open. Supply an `ObjectId`. For example, pass the ID of a regular file from `snapshot.entries()` to read its blob. Check for `BlobKind` before using the body as file contents. The result is a `GitObject` or a `GitError`.
 
 Authorize the ID before reading. A local object can be unreachable from any ref. A snapshot can share its store with unrelated commits. The reader does not check paths, file modes or reachability. Use `Snapshot.file` to read a regular or executable file by path.
 
@@ -136,6 +136,8 @@ The `id` field identifies the object. The `kind` field is `CommitKind`, `TreeKin
 The [local snapshot rules](#reading-one-local-snapshot) apply to directory rights and indexed reads. This call skips refs. An object absent from the selected store gives `MissingObject`. A missing delta base inside a pack gives `InvalidData`. A snapshot can omit objects that the reader used only to decode pack deltas.
 
 On Unix, set `UPDATE` and `GIT_DIR` to the absolute paths of the executable and the Git directory. In a fresh private directory outside the worktree, run `"$UPDATE" object-pin "$ID" "$GIT_DIR" >object.bin` with a full lowercase ID. Reject arguments starting with `-pony` or `--pony` before launch. Keep the output out of CI logs. The example writes the type, one space, the decimal body size, a newline and the body. It adds no final newline. Check the exit status and byte count. A failed write can truncate the output even at exit 0.
+
+For a saved bundle, put `repo.bundle` in the private directory. Run `"$UPDATE" bundle-object "$ID" >object.bin` with the same precautions and output format. The ID can name any object in the bundle.
 
 #### Inspecting a commit
 
@@ -391,7 +393,7 @@ Use `Server.fetch_bundle` to get the same refs as `fetch_all` and the bytes of a
 2. Open a new file in a private directory and call `file.writev(bundle.chunks)`. Dispose of the file and check both the write result and `file.errno()`. Keep older bundles while you use their pins. A branch rewrite or tag deletion can remove a commit from later fetches.
 3. To reopen the file, check its size before reading it. Allow at most 72 MiB. Pass the bytes to `ReadBundle` once. Use `repository.at_id(pin)` to read files or export the pinned commit without a network connection. Verify that you can read the required files or export the intended directory or snapshot before you publish the pin.
 
-To use the update example with a saved bundle, run `bundle-info`, `bundle-read`, `bundle-id`, [`bundle-added`](#finding-paths-added-by-a-commit), `bundle-export` or [`bundle-export-dir`](#exporting-one-directory) in the directory with `repo.bundle`. For a saved single ref, `export` grants the required file permissions and `limited-export` shows what happens without `FileChmod`.
+To use the update example with a saved bundle, run `bundle-info`, `bundle-read`, `bundle-id`, [`bundle-object`](#reading-an-object-by-id), [`bundle-added`](#finding-paths-added-by-a-commit), `bundle-export` or [`bundle-export-dir`](#exporting-one-directory) in the directory with `repo.bundle`. For a saved single ref, `export` grants the required file permissions and `limited-export` shows what happens without `FileChmod`.
 
 The pack checksum excludes the refs. Keep pins in a trusted location. The reader accepts a header of up to 8 MiB with up to 100,000 names of at most 1,024 bytes each. It accepts HEAD and full names under `refs/`. It checks the pack and each named tip. A later file or history lookup can still return `MissingObject`. Version 3 bundles and bundles with prerequisites return `Unsupported`. The writer rejects servers that advertise shallow boundaries.
 
