@@ -396,6 +396,22 @@ class val Remote
     if not _Names.tag_name(name) then return InvalidRequest end
     try TagRef._create(name, refs(name)?) else MissingRef end
 
+  fun delete_branch(name: String, expected: ObjectId): (Update | GitError) =>
+    """
+    Propose deletion of an ordinary branch at the expected direct ID.
+    Supply a full refs/heads/ name. A missing branch gives MissingRef.
+    A different ID gives StaleRef. This does not check for unmerged work
+    or detect a branch that moved back to the same ID.
+
+    Use a trusted server that protects important branches. Keep the branch
+    nonsymbolic and the original object available through the push. Git
+    can otherwise delete a different ref or a replacement branch.
+    """
+    if not _Names.branch_name(name) then return InvalidRequest end
+    let observed = try refs(name)? else return MissingRef end
+    if observed != expected then return StaleRef end
+    Update._create(name.clone(), expected, None, "")
+
   fun delete_tag(name: String): (Update | GitError) =>
     """
     Propose deletion of the advertised tag at its original object ID.
@@ -405,7 +421,7 @@ class val Remote
     Otherwise Git can delete a replacement tag and report success.
     """
     match \exhaustive\ tag_ref(name)
-    | let seen: TagRef => Update._create(name, seen.id, None, "")
+    | let seen: TagRef => Update._create(name.clone(), seen.id, None, "")
     | let err: GitError => err
     end
 

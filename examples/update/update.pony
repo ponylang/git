@@ -1,5 +1,6 @@
 """
 Find commits that change a path with OpenRepository.path_history.
+Prepare a temporary branch deletion with Remote.delete_branch.
 Follow merge parents with OpenRepository.resolve_ancestor.
 Build staging index bytes with OpenRepository.index_bytes.
 Set the executable bit with Put.with_executable.

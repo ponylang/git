@@ -137,7 +137,7 @@ def exercise(directory, program):
     def push(*args, race=False):
         advertise("receive-pack", "receive.refs")
         request = run(*args)
-        if args[0] in ("delete", "delete-if"):
+        if args[0] in ("delete", "delete-if", "delete-branch-if"):
             assert request.endswith(b"0000")
             assert request[4:44] == git("rev-parse", args[1]).strip()
         elif args[0] == "tag":
@@ -834,6 +834,11 @@ def exercise(directory, program):
     git("init", "-q", "--bare", "--object-format=sha1", "--initial-branch=main")
     new_branch(directory, git, run, advertise, fetch, push)
 
+    repo = directory / "cleanup.git"
+    repo.mkdir()
+    git("init", "-q", "--bare", "--object-format=sha1", "--initial-branch=main")
+    delete_branch(git, run, advertise, push)
+
     repo = directory / "move.git"
     repo.mkdir()
     git("init", "-q", "--bare", "--object-format=sha1", "--initial-branch=main")
@@ -1475,6 +1480,42 @@ def new_branch(directory, git, run, advertise, fetch, push):
     assert git("show", branch + ":bin/run") == b"new file\n"
     git("fsck", "--strict", "--no-dangling")
     print("Verified executable files and mode-only changes")
+
+
+def delete_branch(git, run, advertise, push):
+    name = "refs/heads/temp/build"
+    main = "refs/heads/main"
+    tag = "refs/tags/temp/build"
+    base = git("commit-tree", git("mktree").strip(), data=b"build").strip()
+    for ref in (main, name, tag):
+        git("update-ref", ref, base)
+    op = "delete-branch-if"
+    event = b"id=" + base
+    advertise("upload-pack", "upload.refs")
+    advertise("receive-pack", "receive.refs")
+    for command in (op, "check-" + op):
+        assert not run(command, name, failure=b"last argument")
+        assert not run(command, name, event, "extra", failure=b"last argument")
+        assert not run(command, name, base, failure=b"40 lowercase")
+        assert not run(command, name, b"id=" + b"0" * 40, failure=b"40 lowercase")
+        assert not run(command, tag, event, failure=b"invalid")
+        assert not run(command, "refs/heads/gone", event, failure=b"missing")
+    assert not run("shallow-" + op, name, event, failure=b"invalid")
+    push(op, name, event, race=True)
+    winner = git("rev-parse", name).strip()
+    assert winner != base
+    advertise("receive-pack", "receive.refs")
+    for command in (op, "check-" + op):
+        assert not run(command, name, event, failure=b"differs")
+    advertise("upload-pack", "upload.refs")
+    for command in (op, "check-" + op):
+        assert not run(command, name, event, failure=b"differs")
+    request = push(op, name, b"id=" + winner)
+    assert request[45:85] == b"0" * 40
+    assert not git("for-each-ref", name)
+    assert git("rev-parse", main, tag).splitlines() == [base, base]
+    git("fsck", "--strict", "--no-dangling")
+    print("Verified guarded branch deletion and competing writer")
 
 
 def replace_tag(directory, git, run, advertise, fetch, push):
