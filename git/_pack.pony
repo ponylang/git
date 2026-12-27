@@ -21,15 +21,16 @@ class val _Object
 
 primitive _ObjectHeader
   fun apply(k: U8, size: USize): String ? =>
-    let name =
-      match k
-      | 1 => "commit"
-      | 2 => "tree"
-      | 3 => "blob"
-      | 4 => "tag"
-      else error
-      end
-    name + " " + size.string() + "\x00"
+    name(k)? + " " + size.string() + "\x00"
+
+  fun name(k: U8): String ? =>
+    match k
+    | 1 => "commit"
+    | 2 => "tree"
+    | 3 => "blob"
+    | 4 => "tag"
+    else error
+    end
 
 class _Cursor
   let data: String

@@ -73,6 +73,7 @@ actor \nodoc\ Main is TestList
     test(_TestPathHistory)
     test(_TestAncestor)
     test(_TestTagInfo)
+    test(_TestWriteTag)
     test(_TestCommitHeaders)
     test(_TestCommitTimes)
     test(_TestAdditions)
