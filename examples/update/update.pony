@@ -3,6 +3,7 @@ Count commits ahead and behind with OpenRepository.compare_history.
 Find all best common ancestors with OpenRepository.merge_bases.
 Compare two IDs with OpenRepository.diff.
 Read commit metadata and parent IDs with OpenRepository.info.
+Use local-times or local-times-pin for author and committer dates.
 Read a local file with OpenRepository.file and a ref or an object ID.
 Export a tree or one directory from a saved pack and a commit ID.
 Export one local directory through OpenRepository.export_directory.

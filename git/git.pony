@@ -16,7 +16,8 @@ Use OpenRepository.info to inspect a local commit and find its parents.
 The OpenRepository methods file, snapshot, at_id, export_directory,
 info, diff, merge_bases, compare_history, includes and additions use pack
 indexes. They skip the whole-pack checksum. Use Snapshot.info to inspect
-commits in memory.
+commits in memory. Read the dates with CommitInfo.author_time and
+CommitInfo.committer_time.
 Use ReadPack for a single self-contained pack and a pinned object ID.
 
 For a remote repository, start with Discover.upload. Select a ref with

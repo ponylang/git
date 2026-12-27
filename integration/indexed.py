@@ -515,6 +515,12 @@ def check_history(repo, env):
     assert not repo.run("local-info", "HEAD", repo.path, failure=BAD)
     assert repo.run("local-info-pin", oid, repo.path) == b"\n".join([
         b" ".join([oid.encode(), absent, absent]), author, committer, message])
+    assert not repo.run("local-times-pin", oid, repo.path, failure=BAD)
+    valid = body.replace(committer, committer.rstrip())
+    good = repo.loose(b"commit", valid).hex()
+    assert repo.run("local-times-pin", good, repo.path) == b"1 330\n2 -240\n"
+    bad = repo.loose(b"commit", valid.replace(b"1 +0530", b"1 +0560")).hex()
+    assert not repo.run("local-times-pin", bad, repo.path, failure=BAD)
     assert not repo.run("local-info-pin", missing.hex(), repo.path, failure=MISSING)
     assert not repo.run("local-info-pin", tip.hex(), repo.path, failure=BAD)
     no_tree = commit(missing, root)
