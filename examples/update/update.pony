@@ -25,7 +25,8 @@ Inspect one object with GitObject.parse.
 Follow annotated tags with OpenRepository.peel_object.
 Compare staged changes with OpenRepository.diff_staged.
 Write selected objects to a new pack with WritePack.
-Build one tree with WriteTree.
+Build one tree with WriteTree. Use make-trees with WriteTree.from_paths
+to build a pack of trees from the output of leaves.
 Build an annotated tag with WriteTag.
 List saved object IDs with Repository.object_ids.
 Read an object from a saved pack with ReadPack.repository.

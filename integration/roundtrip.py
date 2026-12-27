@@ -938,6 +938,7 @@ def exercise(directory, program):
         assert not run(op, failure=b"Check")
     assert not run("remote-head", "extra", failure=b"Check")
     make_tree(directory, git, run)
+    make_trees(directory, git, run)
     object_ids = entries(git, run, repo)
     hash_object(directory, git, run, object_ids)
     loose_objects(directory, git, run, object_ids)
@@ -1130,6 +1131,81 @@ def make_tree(directory, git, run):
     print("Verified tree construction against Git")
 
 
+def check_tree_pack(git, pack, root):
+    # Git also lists submodule commits with -rd.
+    listing = git("ls-tree", "-rd", "--format=%(objecttype) %(objectname)", root)
+    expected = {oid for kind, oid in map(bytes.split, listing.splitlines()) if kind == b"tree"}
+    expected.add(root)
+    assert pack[:8] == b"PACK\0\0\0\2"
+    assert int.from_bytes(pack[8:12], "big") == len(expected)
+    assert hashlib.sha1(pack[:-20]).digest() == pack[-20:]
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "staged.pack"
+        path.write_bytes(pack)
+        git("index-pack", str(path))
+        records = git("verify-pack", "-v", str(path.with_suffix(".idx"))).splitlines()
+    rows = [line.split() for line in records[:len(expected)]]
+    assert all(row[1] == b"tree" for row in rows)
+    assert sorted(row[0] for row in rows) == sorted(expected)
+
+
+def make_trees(directory, git, run):
+    command = "make-trees"
+    path = directory / "tree.paths"
+    unreadable = b"Cannot read tree.paths. The limit is 24 MiB.\n"
+    invalid = b"Invalid tree paths. Check paths, modes, IDs and limits.\n"
+    for args in (("check-" + command,), ("shallow-" + command,), (command, "extra")):
+        assert not run(*args, failure=b"Check the operation")
+    assert not run(command, status=1, stderr=unreadable)
+    path.write_bytes(b"")
+    check_tree_pack(git, run(command), git("mktree").strip())
+
+    oid = b"1" * 40
+    head = b"100644 " + oid + b"\t"
+    valid = head + b"private\0"
+    for bad in (valid, head + b"private/sub\0", head + b"private/../tail\0",
+                head + b"tail", b"short\0", head + b"\0", head.replace(b" ", b"-") + b"x\0",
+                head.replace(b"\t", b" ") + b"x\0", head.replace(b"\t", b" 0\t") + b"x\0",
+                head.replace(oid, b"blob " + oid) + b"x\0", head.replace(oid, oid[1:]) + b"x\0",
+                head.replace(oid, b"0" * 40) + b"x\0", head.replace(oid, b"A" * 40) + b"x\0",
+                head.replace(b"100644", b"040000") + b"x\0"):
+        path.write_bytes(valid + bad)
+        assert not run(command, status=1, stderr=invalid)
+    path.write_bytes(head + b"a/file\0" + head + b"b/file\0")
+    item = b"100644 blob " + oid + b"\t"
+    child = git("mktree", "--missing", "-z", data=item + b"file\0").strip()
+    tree = b"040000 tree " + child + b"\t"
+    root = git("mktree", "-z", data=tree + b"a\0" + tree + b"b\0").strip()
+    check_tree_pack(git, run(command), root)
+
+    # A directory counts toward the reader's entry budget only.
+    names = [b"%06d\0" % i for i in reversed(range(100_000))]
+    path.write_bytes(b"".join(head + b"d/" + name for name in names))
+    child = git("mktree", "--missing", "-z", data=b"".join(item + name for name in names)).strip()
+    root = git("mktree", "-z", data=b"040000 tree " + child + b"\td\0").strip()
+    check_tree_pack(git, run(command, timeout=60), root)
+    with path.open("ab") as stream:
+        stream.write(valid)
+    assert not run(command, status=1, stderr=b"Supply at most 100,000 leaves.\n", timeout=60)
+
+    # Exactly 16 MiB of paths, excluding headers and NULs.
+    names = [(b"%04d" % i) + (b"x" * 4092) + b"\0" for i in range(4096)]
+    path.write_bytes(b"".join(head + name for name in names))
+    root = git("mktree", "--missing", "-z", data=b"".join(item + name for name in names)).strip()
+    check_tree_pack(git, run(command, timeout=90), root)
+    with path.open("ab") as stream:
+        stream.write(head + b"z\0")
+    assert not run(command, status=1, stderr=invalid, timeout=60)
+    with path.open("wb") as stream:
+        stream.write(head)
+        stream.truncate(24 * 1024 * 1024)
+    assert not run(command, status=1, stderr=invalid, timeout=60)
+    with path.open("ab") as stream:
+        stream.write(b"x")
+    assert not run(command, status=1, stderr=unreadable, timeout=60)
+    print("Verified manifest limits and compared tree packs with Git")
+
+
 def entries(git, run, repo):
     empty = git("mktree").strip()
     previous = git("commit-tree", empty, data=b"initial").strip()
@@ -1258,6 +1334,18 @@ def entries(git, run, repo):
                 assert run("make-tree") == git("cat-file", "tree", directory)
             for oid in (tip, tag):
                 assert run("entries-pin", oid, repo, b"dir=" + path) == expected
+
+    # Rebuilding from leaves drops the empty subdirectory.
+    rebuilt = git("mktree", "-z", data=(
+        b"040000 tree " + child + b"\tdir\0" +
+        b"100644 blob " + blob + b"\tdir.txt\0")).strip()
+    assert rebuilt != tree
+    leaves = run("leaves", "HEAD", repo)
+    assert leaves == listing(git("ls-tree", "-rz", tip))
+    reverse = b"\0".join(reversed(leaves[:-1].split(b"\0"))) + b"\0"
+    for manifest in (leaves, reverse):
+        (repo.parent / "tree.paths").write_bytes(manifest)
+        check_tree_pack(git, run("make-trees"), rebuilt)
 
     verify()
     git("repack", "-ad")
@@ -1680,23 +1768,6 @@ def staging_index(git, run, repo, env):
     dot = repo / ".git"
     index = dot / "index"
 
-    def check_pack(pack, root):
-        # Git also lists submodule commits with -rd.
-        listing = git("ls-tree", "-rd", "--format=%(objecttype) %(objectname)", root)
-        expected = {oid for kind, oid in map(bytes.split, listing.splitlines()) if kind == b"tree"}
-        expected.add(root)
-        assert pack[:8] == b"PACK\0\0\0\2"
-        assert int.from_bytes(pack[8:12], "big") == len(expected)
-        assert hashlib.sha1(pack[:-20]).digest() == pack[-20:]
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / "staged.pack"
-            path.write_bytes(pack)
-            git("index-pack", str(path))
-            records = git("verify-pack", "-v", str(path.with_suffix(".idx"))).splitlines()
-        rows = [line.split() for line in records[:len(expected)]]
-        assert all(row[1] == b"tree" for row in rows)
-        assert sorted(row[0] for row in rows) == sorted(expected)
-
     def verify(version, conflict=False):
         git("update-index", "--index-version=" + str(version))
         data = index.read_bytes()
@@ -1711,7 +1782,7 @@ def staging_index(git, run, repo, env):
             pack = run("staged-tree-pack", dot)
             assert index.read_bytes() == data
             assert actual == git("write-tree", "--missing-ok")
-            check_pack(pack, actual.strip())
+            check_tree_pack(git, pack, actual.strip())
 
     def compare(base, pin):
         raw = git("diff", "--cached", "--ita-invisible-in-index", "--raw",
@@ -1720,7 +1791,7 @@ def staging_index(git, run, repo, env):
 
     assert not run("index", dot)
     assert run("staged-tree-id", dot) == git("mktree")
-    check_pack(run("staged-tree-pack", dot), git("mktree").strip())
+    check_tree_pack(git, run("staged-tree-pack", dot), git("mktree").strip())
     assert not index.exists()
     for args in ((), (dot, "extra")):
         assert not run("staged-tree-pack", *args, failure=b"Check")
@@ -1743,7 +1814,7 @@ def staging_index(git, run, repo, env):
     assert with_directory != empty_tree
     assert not git("ls-files", "--stage")
     assert run("staged-tree-id", dot) == empty_tree + b"\n"
-    check_pack(run("staged-tree-pack", dot), empty_tree)
+    check_tree_pack(git, run("staged-tree-pack", dot), empty_tree)
     git("read-tree", "--empty")
     verify(2)
     blob = git("hash-object", "-w", "--stdin", data=b"file").strip()
@@ -1809,7 +1880,7 @@ def staging_index(git, run, repo, env):
     empty = run("diff-staged", "empty", dot)
     tree = git("write-tree", "--missing-ok")
     assert tree == staged + b"\n"
-    check_pack(pack, staged)
+    check_tree_pack(git, pack, staged)
     with as_link(index):
         assert run("diff-trees", "empty", staged, dot) == empty
     with as_link(dot / "objects"):
@@ -1818,7 +1889,7 @@ def staging_index(git, run, repo, env):
         offline = run("staged-tree-pack", dot)
         assert not run("diff-staged", tip, dot, failure=b"Cannot read")
         assert run("diff-staged", "empty", dot) == empty
-    check_pack(offline, staged)
+    check_tree_pack(git, offline, staged)
     clean = index.read_bytes()
     for stages in ((1,), (2,), (3,), (1, 2, 3)):
         index.write_bytes(clean)

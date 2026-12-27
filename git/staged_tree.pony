@@ -1,7 +1,7 @@
 class val StagedTree
   """
-  The directory trees built from one staging index. Share these
-  objects only with callers who can read the staged names and IDs.
+  The trees built from a staging index or a list of leaves. Share
+  these objects only with callers who can read the names and IDs.
   """
   let root: GitObject
     """

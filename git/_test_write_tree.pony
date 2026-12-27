@@ -50,6 +50,7 @@ class \nodoc\ iso _TestWriteTree is UnitTest
       end
     end
     _order(h, fid, empty.id, high)?
+    _paths(h, fid, empty.id, special)?
     _zero(h)?
     _limits(h, fid)?
 
@@ -88,6 +89,13 @@ class \nodoc\ iso _TestWriteTree is UnitTest
     h.assert_eq[String](_Names.zero(), sentinel.hex)
     h.assert_error({()? => Entry("a", sentinel, "100644")? })
     h.assert_true(WriteTree(entries) is InvalidRequest)
+    h.assert_error({()? => TreeLeaf("a", sentinel, "100644")? })
+    let leaves = view.leaves() as Array[TreeLeaf] val
+    h.assert_true(WriteTree.from_paths(leaves) is InvalidRequest)
+    let kept: Array[TreeLeaf] = leaves.clone()
+    kept.pop()?
+    let built = WriteTree.from_paths(kept) as StagedTree
+    h.assert_eq[String]("100644 a\x00" + file.id, built.root.body)
     let tree_id = ObjectId._create(tree.id)
     h.assert_true(view.blob(Entry("x", tree_id, "100644")?) is InvalidData)
     h.assert_true(view.blob(Entry("x", tree_id, "40000")?) is InvalidRequest)
@@ -117,3 +125,120 @@ class \nodoc\ iso _TestWriteTree is UnitTest
     h.assert_eq[USize](size, (WriteTree(entries) as GitObject).body.size())
     entries.push(Entry("extra", id, "100644")?)
     h.assert_true(WriteTree(entries) is InvalidRequest)
+
+  fun _paths(h: TestHelper, id: ObjectId, other: ObjectId, raw: String) ? =>
+    for mode in ["100644"; "100755"; "120000"; "160000"].values() do
+      let leaf = TreeLeaf("dir/" + raw, id, mode)?
+      h.assert_eq[String]("dir/" + raw, leaf.path)
+      h.assert_eq[String](raw, leaf.entry.name)
+      h.assert_eq[String](mode, leaf.entry.mode)
+      h.assert_true(id == leaf.entry.id)
+    end
+    for mode in ["40000"; "040000"; "100664"; ""].values() do
+      h.assert_error({()? => TreeLeaf("a", id, mode)? })
+    end
+    let deep: String = ("a/" * 63) + "z"
+    let long: String = "x" * 4096
+    for path in [deep; long; ".gitignore"].values() do
+      h.assert_eq[String](path, TreeLeaf(path, id, "100644")?.path)
+    end
+    let invalid =
+      [ ""; "a//b"; "a/"; "/a"; "a/./b"; "a/../b"; "a/.GiT/b"
+        "a\x00b/c"; "a/" + deep; long + "x" ]
+    for path in invalid.values() do
+      h.assert_error({()? => TreeLeaf(path, id, "100644")? })
+    end
+    let a = TreeLeaf("p/a", id, "160000")?
+    let dot = TreeLeaf("p/a.", id, "100644")?
+    let nested = TreeLeaf("p/a/b", id, "100644")?
+    let first = TreeLeaf("0/x", id, "100644")?
+    let same = TreeLeaf(a.path, other, "100755")?
+    for last in [a; same; nested].values() do
+      let rows = [first; a; dot; last]
+      h.assert_true(WriteTree.from_paths(rows) is InvalidRequest)
+      h.assert_true(rows(3)? is last)
+      h.assert_true(WriteTree.from_paths(rows.reverse()) is InvalidRequest)
+    end
+    h.assert_true(WriteTree.from_paths([dot; nested]) isnt InvalidRequest)
+    _path_limits(h, id)?
+    _permutations(h, id, other, raw)?
+
+  fun _path_limits(h: TestHelper, id: ObjectId) ? =>
+    let empty = WriteTree.from_paths([]) as StagedTree
+    h.assert_eq[USize](1, empty.objects.size())
+    h.assert_true(empty.objects(0)? is empty.root)
+    h.assert_eq[String](
+      "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+      empty.root.id.hex)
+    h.assert_true(WriteTree._from_paths([], 0, 0, 0) is InvalidRequest)
+    h.assert_true(WriteTree._from_paths([], 0, 0, 1) isnt InvalidRequest)
+    let pair = [TreeLeaf("a/x", id, "100644")?; TreeLeaf("b/x", id, "100644")?]
+    let exact = WriteTree._from_paths(pair, 2, 6, 3) as StagedTree
+    h.assert_eq[USize](2, exact.objects.size())
+    h.assert_true(WriteTree._from_paths(pair, 1, 6, 3) is InvalidRequest)
+    h.assert_true(WriteTree._from_paths(pair, 2, 5, 3) is InvalidRequest)
+    h.assert_true(WriteTree._from_paths(pair, 2, 6, 2) is InvalidRequest)
+
+  fun _permutations(
+    h: TestHelper,
+    id: ObjectId,
+    other: ObjectId,
+    raw: String)
+    ?
+  =>
+    let y = Entry("y", id, "100755")?
+    let z = Entry("z", other, "120000")?
+    let child = WriteTree([y; z]) as GitObject
+    let parent = WriteTree([Entry("x", child.id, "40000")?]) as GitObject
+    for alt in [other; id].values() do
+      let sibling = WriteTree([y; Entry("z", alt, "120000")?]) as GitObject
+      let branch = WriteTree([Entry("x", sibling.id, "40000")?]) as GitObject
+      let entries =
+        [ Entry("a.", id, "100644")?
+          Entry("a", parent.id, "40000")?
+          Entry("a0", id, "160000")?
+          Entry("b", branch.id, "40000")?
+          Entry(raw, id, "100644")? ]
+      let root = WriteTree(entries) as GitObject
+      let expected = [root; parent; child]
+      if alt != other then expected .> push(branch) .> push(sibling) end
+      let all =
+        [ TreeLeaf(raw, id, "100644")?
+          TreeLeaf("a.", id, "100644")?
+          TreeLeaf("a/x/y", id, "100755")?
+          TreeLeaf("a/x/z", other, "120000")?
+          TreeLeaf("a0", id, "160000")?
+          TreeLeaf("b/x/y", id, "100755")?
+          TreeLeaf("b/x/z", alt, "120000")? ]
+      for offset in Range[USize].till(0, all.size()) do
+        let rows = Array[TreeLeaf]
+        for i in Range[USize].till(0, all.size()) do
+          rows.push(all(((i * 3) + offset) % all.size())?)
+        end
+        for source in [rows; rows.reverse()].values() do
+          let saved: Array[TreeLeaf] = source.clone()
+          let built = WriteTree.from_paths(source) as StagedTree
+          h.assert_eq[USize](saved.size(), source.size())
+          for (i, item) in saved.pairs() do
+            h.assert_true(item is source(i)?)
+          end
+          h.assert_true(root.id == built.root.id)
+          h.assert_eq[USize](expected.size(), built.objects.size())
+          let repo = OpenRepository.from_objects(built.objects) as Repository
+          for obj in expected.values() do
+            let found = repo.read_object(obj.id) as GitObject
+            h.assert_true(found.kind is TreeKind)
+            h.assert_eq[String](obj.body, found.body)
+          end
+          let diff = repo.diff_trees(None, root.id) as Array[TreeChange] val
+          h.assert_eq[USize](all.size(), diff.size())
+          for (i, change) in diff.pairs() do
+            let leaf = all(i)?
+            let entry = change.after as Entry
+            h.assert_eq[String](leaf.path, change.path)
+            h.assert_eq[String](leaf.entry.mode, entry.mode)
+            h.assert_true(leaf.entry.id == entry.id)
+          end
+        end
+      end
+    end

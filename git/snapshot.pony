@@ -34,8 +34,7 @@ class val Entry
     id = ObjectId._create(raw)
 
   new val _staged(item: IndexEntry) =>
-    let path = item.path
-    name = try path.trim(path.rfind("/")?.usize() + 1) else path end
+    name = _Path.basename(item.path)
     mode = item.mode
     id = item.id
 
@@ -51,6 +50,9 @@ class val Entry
 primitive _Path
   fun max_bytes(): USize => 4096
   fun max_depth(): USize => 64
+
+  fun basename(path: String): String =>
+    try path.trim(path.rfind("/")?.usize() + 1) else path end
 
   fun parts(path: String): Array[String] val ? =>
     if path.size() > max_bytes() then error end
