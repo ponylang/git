@@ -2105,7 +2105,8 @@ def commit_tree(directory, git, run):
     unreadable = b"Cannot read commit.message"
     invalid = b"Invalid commit"
     shifted = "commit-tree-offsets"
-    for op in (command, shifted):
+    stored = "commit-tree-author"
+    for op in (command, shifted, stored):
         for args in ((op,), ("check-" + op, tree), ("shallow-" + op, tree)):
             assert not run(*args, cwd=work, failure=b"Check the operation")
         assert not run(op, tree, cwd=work, failure=unreadable)
@@ -2120,6 +2121,30 @@ def commit_tree(directory, git, run):
         return oid
 
     root = compare(b"first")
+    author = work / "commit.author"
+    problem = b"Cannot read or parse commit.author.\n"
+    assert not run(stored, tree, cwd=work, status=1, stderr=problem)
+    value = b"Alice Example <alice@example.org> 1700000123 -0330"
+    author.write_bytes(value)
+    compare(b"copy\n", root, operation=stored,
+            dates={"GIT_AUTHOR_DATE": "1700000123 -0330",
+                   "GIT_AUTHOR_NAME": "Alice Example", "GIT_AUTHOR_EMAIL": "alice@example.org"})
+    # Git can normalize -0000 to +0000 in commit-tree. Compare the raw object.
+    minus = value[:-5] + b"-0000"
+    author.write_bytes(minus)
+    expected = (b"tree " + tree + b"\nauthor " + minus +
+                b"\ncommitter CI Bot <ci@example.org> 1700000000 +0000\n\ncopy\n")
+    pin = git("hash-object", "-w", "-t", "commit", "--stdin", data=expected).strip()
+    assert run(stored, tree, cwd=work, stderr=b"") == git("cat-file", "commit", pin)
+    maximum = b"A" * 1024 + b" <" + b"b" * 1024 + b"> 18446744073709551615 -2359"
+    assert len(maximum) == 2078
+    author.write_bytes(maximum)
+    assert run(stored, tree, cwd=work, stderr=b"") == expected.replace(minus, maximum)
+    for invalid_author in (b"", maximum + b"x", value + b"\n", value + b"\ncommitter " + value,
+                           b"Bad <> 1 -0000", value[:-5] + b"+2460"):
+        author.write_bytes(invalid_author)
+        assert not run(stored, tree, cwd=work, status=1, stderr=problem)
+    print("Verified stored author bytes and independent committer")
     dates = {"GIT_AUTHOR_DATE": "1700000000 -0330",
              "GIT_COMMITTER_DATE": "1700000000 +0545"}
     msg = b"\nleft\r\n"

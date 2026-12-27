@@ -80,11 +80,27 @@ class val Signature
     """
     _line = _SignatureLine(name, email, seconds, offset_minutes)?
 
+  new val from_header(value: String) ? =>
+    """
+    Reuse the value of an author, committer or tagger header. Omit the
+    header name, the space after it and the final LF. Use the same name
+    and email rules as create and the date format of CommitInfo.author_time.
+    Preserve all bytes, including a -0000 offset. This checks the syntax
+    only. It does not verify the identity.
+    """
+    // Two 1024-byte fields, 20 digits and 10 bytes for separators and offset.
+    if value.size() > 2078 then error end
+    let open = value.find(" <")?.usize()
+    let close = value.find(">")?.usize()
+    if close <= (open + 2) then error end
+    _SignatureLine.fields(value.trim(0, open), value.trim(open + 2, close))?
+    GitTime._parse(value)?
+    _line = value + "\n"
+
   fun _format(): String => _line
 
 primitive _SignatureLine
-  fun apply(name: String, email: String, seconds: U64, offset: I16): String ? =>
-    if (offset < -1439) or (offset > 1439) then error end
+  fun fields(name: String, email: String) ? =>
     for field in [name; email].values() do
       if (field.size() == 0) or (field.size() > 1024) or field.at(" ") or
         _Suffix(field, " ")
@@ -95,6 +111,10 @@ primitive _SignatureLine
         if (c < 32) or (c == 127) or (c == '<') or (c == '>') then error end
       end
     end
+
+  fun apply(name: String, email: String, seconds: U64, offset: I16): String ? =>
+    if (offset < -1439) or (offset > 1439) then error end
+    fields(name, email)?
     let stamp = seconds.string()
     let magnitude = offset.abs()
     let hours = (magnitude / 60).u8()

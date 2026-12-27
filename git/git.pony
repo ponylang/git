@@ -21,6 +21,7 @@ Build all directories from a list of leaves with WriteTree.from_paths.
 Build a commit from a tree and ordered parents with CommitTree.
 Build an annotated tag for a direct target with WriteTag.
 Set a UTC offset with Signature.with_offset_minutes.
+Reuse a stored identity with Signature.from_header.
 Use GitObject.from_body for a kind and raw body. Decode a loose object
 with GitObject.from_loose and encode one with GitObject.loose_bytes.
 Set or clear the executable bit on a file with Put.with_executable.
