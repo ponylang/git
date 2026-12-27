@@ -66,6 +66,7 @@ actor Main
       if inspecting or exporting or history or
         (op == "indexed") or (op == "indexed-pin") or
         (op == "file") or (op == "file-pin") or
+        (op == "entries") or (op == "entries-pin") or
         (op == "includes") or (op == "includes-pin") or
         (op == "added") or (op == "added-pin")
       then
@@ -77,7 +78,7 @@ actor Main
           match op
           | "local-tag-pin" | "local-times-pin" | "local-info-pin" | "file-pin"
           | "added-pin" | "includes-pin" | "first-parent-pin"
-          | "indexed-export-dir-pin" =>
+          | "entries-pin" | "indexed-export-dir-pin" =>
             try git.ObjectId.from_hex(name)?
             else
               _invalid_id(env, op)
@@ -174,6 +175,10 @@ actor Main
             env.out.print(if found then "included" else "absent" end)
           | let err: git.GitError => _fail(env, err)
           end
+          return
+        | "entries" | "entries-pin" =>
+          if not path.at("dir=") then _invalid_directory(env); return end
+          _entries(env, git.OpenRepository.entries(dir, tip, path.trim(4)))
           return
         | "added" | "added-pin" =>
           if not path.at("dir=") then
@@ -684,6 +689,20 @@ actor Main
       out .> append(entry.mode) .> push(' ') .> append(entry.id.hex)
     end
     out.push(0)
+
+  fun _entries(env: Env, result: (Array[git.Entry] val | git.GitError)) =>
+    match \exhaustive\ result
+    | let entries: Array[git.Entry] val =>
+      let lines = recover iso String(entries.size() * 49) end
+      for item in entries.values() do
+        if item.mode == "40000" then lines.push('0') end
+        lines.>append(item.mode).>push(' ').>append(item.id.hex).>push(9)
+        lines.>append(item.name).>push(0)
+      end
+      env.out.write(consume lines)
+    | git.InvalidRequest => _invalid_directory(env)
+    | let err: git.GitError => _fail(env, err)
+    end
 
   fun _added(env: Env, result: (Array[git.Addition] val | git.GitError)) =>
     match \exhaustive\ result

@@ -156,6 +156,18 @@ class _IndexedStore
     _close()
     result
 
+  fun ref read_entries(id: ObjectId, path: String)
+    : (Array[Entry] val | GitError)
+  =>
+    let result =
+      match \exhaustive\ _resolve(id, _Index.limit())
+      | (_, let root: String) =>
+        _Read.list_directory(this, root, path, _Tree.limit())
+      | let err: GitError => err
+      end
+    _close()
+    result
+
   fun ref read_file(id: ObjectId, path: String): (String | GitError) =>
     let result =
       match \exhaustive\ _resolve(id, _Index.limit())

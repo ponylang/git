@@ -1,4 +1,5 @@
 """
+Use OpenRepository.entries to list one local directory.
 Use OpenRepository for a stable local Git directory. Use
 OpenRepository.refs for names and IDs alone. Use OpenRepository.file to
 read a single path without loading the whole tree. On Linux use
@@ -15,7 +16,7 @@ Use OpenRepository.merge_bases for two local object IDs.
 Use DiffTrees to compare two snapshots. Use OpenRepository.diff to
 compare two local IDs.
 Use OpenRepository.info to inspect a local commit and find its parents.
-The OpenRepository methods file, snapshot, at_id, export_directory,
+The OpenRepository methods entries, file, snapshot, at_id, export_directory,
 info, tag_info, first_parent_log, diff, merge_bases, compare_history,
 commit_range, includes and additions use pack indexes.
 They skip the whole-pack checksum.

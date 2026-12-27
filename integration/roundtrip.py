@@ -802,6 +802,11 @@ def exercise(directory, program):
     if sys.platform == "linux":
         selection_limit(directory, git, run, repo)
 
+    repo = directory / "listing.git"
+    repo.mkdir()
+    git("init", "-q", "--bare", "--object-format=sha1", "--initial-branch=main")
+    entries(git, run, repo)
+
     repo = directory / "bases.git"
     repo.mkdir()
     git("init", "-q", "--bare", "--object-format=sha1", "--initial-branch=main")
@@ -831,6 +836,64 @@ def exercise(directory, program):
     repo.mkdir()
     git("init", "-q", "--bare", "--object-format=sha1", "--initial-branch=main")
     atomic_tags(directory, git, run, advertise, fetch)
+
+
+def entries(git, run, repo):
+    empty = git("mktree").strip()
+    previous = git("commit-tree", empty, data=b"initial").strip()
+    blob = git("hash-object", "-w", "--stdin", data=b"run").strip()
+    child = git("mktree", "-z", data=(
+        b"100755 blob " + blob + b"\trun\n\t\xff\0" +
+        b"120000 blob " + blob + b"\tlink\0" +
+        b"160000 commit " + previous + b"\tproject\0")).strip()
+    tree = git("mktree", "-z", data=(
+        b"040000 tree " + child + b"\tdir\0" +
+        b"040000 tree " + empty + b"\tempty\0" +
+        b"100644 blob " + blob + b"\tdir.txt\0")).strip()
+    tip = git("commit-tree", tree, "-p", previous, data=b"files").strip()
+    git("update-ref", "refs/heads/main", tip)
+    git("tag", "-a", "-m", "Listing", "saved", tip)
+    tag = git("rev-parse", "saved").strip()
+
+    git("update-ref", "refs/heads/old", previous)
+
+    def verify():
+        assert not run("entries", "refs/heads/old", repo, "dir=")
+        assert not run("entries-pin", previous, repo, "dir=")
+        assert not run("entries", tip, repo, "dir=", failure=b"ref is missing")
+        assert not run("entries-pin", blob, repo, "dir=", failure=b"Unsupported")
+        head = repo / "HEAD"
+        saved = head.read_bytes()
+        head.write_bytes(b"invalid")
+        assert not run("entries", "HEAD", repo, "dir=", failure=b"malformed")
+        assert run("entries-pin", tip, repo, "dir=")
+        head.write_bytes(saved)
+        for path in (b"", b"dir", b"empty"):
+            # Custom ls-tree formats can quote raw names even with -z.
+            records = git("ls-tree", "-z", tip + b":" + path)
+            expected = bytearray()
+            for record in records.split(b"\0")[:-1]:
+                meta, name = record.split(b"\t", 1)
+                mode, _, oid = meta.split()
+                expected.extend(mode + b" " + oid + b"\t" + name + b"\0")
+            for name in ("HEAD", "refs/tags/saved"):
+                actual = run("entries", name, repo, b"dir=" + path)
+                assert actual == expected, (name, path, actual, expected)
+            for oid in (tip, tag):
+                assert run("entries-pin", oid, repo, b"dir=" + path) == expected
+
+    verify()
+    git("repack", "-ad")
+    git("prune-packed")
+    verify()
+    for path in ("dir.txt", "dir/project", "dir/link", "dir/link/x", ".."):
+        assert not run("entries", "HEAD", repo, "dir=" + path, failure=b"dir=PATH")
+    assert not run("entries", "HEAD", repo, "dir", failure=b"dir=PATH")
+    assert not run("entries", "HEAD", repo, "dir=x", failure=b"path does not exist")
+    assert not run("entries-pin", "HEAD", repo, "dir=", failure=b"40 lowercase")
+    for cmd in ("check-entries", "shallow-entries-pin"):
+        assert not run(cmd, tip, repo, "dir=", failure=b"Check")
+    print("Verified local directory listings against Git")
 
 
 def merge_bases(git, run, repo, env):
