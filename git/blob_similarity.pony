@@ -57,6 +57,9 @@ primitive BlobSimilarity
       InvalidData
     end
 
+primitive _BinaryBody
+  fun apply(body: String): Bool => body.trim(0, 8000).contains("\x00")
+
 class _SpanCounts
   embed _counts: Array[U32] = Array[U32].init(0, 107_927)
   let _touched: (Array[U32] | None)
@@ -77,7 +80,7 @@ class _SpanCounts
     shared
 
   fun ref _scan(body: String, comparing: Bool): U32 ? =>
-    let text = not body.trim(0, 8000).contains("\x00")
+    let text = not _BinaryBody(body)
     var state: U64 = 0
     var length: U32 = 0
     var shared: U32 = 0

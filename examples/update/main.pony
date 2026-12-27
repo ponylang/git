@@ -81,6 +81,7 @@ actor Main
         return
       end
       if (op == "diff-lines") or (op == "diff-hunks") or
+        (op == "diff-numstat") or
         (op == "diff-stat") or (op == "diff-check") or (op == "similarity")
       then
         _compare_files(env, op)
@@ -1238,6 +1239,7 @@ actor Main
       end
       let result =
         if op == "diff-hunks" then git.DiffLines.unified(before, after)
+        elseif op == "diff-numstat" then git.DiffLines.numstat(before, after)
         elseif op == "diff-stat" then git.DiffLines.stats(before, after)
         else git.DiffLines(before, after)
         end
@@ -1246,6 +1248,8 @@ actor Main
       | git.InvalidData =>
         env.err.print("Line comparison exceeded a limit.")
         env.exitcode(1)
+      | None => None
+      | git.BinaryDiff => env.out.print("-\t-")
       | let counts: git.LineStats =>
         env.out.print(
           counts.insertions.string() + "\t" + counts.deletions.string())
