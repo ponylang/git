@@ -253,6 +253,17 @@ primitive _Read
     | let err: GitError => err
     end
 
+  fun includes_target(
+    objects: (_Objects | _IndexedStore),
+    id: ObjectId,
+    ancestor: ObjectId)
+    : (Bool | GitError)
+  =>
+    match \exhaustive\ commit_target(id, objects, true)
+    | (let commit: ObjectId, _) => includes(objects, commit, ancestor)
+    | let err: GitError => err
+    end
+
   fun includes(
     objects: (_Objects | _IndexedStore),
     commit: ObjectId,
@@ -288,6 +299,21 @@ primitive _Read
       if missing then MissingObject else false end
     else
       InvalidData
+    end
+
+  fun history_pair(
+    objects: (_Objects | _IndexedStore),
+    left: ObjectId,
+    right: ObjectId)
+    : ((ObjectId, ObjectId) | GitError)
+  =>
+    match \exhaustive\ _Read.commit_target(left, objects, true)
+    | (let a: ObjectId, _) =>
+      match \exhaustive\ _Read.commit_target(right, objects, true)
+      | (let b: ObjectId, _) => (a, b)
+      | let err: GitError => err
+      end
+    | let err: GitError => err
     end
 
   fun commit_target(

@@ -1812,6 +1812,19 @@ def staging_index(git, run, repo, env):
     print("Verified staging indexes against Git")
 
 
+def verify_range(git, local, upstream, output):
+    parents = git("rev-list", "--parents", local + b".." + upstream)
+    rows = [line.split() for line in parents.splitlines()]
+    ids = output.splitlines()
+    assert output == b"".join(oid + b"\n" for oid in ids)
+    assert sorted(ids) == sorted(row[0] for row in rows)
+    positions = {oid: i for i, oid in enumerate(ids)}
+    for child, *links in rows:
+        for parent in links:
+            if parent in positions:
+                assert positions[child] < positions[parent]
+
+
 def merge_bases(git, run, repo, env):
     tree = git("mktree").strip()
 
@@ -1858,17 +1871,7 @@ def merge_bases(git, run, repo, env):
                              local + b"..." + upstream)
                 assert run("ahead-behind", local, upstream, repo) == counts.replace(b"\t", b" ")
 
-                parents = git("rev-list", "--parents", local + b".." + upstream)
-                rows = [line.split() for line in parents.splitlines()]
-                output = run("commit-range", local, upstream, repo)
-                ids = output.splitlines()
-                assert output == b"".join(oid + b"\n" for oid in ids)
-                assert sorted(ids) == sorted(row[0] for row in rows)
-                positions = {oid: i for i, oid in enumerate(ids)}
-                for child, *links in rows:
-                    for parent in links:
-                        if parent in positions:
-                            assert positions[child] < positions[parent]
+                verify_range(git, local, upstream, run("commit-range", local, upstream, repo))
 
     verify()
     git("repack", "-ad")
@@ -2498,6 +2501,30 @@ def additions(directory, git, run, repo, env):
     objects.write_bytes(git("pack-objects", "--stdout", data=annotation + b"\n" + side + b"\n"))
     assert not page(annotation, "1", failure=b"Unsupported")
     print("Verified first-parent pages from a commit-only pack against git rev-list")
+
+    objects.unlink()
+    for cmd in ("pack-ahead-behind", "pack-range"):
+        for args in ((cmd, main), (cmd, main, merge, "extra"),
+                     ("check-" + cmd, main, merge), ("shallow-" + cmd, main, merge)):
+            assert not run(*args, cwd=history, failure=b"Check the operation")
+        for a, b in ((main, "0" * 40), ("HEAD", merge)):
+            assert not run(cmd, a, b, cwd=history, failure=b"40 lowercase")
+        assert not run(cmd, main, merge, cwd=history, failure=b"Cannot read objects.pack")
+        objects.write_bytes(b"bad")
+        assert not run(cmd, main, merge, cwd=history, failure=b"malformed")
+        partial = git("pack-objects", "--stdout", data=merge + b"\n" + main + b"\n")
+        objects.write_bytes(partial)
+        assert not run(cmd, main, merge, cwd=history, failure=b"object is missing")
+        objects.unlink()
+
+    ids = (*commits, annotation, outer)
+    objects.write_bytes(git("pack-objects", "--stdout", data=b"\n".join(ids) + b"\n"))
+    for a, b in ((merge, main), (main, merge), (main, side), (main, main),
+                 (outer, annotation), (root, outer), (annotation, merge)):
+        counts = git("rev-list", "--left-right", "--count", a + b"..." + b)
+        assert run("pack-ahead-behind", a, b, cwd=history) == counts.replace(b"\t", b" ")
+        verify_range(git, a, b, run("pack-range", a, b, cwd=history))
+    print("Verified history counts and ranges from a pack without trees against git rev-list")
 
     def expected_info(oid):
         headers, message = git("cat-file", "commit", oid).split(b"\n\n", 1)

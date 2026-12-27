@@ -276,7 +276,23 @@ A named tag can start a log. A saved pack has no refs. If you saved the tag ID, 
 
 When history reads follow tags, they use only the `object` header of each tag. They can follow up to 32 tags. A history read can succeed when `tag_info` rejects the same tag. To check the tag headers and declared target types, call [`repo.peel_object(tag_id)`](#following-annotated-tags) and check for `CommitKind`.
 
-With `objects.pack` in the private directory, run `"$UPDATE" pack-log "$COMMIT_ID" 10`. Use a full lowercase commit ID. Check the exit status and [output format](#following-the-first-parent). Use the library when you need the complete page.
+With `objects.pack` in the private directory, run `"$UPDATE" pack-log "$COMMIT_ID" 10`. Before launch, check that the commit ID has 40 lowercase hexadecimal digits. Check the exit status and [output format](#following-the-first-parent). Use the library when you need the complete page.
+
+#### Comparing histories without trees
+
+With a `Repository`, you can check whether a build includes a fix or list the commits since the previous build. The [same access and tag rules](#reading-history-without-trees) apply. The walks use the stored parent links.
+
+Use `repo.includes(target, ancestor)` to check whether the selected commit equals or descends from `ancestor`. The target can be a ref name or an ID. Pass a commit ID for the ancestor. The walk follows tags only for the target. A match gives `true` even if a parent on another line is absent. Without a match, a missing parent gives `MissingObject`. Only a complete search can give `false`. Use this method for reachability. It accepts an all-zero tree ID in a commit header. The three methods below reject that ID with `InvalidData`.
+
+For these methods, pass two object IDs. Both can name annotated tags.
+
+- `repo.compare_history(local, upstream)` returns the [ahead and behind counts](#counting-commits-ahead-and-behind) and all best common ancestors.
+- `repo.merge_bases(left, right)` returns all [best common ancestors](#finding-merge-bases) in unspecified order.
+- `repo.commit_range(base, tip)` lists the [commits in the range](#listing-commits-in-a-range) `base..tip`. Children precede their parents.
+
+Equal commit IDs need no parent walk. Otherwise supply both histories for counts and merge bases. For a range, supply the base history and the tip history up to the shared commits. A missing required commit gives `MissingObject`. Each side allows 100,000 commits and 500,000 parent links.
+
+With `objects.pack` in the private directory, run `"$UPDATE" pack-ahead-behind "$LOCAL" "$UPSTREAM"` for two decimal counts separated by a space. Run `"$UPDATE" pack-range "$BASE" "$TIP"` for one commit ID per line. Before launch, check that each ID has 40 lowercase hexadecimal digits. The runtime can consume options before the example checks the arguments. Check the exit status. A failed write can truncate the output even at exit 0. Use the library when you need the complete result.
 
 #### Writing a pack of selected objects
 

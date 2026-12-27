@@ -166,22 +166,33 @@ actor Main
         _open_bundle(env, op, name)?
         return
       end
-      if (op == "diff-pins") or (op == "merge-bases") or
+      let packed = (op == "pack-ahead-behind") or (op == "pack-range")
+      if packed or (op == "diff-pins") or (op == "merge-bases") or
         (op == "ahead-behind") or (op == "commit-range")
       then
-        if (args(1)? != op) or (args.size() != 5) then error end
-        let dir = _indexed_dir(env, args(4)?)
+        let count: USize = if packed then 4 else 5 end
+        if (args(1)? != op) or (args.size() != count) then error end
         try
           let base = git.ObjectId.from_hex(name)?
           let tip = git.ObjectId.from_hex(args(3)?)?
+          if packed then
+            match \exhaustive\ _pack_repository(env)
+            | let repo: git.Repository =>
+              if op == "pack-range" then
+                _history_ids(env, repo.commit_range(base, tip))
+              else
+                _counts(env, repo.compare_history(base, tip))
+              end
+            | let err: git.GitError => _fail(env, err)
+            | None => None
+            end
+            return
+          end
+          let dir = _indexed_dir(env, args(4)?)
           if op == "diff-pins" then
             _diff(env, git.OpenRepository.diff(dir, base, tip))
           elseif op == "ahead-behind" then
-            match \exhaustive\ git.OpenRepository.compare_history(dir, base, tip)
-            | let result: git.HistoryComparison =>
-              env.out.print(result.ahead.string() + " " + result.behind.string())
-            | let err: git.GitError => _fail(env, err)
-            end
+            _counts(env, git.OpenRepository.compare_history(dir, base, tip))
           else
             let result =
               if op == "commit-range" then
@@ -189,10 +200,7 @@ actor Main
               else
                 git.OpenRepository.merge_bases(dir, base, tip)
               end
-            match \exhaustive\ result
-            | let ids: Array[git.ObjectId] val => _print_ids(env, ids)
-            | let err: git.GitError => _fail(env, err)
-            end
+            _history_ids(env, result)
           end
         else
           _invalid_id(env, "Each " + op + " ID")
@@ -1030,6 +1038,19 @@ actor Main
       if arg.size() > 4 then return None end
       let n = arg.usize()?
       if (n > 0) and (n <= 1_000) and (arg == n.string()) then n end
+    end
+
+  fun _counts(env: Env, value: (git.HistoryComparison | git.GitError)) =>
+    match \exhaustive\ value
+    | let result: git.HistoryComparison =>
+      env.out.print(result.ahead.string() + " " + result.behind.string())
+    | let err: git.GitError => _fail(env, err)
+    end
+
+  fun _history_ids(env: Env, value: (Array[git.ObjectId] val | git.GitError)) =>
+    match \exhaustive\ value
+    | let ids: Array[git.ObjectId] val => _print_ids(env, ids)
+    | let err: git.GitError => _fail(env, err)
     end
 
   fun _print_log(env: Env, result: (Array[git.CommitInfo] val | git.GitError)) =>

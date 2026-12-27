@@ -584,6 +584,64 @@ class val Repository
     | InvalidRequest => InvalidRequest
     end
 
+  fun includes(target: (String | ObjectId), ancestor: ObjectId)
+    : (Bool | GitError)
+  =>
+    """
+    Check whether target equals or descends from ancestor. Select a ref
+    or ID as for info. Follow tags only for target. Pass a commit ID for
+    ancestor. The walk needs no trees. A missing parent without a match
+    gives MissingObject. Other errors stop the search. The ancestry
+    check accepts an all-zero tree ID. For the same ID, compare_history,
+    merge_bases and commit_range return InvalidData.
+    """
+    match \exhaustive\ _target(target)
+    | let id: ObjectId => _Read.includes_target(_objects, id, ancestor)
+    | MissingRef => MissingRef
+    end
+
+  fun compare_history(local: ObjectId, upstream: ObjectId)
+    : (HistoryComparison | GitError)
+  =>
+    """
+    Count how many commits local is ahead of and behind upstream.
+    Return all best common ancestors too. Follow tags at both starts
+    as for info. Use the same history requirements and limits as
+    CompareHistory. The walk needs no trees.
+    """
+    match \exhaustive\ _Read.history_pair(_objects, local, upstream)
+    | (let a: ObjectId, let b: ObjectId) =>
+      _HistoryWalk(_objects, _objects)(a, b)
+    | let err: GitError => err
+    end
+
+  fun merge_bases(left: ObjectId, right: ObjectId)
+    : (Array[ObjectId] val | GitError)
+  =>
+    """
+    Return all best common ancestors in unspecified order. Unrelated
+    histories give an empty array. Use the same tag rules and limits
+    as compare_history.
+    """
+    match \exhaustive\ compare_history(left, right)
+    | let result: HistoryComparison => result.bases
+    | let err: GitError => err
+    end
+
+  fun commit_range(base: ObjectId, tip: ObjectId)
+    : (Array[ObjectId] val | GitError)
+  =>
+    """
+    List the commits in base..tip, children before parents. Follow tags
+    at both starts as for info. See CommitRange for order, history
+    requirements and limits. The walk needs no trees.
+    """
+    match \exhaustive\ _Read.history_pair(_objects, base, tip)
+    | (let a: ObjectId, let b: ObjectId) =>
+      _HistoryWalk(_objects, _objects).range(a, b)
+    | let err: GitError => err
+    end
+
   fun _target(target: (String | ObjectId)): (ObjectId | MissingRef) =>
     match \exhaustive\ target
     | let id: ObjectId => id
