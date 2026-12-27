@@ -150,6 +150,33 @@ primitive _Read
       InvalidData
     end
 
+  fun tag_limit(): USize => 32
+
+  fun peel_object(objects: (_Objects | _IndexedStore), id: ObjectId)
+    : (GitObject | GitError)
+  =>
+    var current = id
+    var expected: (ObjectKind | None) = None
+    for depth in Range[USize].through(0, tag_limit()) do
+      match \exhaustive\ read_object(objects, current)
+      | let item: GitObject =>
+        if (expected isnt None) and (expected isnt item.kind) then
+          return InvalidData
+        end
+        if item.kind isnt TagKind then return item end
+        if depth == tag_limit() then return InvalidData end
+        try
+          let info = TagInfo._parse(item.id, item.body)?
+          current = info.target
+          expected = info.target_kind
+        else
+          return InvalidData
+        end
+      | let err: GitError => return err
+      end
+    end
+    InvalidData
+
   fun _get(objects: (_Objects | _IndexedStore), key: String)
     : (_Object | GitError)
   =>
@@ -217,7 +244,7 @@ primitive _Read
   =>
     try
       var raw = id._raw()?
-      for i in Range[USize].through(0, 32) do
+      for i in Range[USize].through(0, tag_limit()) do
         let obj =
           match \exhaustive\ _get(objects, raw)
           | let result: _Object => result
@@ -521,6 +548,14 @@ class val Snapshot
     does not check reachability, file modes or paths.
     """
     _Read.read_object(_objects, id)
+
+  fun peel_object(id: ObjectId): (GitObject | GitError) =>
+    """
+    Follow annotated tags in this store to a commit, tree or blob.
+    Authorize the entire chain. The store can contain unrelated objects.
+    See OpenRepository.peel_object for tag checks, limits and errors.
+    """
+    _Read.peel_object(_objects, id)
 
   fun tag_info(id: (ObjectId | None) = None): (TagInfo | None | GitError) =>
     """

@@ -214,6 +214,23 @@ primitive OpenRepository
     """
     _Local(dir).read_object(id)
 
+  fun peel_object(dir: FilePath, id: ObjectId): (GitObject | GitError) =>
+    """
+    Follow up to 32 annotated tags to the first commit, tree or blob.
+    Return that object without parsing its body. For a non-tag ID this
+    gives the same result as read_object.
+
+    Check each tag as in tag_info. Require each declared target kind
+    to match the next object. An invalid tag, a mismatch or a longer
+    chain gives InvalidData. A missing object gives MissingObject.
+    This operation does not verify signatures.
+
+    Authorize access to the entire chain, even for objects unreachable
+    from refs. Use the directory and rights from read_object. One
+    indexed read budget covers all lookups. Skip ref discovery.
+    """
+    _Local(dir).peel_object(id)
+
   fun tag_info(dir: FilePath, target: (String | ObjectId))
     : (TagInfo | None | GitError)
   =>
@@ -460,6 +477,14 @@ class val Repository
     """
     _Read.read_object(_objects, id)
 
+  fun peel_object(id: ObjectId): (GitObject | GitError) =>
+    """
+    Follow annotated tags in this store to a commit, tree or blob.
+    Authorize the entire chain. The store can contain unrelated objects.
+    See OpenRepository.peel_object for tag checks, limits and errors.
+    """
+    _Read.peel_object(_objects, id)
+
   fun snapshot(name: String): (Snapshot | GitError) =>
     """
     Resolve HEAD or a full ref name. To edit files on an existing branch,
@@ -616,6 +641,12 @@ class _Local
   fun ref read_object(id: ObjectId): (GitObject | GitError) =>
     match \exhaustive\ _indexed(id)
     | (_, let store: _IndexedStore) => store.read_object(id)
+    | let err: GitError => err
+    end
+
+  fun ref peel_object(id: ObjectId): (GitObject | GitError) =>
+    match \exhaustive\ _indexed(id)
+    | (_, let store: _IndexedStore) => store.peel_object(id)
     | let err: GitError => err
     end
 

@@ -133,7 +133,7 @@ actor Main
       let reading_object = (op == "object-pin") or (op == "parse-pin")
       let inspecting =
         building or dates or reading_tag or reading_object or
-        (op == "local-info") or (op == "local-info-pin")
+        (op == "peel-pin") or (op == "local-info") or (op == "local-info-pin")
       let history = (op == "first-parent") or (op == "first-parent-pin")
       let filtered = (op == "path-history") or (op == "path-history-pin")
       if inspecting or exporting or history or filtered or
@@ -153,7 +153,7 @@ actor Main
           | "local-tag-pin" | "local-times-pin" | "local-info-pin" | "file-pin"
           | "added-pin" | "includes-pin" | "first-parent-pin" | "ancestor-pin"
           | "build-index-pin" | "path-history-pin"
-          | "entries-pin" | "object-pin" | "parse-pin"
+          | "entries-pin" | "object-pin" | "parse-pin" | "peel-pin"
           | "indexed-export-dir-pin" =>
             try git.ObjectId.from_hex(name)?
             else
@@ -165,6 +165,14 @@ actor Main
         if building then
           match \exhaustive\ git.OpenRepository.index_bytes(dir, tip)
           | let data: String => env.out.write(data)
+          | let err: git.GitError => _fail(env, err)
+          end
+          return
+        end
+        if op == "peel-pin" then
+          let peeled = git.OpenRepository.peel_object(dir, tip as git.ObjectId)
+          match \exhaustive\ peeled
+          | let item: git.GitObject => env.out.print(item.id.hex)
           | let err: git.GitError => _fail(env, err)
           end
           return

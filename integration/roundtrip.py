@@ -954,6 +954,19 @@ def entries(git, run, repo):
 
     git("update-ref", "refs/heads/old", previous)
 
+    def annotate(name, target):
+        git("-c", "advice.nestedTag=false", "tag", "-a", "-m", name, name, target)
+        return git("rev-parse", "refs/tags/" + name).strip()
+
+    leaf = annotate("asset", blob)
+    folder = annotate("folder", child)
+    nested = annotate("nested", leaf)
+    for cmd in ("check-peel-pin", "shallow-peel-pin"):
+        assert not run(cmd, tag, repo, failure=b"Check")
+    assert not run("peel-pin", "HEAD", repo, failure=b"40 lowercase")
+    assert not run("peel-pin", nested, repo, "extra", failure=b"Check")
+    assert not run("peel-pin", "1" * 40, repo, failure=b"object is missing")
+
     def matches(prefix):
         expected = git("rev-parse", b"--disambiguate=" + prefix)
         assert run("matching-ids", prefix, repo) == expected, prefix
@@ -978,6 +991,9 @@ def entries(git, run, repo):
         target = git("cat-file", "tag", tag).split(b"\n", 1)[0]
         assert run("parse-pin", tag, repo) == target.split(b" ", 1)[1] + b"\n"
         assert run("parse-pin", blob, repo) == git("cat-file", "-s", blob)
+        for oid in (tip, child, blob, tag, leaf, folder, nested):
+            expected = git("rev-parse", "--verify", oid + b"^{}")
+            assert run("peel-pin", oid, repo) == expected
         for oid in (tip, child, tag, blob, previous):
             for digits in (4, 5, 39, 40):
                 matches(oid[:digits])
@@ -991,6 +1007,7 @@ def entries(git, run, repo):
         head.write_bytes(b"invalid")
         assert not run("entries", "HEAD", repo, "dir=", failure=b"malformed")
         assert run("parse-pin", tip, repo) == tree + b"\n"
+        assert run("peel-pin", nested, repo) == blob + b"\n"
         assert run("entries-pin", tip, repo, "dir=")
         assert run("matching-ids", tip, repo) == tip + b"\n"
         head.write_bytes(saved)
@@ -1037,7 +1054,11 @@ def entries(git, run, repo):
                   data=b"bad").strip()
         assert not run("parse-pin", oid, repo, failure=b"malformed")
         assert run("object-pin", oid, repo) == kind.encode() + b" 3\nbad"
-    print("Verified parsed objects and local directory listings against Git")
+    wrong = b"object " + blob + b"\ntype tree\ntag invalid\n\nnote"
+    bad = git("hash-object", "--literally", "-t", "tag", "-w", "--stdin",
+              data=wrong).strip()
+    assert not run("peel-pin", bad, repo, failure=b"malformed")
+    print("Verified parsed and peeled objects and local directory listings against Git")
     return (("blob", blob), ("tree", tree), ("commit", tip), ("tag", tag))
 
 
