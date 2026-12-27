@@ -40,6 +40,16 @@ class \nodoc\ iso _TestMatches is UnitTest
     let view = _Fixture.snapshot(commit, recover val [commit; tree] end)?
     let refs: Map[String, ObjectId] val = recover val Map[String, ObjectId] end
     let repo = Repository._create(refs, view._store())
+    let synthetic: _Objects =
+      recover val
+        let store = Map[String, _Object]
+        store(_Hex.decode(zero)?) = tree
+        store(commit.id) = commit
+        store
+      end
+    let inventory = Repository._create(refs, synthetic).object_ids()
+    h.assert_eq[USize](1, inventory.size())
+    h.assert_eq[String](_Hex(commit.id), inventory(0)?.hex)
     for bad in [as String: ""; "abc"; "ABCD"; "xyz0"; zero + "0"].values() do
       h.assert_true(view.matching_ids(bad) is InvalidRequest)
       h.assert_true(repo.matching_ids(bad) is InvalidRequest)

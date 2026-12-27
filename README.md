@@ -235,6 +235,8 @@ Use `git.ReadPack.repository(pack)` to decode a self-contained pack once. The re
 
 Call `repo.read_object(id)` for an exact object or `repo.at_id(hex)` for a snapshot at a commit or an annotated tag that resolves to a commit. The pack must contain the root tree. Use `repo.peel_object(id)` for tags that point to blobs or trees. You can select several commits from the same repository. A lookup can fail if an object is missing. Named lookups such as `repo.snapshot("HEAD")` give `MissingRef`.
 
+Call `repo.object_ids()` to list every nonzero ID in the store in ascending hexadecimal order. The list can include objects that no ref reaches. The store can omit objects from the original repository. Run `"$UPDATE" pack-ids` with `objects.pack` in the private directory for one full ID per line. Require exit 0. A failed write can truncate output even at exit 0. Use `repo.object_ids()` when you need the complete list. Share the list only with callers who can see every object ID in the store.
+
 To inspect one object, put `objects.pack` in the private directory. Run `"$UPDATE" pack-object "$ID" >object.bin` with the [same precautions and output format](#reading-an-object-by-id) as `object-pin`.
 
 #### Parsing one object

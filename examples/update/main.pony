@@ -28,6 +28,15 @@ actor Main
         _diff_lines(env, op)
         return
       end
+      if op == "pack-ids" then
+        if (args.size() != 2) or (args(1)? != op) then error end
+        match \exhaustive\ _pack_repository(env)
+        | let repo: git.Repository => _print_ids(env, repo.object_ids())
+        | let err: git.GitError => _fail(env, err)
+        | None => None
+        end
+        return
+      end
       let name =
         match op
         | "want-all" | "bundle" | "want-refresh" | "remote-head" => ""
@@ -57,10 +66,7 @@ actor Main
         if (args(1)? != op) or (args.size() != 4) then error end
         let dir = _indexed_dir(env, args(3)?)
         match \exhaustive\ git.OpenRepository.matching_ids(dir, name)
-        | let ids: Array[git.ObjectId] val =>
-          let lines = recover iso String(ids.size() * 41) end
-          for id in ids.values() do lines .> append(id.hex) .> push(10) end
-          env.out.write(consume lines)
+        | let ids: Array[git.ObjectId] val => _print_ids(env, ids)
         | git.InvalidRequest =>
           env.err.print("Supply 4 to 40 lowercase hexadecimal digits.")
           env.exitcode(1)
@@ -126,10 +132,7 @@ actor Main
                 git.OpenRepository.merge_bases(dir, base, tip)
               end
             match \exhaustive\ result
-            | let ids: Array[git.ObjectId] val =>
-              let lines = recover iso String(ids.size() * 41) end
-              for id in ids.values() do lines .> append(id.hex) .> push(10) end
-              env.out.write(consume lines)
+            | let ids: Array[git.ObjectId] val => _print_ids(env, ids)
             | let err: git.GitError => _fail(env, err)
             end
           end
@@ -957,6 +960,19 @@ actor Main
       end
     end
 
+  fun _print_ids(env: Env, ids: Array[git.ObjectId] val) =>
+    let lines = recover iso String(ids.size() * 41) end
+    for id in ids.values() do lines .> append(id.hex) .> push(10) end
+    env.out.write(consume lines)
+
+  fun _pack_repository(env: Env): (git.Repository | git.InvalidData | None) =>
+    try git.ReadPack.repository(ReadInput.pack(env)?)
+    else
+      env.err.print("Cannot read objects.pack. Check the path and size.")
+      env.exitcode(1)
+      None
+    end
+
   fun _saved_object(env: Env, op: String, name: String) ? =>
     if (env.args.size() != 3) or (env.args(1)? != op) then error end
     let id =
@@ -967,16 +983,12 @@ actor Main
       end
     let result =
       if op == "pack-object" then
-        try git.ReadPack.repository(ReadInput.pack(env)?)
-        else
-          env.err.print("Cannot read objects.pack. Check the path and size.")
-          env.exitcode(1)
-          return
-        end
+        _pack_repository(env)
       else
         git.ReadBundle(ReadInput.bundle(env)?)
       end
     match \exhaustive\ result
+    | None => None
     | let repo: git.Repository => _object_body(env, repo.read_object(id))
     | let err: git.GitError => _fail(env, err)
     end

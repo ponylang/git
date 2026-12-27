@@ -482,6 +482,20 @@ class val Repository
     refs = names
     _objects = objects
 
+  fun object_ids(): Array[ObjectId] val =>
+    """
+    List all nonzero IDs in this store in ascending hexadecimal order.
+    Include objects that no ref reaches. The store can omit objects
+    from the original repository. Share the list only with callers
+    who can see the names of all objects in the store.
+    """
+    let names = Array[String](_objects.size())
+    let zero = _Names.raw_zero()
+    for raw in _objects.keys() do
+      if raw != zero then names.push(raw) end
+    end
+    _SortedIds(names)
+
   fun matching_ids(prefix: String): (Array[ObjectId] val | GitError) =>
     """
     List matching IDs in this store, including unrelated objects.
