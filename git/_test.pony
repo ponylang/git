@@ -59,6 +59,7 @@ actor \nodoc\ Main is TestList
     test(_TestCommitTimes)
     test(_TestAdditions)
     test(_TestDiffTrees)
+    test(_TestStagedDiff)
     test(_TestDiffLimits)
     test(_TestAdditionKinds)
     test(_TestAdditionHistory)

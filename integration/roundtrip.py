@@ -902,6 +902,20 @@ def entries(git, run, repo):
     print("Verified local directory listings against Git")
 
 
+def diff_fields(raw):
+    fields = raw.split(b"\0")
+    assert fields.pop() == b"" and len(fields) % 2 == 0
+    expected = bytearray()
+    for i in range(0, len(fields), 2):
+        left, right, old, new, _ = fields[i][1:].split()
+        for mode, oid in ((left, old), (right, new)):
+            if mode != b"000000":
+                expected.extend(mode + b" " + oid)
+            expected.append(0)
+        expected.extend(fields[i + 1] + b"\0")
+    return expected
+
+
 def staging_index(git, run, repo):
     dot = repo / ".git"
     index = dot / "index"
@@ -913,7 +927,18 @@ def staging_index(git, run, repo):
         expected = git("ls-files", "--stage", "-z")
         assert run("index", dot) == expected
 
+    def compare(base, pin):
+        raw = git("diff", "--cached", "--ita-invisible-in-index", "--raw",
+                  "--no-renames", "--no-abbrev", "-z", base)
+        assert run("diff-staged", pin, dot) == diff_fields(raw)
+
     assert not run("index", dot)
+    assert not run("diff-staged", "empty", dot)
+    assert not run("diff-staged", "1" * 40, dot, failure=b"object is missing")
+    assert not run("diff-staged", "HEAD", dot, failure=b"40 lowercase")
+    for cmd in ("check-diff-staged", "shallow-diff-staged"):
+        assert not run(cmd, "empty", dot, failure=b"Check")
+    assert not run("diff-staged", "empty", dot, "extra", failure=b"Check")
     git("read-tree", "--empty")
     verify(2)
     blob = git("hash-object", "-w", "--stdin", data=b"file").strip()
@@ -926,24 +951,63 @@ def staging_index(git, run, repo):
         b"100644 " + blob + b"\traw/\xff\n\t",
     ]
     git("update-index", "-z", "--index-info", data=b"\0".join(rows) + b"\0")
-    git("write-tree")
+    original = git("write-tree").strip()
     verify(2)
+    compare(parent, "empty")
+    tip = git("commit-tree", original, data=b"base").strip()
+    git("tag", "-a", "base", "-m", "base", tip)
+    tag = git("rev-parse", "refs/tags/base").strip()
+    compare(tip, tag)
+    verify(4)
+    index.unlink()
+    assert run("diff-staged", tip, dot) == run("diff-pins", tip, parent, dot)
+    other = git("hash-object", "-w", "--stdin", data=b"changed").strip()
+    changes = [
+        b"100644 " + other + b"\ta",
+        b"100644 " + blob + b"\tbin/run",
+        b"100644 " + blob + b"\tlink",
+        b"100644 " + blob + b"\tlong",
+        b"100644 " + other + b"\tmodule/child",
+        b"100644 " + other + b"\traw/\xff\n\t",
+        b"100644 " + other + b"\tz",
+    ]
+    git("update-index", "-z", "--index-info", data=b"\0".join(changes) + b"\0")
+    compare(tip, tip)
     git("update-index", "--skip-worktree", "bin/run")
     git("update-index", "--assume-unchanged", "link")
     (repo / "future").write_bytes(b"intent")
     git("add", "-N", "future")
     verify(3)
-    conflicts = b"".join(
-        b"100644 " + blob + b" %d\tconflict\0" % stage for stage in (1, 2, 3))
-    git("update-index", "-z", "--index-info", data=conflicts)
+    compare(parent, "empty")
+    compare(tip, tag)
     verify(4)
+    git("repack", "-adq")
+    compare(tip, tag)
+    missing = git("hash-object", "--stdin", data=b"absent").strip()
+    git("update-index", "--add", "--cacheinfo", "100644", missing, "missing")
+    compare(tip, tip)
+    empty = run("diff-staged", "empty", dot)
+    with as_link(dot / "objects"):
+        assert not run("diff-staged", tip, dot, failure=b"Cannot read")
+        assert run("diff-staged", "empty", dot) == empty
+    clean = index.read_bytes()
+    for stages in ((1,), (2,), (3,), (1, 2, 3)):
+        index.write_bytes(clean)
+        conflicts = b"".join(
+            b"100644 " + blob + b" %d\tconflict\0" % stage for stage in stages)
+        git("update-index", "-z", "--index-info", data=conflicts)
+        verify(4)
+        for base in ("empty", tip):
+            assert not run("diff-staged", base, dot, failure=b"Unsupported")
     good = index.read_bytes()
     with as_link(index):
+        assert not run("diff-staged", "empty", dot, failure=b"Cannot read")
         assert not run("index", dot, failure=b"Cannot read")
     with as_link(dot):
         assert not run("index", dot, failure=b"Cannot read")
     index.write_bytes(good[:-1] + bytes([good[-1] ^ 1]))
     assert not run("index", dot, failure=b"malformed")
+    assert not run("diff-staged", "empty", dot, failure=b"malformed")
     index.write_bytes(good[:-20] + bytes(20))
     assert not run("index", dot, failure=b"Unsupported")
     for extra in (0, 1):
@@ -1582,16 +1646,7 @@ def additions(directory, git, run, repo, env):
                           (annotation, main), (root, annotation), (side, side)):
             raw = git("diff-tree", "--no-renames", "-r", "--raw", "-z",
                       "--no-abbrev", base, tip)
-            fields = raw.split(b"\0")
-            assert fields.pop() == b"" and len(fields) % 2 == 0
-            expected = bytearray()
-            for i in range(0, len(fields), 2):
-                left, right, old, new, _ = fields[i][1:].split()
-                for mode, oid in ((left, old), (right, new)):
-                    if mode != b"000000":
-                        expected.extend(mode + b" " + oid)
-                    expected.append(0)
-                expected.extend(fields[i + 1] + b"\0")
+            expected = diff_fields(raw)
             actual = run("diff-pins", base, tip, source)
             assert actual == expected, (base, tip, actual, expected)
 

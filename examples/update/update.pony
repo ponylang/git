@@ -3,6 +3,7 @@ List one local directory with OpenRepository.entries.
 List commits in a two-dot range with OpenRepository.commit_range.
 Read staging entries and conflict stages with OpenRepository.index.
 Read exact object bytes with OpenRepository.read_object.
+Compare staged changes with OpenRepository.diff_staged.
 Count commits ahead and behind with OpenRepository.compare_history.
 Find all best common ancestors with OpenRepository.merge_bases.
 Compare two IDs with OpenRepository.diff.

@@ -53,6 +53,16 @@ Allow at most 250,000 names in the Git directory and 100,000 entries in the inde
 
 On Unix, run `build/release/update index .git >index.bin` in a private workspace. Reject arguments starting with `-pony` or `--pony` before launch. The example writes the same fields as `git ls-files --stage -z` and omits the flags. Each record contains the mode, ID and stage separated by spaces, then a tab, the raw path and a NUL byte. Keep these bytes out of CI logs. Check the exit status. A failed write can truncate the output even at exit 0. Use the library directly for a complete listing.
 
+#### Comparing staged changes
+
+Use `git.OpenRepository.diff_staged(dir, base)` to compare a commit with the saved index. Pass an `ObjectId` for a commit or an annotated tag that leads to a commit. Pass `None` to compare with an empty tree before the first commit. The reader skips refs and the working tree. A missing index means every base file appears as a deletion.
+
+The result is an immutable array of [tree changes](#comparing-two-commits) or a `GitError`. The reader compares paths, modes and object IDs. A conflict anywhere in the index gives `Unsupported`. The reader treats intent-to-add entries as absent. It includes entries marked with `assume_valid` or `skip_worktree`. It does not read leaf contents except as delta bases.
+
+The [staging index rules](#reading-the-staging-index) apply. For a commit, also grant `FileSeek` and apply the [indexed read limits](#reading-one-local-snapshot). The reader visits all base trees. Each visit counts toward the tree byte and entry limits, even for a repeated tree. Allow 128 MiB of tree data, 100,000 entries and 16 MiB of base paths including directory prefixes. Each path can contain up to 4,096 bytes and 64 components.
+
+On Unix, run `build/release/update diff-staged "$BASE_ID" .git` with a full lowercase ID. Substitute `empty` for the ID to use an empty base. Follow the [output format and precautions for diff-pins](#comparing-two-commits).
+
 #### Reading one local snapshot
 
 Use `OpenRepository.snapshot(dir, "HEAD")` when the history exceeds the [reader limits](#limits). Use a full branch name such as `refs/heads/main` to edit files on an existing branch. For a pinned commit or annotated tag, call `OpenRepository.at_id(dir, hex)` with the full lowercase ID. It skips ref discovery. Grant `FileRead`, `FileStat`, `FileLookup` and `FileSeek` for both calls.

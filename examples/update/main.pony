@@ -16,6 +16,17 @@ actor Main
         | "want-all" | "bundle" | "want-refresh" => ""
         else args(2)?
         end
+      if op == "diff-staged" then
+        if (args(1)? != op) or (args.size() != 4) then error end
+        let dir = _indexed_dir(env, args(3)? where seek = name != "empty")
+        try
+          let base = if name != "empty" then git.ObjectId.from_hex(name)? end
+          _diff(env, git.OpenRepository.diff_staged(dir, base))
+        else
+          _invalid_id(env, "The base ID")
+        end
+        return
+      end
       if op == "index" then
         if (args(1)? != op) or (args.size() != 3) then error end
         let source = _indexed_dir(env, name where seek = false)
