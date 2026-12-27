@@ -136,6 +136,19 @@ class _IndexedStore
     _close()
     result
 
+  fun ref export_directory(id: ObjectId, path: String, destination: FilePath)
+    : (None | GitError)
+  =>
+    let plan = _Export(this)
+    let result =
+      match \exhaustive\ _resolve(id, _Index.limit())
+      | (_, let root: String) => plan.collect_directory(root, path)
+      | let err: GitError => err
+      end
+    _close()
+    if result isnt None then return result end
+    plan.write(destination)
+
   fun ref includes(id: ObjectId, ancestor: ObjectId): (Bool | GitError) =>
     let result =
       match \exhaustive\ _prepare(_Index.limit())

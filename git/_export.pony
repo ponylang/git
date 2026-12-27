@@ -1,7 +1,7 @@
 use "files"
 
 class _Export
-  let _store: _Objects
+  let _store: (_Objects | _IndexedStore)
   var _left: USize
   embed _files: Array[(String, String, Bool)] = Array[(String, String, Bool)]
   embed _dirs: Array[String] = Array[String]
@@ -9,7 +9,7 @@ class _Export
   var _remaining: USize
 
   new create(
-    objects: _Objects,
+    objects: (_Objects | _IndexedStore),
     budget: USize = 134_217_728,
     entries: USize = _Tree.limit())
   =>
@@ -17,12 +17,26 @@ class _Export
     _store = objects
     _left = budget
 
+  fun ref collect_directory(root: String, path: String): (None | GitError) =>
+    if (path == "") or (path.size() > _Path.max_bytes()) or
+      path.contains("\\")
+    then
+      return InvalidRequest
+    end
+    match \exhaustive\ _Read.directory(_store, root, path, _Tree.limit())
+    | let id: String => collect(id)
+    | let err: GitError => err
+    end
+
   fun ref collect(id: String, prefix: String = "", depth: USize = 0)
     : (None | GitError)
   =>
-    if not _store.contains(id) then return MissingObject end
+    let tree =
+      match \exhaustive\ _Read._get(_store, id)
+      | let obj: _Object => obj
+      | let err: GitError => return err
+      end
     try
-      let tree = _store(id)?
       _left = _left -? tree.body.size()
       let listing = _Tree(tree, _remaining)?
       _remaining = _remaining - listing.size()
@@ -35,18 +49,18 @@ class _Export
         end
         _paths = _paths -? (prefix.size() + entry.name.size())
         let path: String = prefix + entry.name
-        let raw = entry.id._raw()?
         match entry.mode
         | "40000" =>
           _dirs.push(path)
-          let result = collect(raw, path + "/", depth + 1)
+          let result = collect(entry.id._raw()?, path + "/", depth + 1)
           if result isnt None then return result end
         | "100644" | "100755" =>
-          if not _store.contains(raw) then return MissingObject end
-          let obj = _store(raw)?
-          if obj.kind != 3 then return InvalidData end
-          _left = _left -? obj.body.size()
-          _files.push((path, obj.body, entry.mode == "100755"))
+          match \exhaustive\ _Read.blob(_store, entry)
+          | let data: String =>
+            _left = _left -? data.size()
+            _files.push((path, data, entry.mode == "100755"))
+          | let err: GitError => return err
+          end
         else return Unsupported
         end
       end

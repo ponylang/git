@@ -3,6 +3,7 @@
 from contextlib import contextmanager
 from hashlib import sha1
 import struct
+import sys
 import subprocess
 import zlib
 
@@ -381,6 +382,86 @@ def check_single(repo, env):
     assert repo.run("local", "HEAD", repo.path, path) == value
 
 
+def check_export(repo, env):
+    if sys.platform != "linux":
+        return
+    data = b"\0binary\xff"
+    oid = repo.loose(b"blob", data)
+    empty = repo.loose(b"tree", b"")
+    child = repo.loose(b"tree", b"40000 empty\0" + empty + b"100755 run\0" + oid)
+    missing = bytes([1]) * 20
+    parent = repo.loose(b"tree", b"100644 file\0" + oid + b"40000 nested\0" + child)
+    commit = repo.select(b"40000 a\0" + parent + b"100644 b\0" + missing)
+    tag = repo.loose(b"tag", b"object %b\ntype commit\ntag v\n\nv\n" % commit.hex().encode())
+    op = "indexed-export-dir"
+    pin = op + "-pin"
+    root = repo.path.parent
+    dest = root / "chosen"
+    repo.check(failure=MISSING)
+    expected = subprocess.check_output(
+        ["git", "--git-dir", repo.path, "show", "HEAD:a/nested/run"], env=env, timeout=15)
+    assert not repo.run(op, "HEAD", repo.path, "dir=a", "out=chosen")
+    assert (dest / "file").read_bytes() == expected
+    assert not (dest / "file").stat().st_mode & 0o111
+    assert (dest / "nested/run").read_bytes() == expected
+    assert (dest / "nested/run").stat().st_mode & 0o111 == 0o111
+    assert (dest / "nested/empty").is_dir()
+    (dest / "file").write_bytes(b"retained")
+    assert not repo.run(op, "HEAD", repo.path, "dir=a", "out=chosen", failure=b"export")
+    assert (dest / "file").read_bytes() == b"retained"
+    assert not repo.run(pin, tag.hex(), repo.path, "dir=a/nested", "out=peeled")
+    assert (root / "peeled/run").read_bytes() == expected
+
+    out = "out=no-output"
+    for args, failure in (
+        ((pin, "HEAD", repo.path, "dir=a", out), b"40 lowercase"),
+        ((op, commit.hex(), repo.path, "dir=a", out), b"ref is missing"),
+        ((op, "HEAD", repo.path, "dir=a"), b"Check"),
+        ((op, "HEAD", repo.path, "dir=a", out, "extra"), b"Check"),
+        (("check-" + op, "HEAD", repo.path, "dir=a", out), b"Check"),
+        (("shallow-" + pin, commit.hex(), repo.path, "dir=a", out), b"Check"),
+        ((op, "HEAD", repo.path, "dir=", out), b"dir=PATH"),
+        ((op, "HEAD", repo.path, "a", out), b"dir=PATH"),
+        ((op, "HEAD", repo.path, "dir=a", "out="), b"out=DEST"),
+        ((op, "HEAD", repo.path, "dir=a", "bad=no-output"), b"out=DEST"),
+        ((op, "HEAD", repo.path, "dir=absent", out), b"path does not exist"),
+        ((op, "HEAD", repo.path, "dir=a/file", out), b"relative directory path"),
+        ((op, "HEAD", repo.path, "dir=..", out), b"relative directory path"),
+        ((op, "HEAD", repo.path, "dir=a\\b", out), b"relative directory path"),
+    ):
+        assert not repo.run(*args, failure=failure)
+        assert not (root / "no-output").exists()
+
+    def reject(failure):
+        assert not repo.run(op, "HEAD", repo.path, "dir=a", out, failure=failure)
+        assert not (root / "no-output").exists()
+
+    with as_link(repo.loose_path(oid)):
+        reject(IO)
+    for suffix, failure in ((b"100644 z\0" + missing, MISSING),
+                            (b"100644 z\0" + empty, BAD),
+                            (b"40000 z\0" + oid, BAD),
+                            (b"120000 z\0" + oid, UNSUPPORTED),
+                            (b"160000 z\0" + missing, UNSUPPORTED)):
+        sub = repo.loose(b"tree", b"100644 file\0" + oid + suffix)
+        repo.select(b"40000 a\0" + sub)
+        reject(failure)
+    repo.select(b"40000 a\0" + missing)
+    reject(MISSING)
+    repo.select(b"40000 a\0" + parent)
+    idx = repo.install(pack([(oid, record(3, data))])).with_suffix(".idx")
+    assert not repo.run(op, "HEAD", repo.path, "dir=a", "out=packed")
+    assert (root / "packed/file").read_bytes() == expected
+    raw = idx.read_bytes()
+    idx.write_bytes(signed(change(raw, 1052, bytes([raw[1052] ^ 1]))))
+    reject(BAD)
+    idx.write_bytes(raw)
+    (repo.path / "HEAD").write_bytes(b"bad\n")
+    reject(BAD)
+    assert not repo.run(pin, commit.hex(), repo.path, "dir=a/nested/empty", "out=blank")
+    assert list((root / "blank").iterdir()) == []
+
+
 def check_history(repo, env):
     def commit(tree, *parents):
         body = b"tree %b\n" % tree.hex().encode()
@@ -487,6 +568,6 @@ def link_check(repo, cid, path, expected):
 
 
 def exercise_indexed(directory, run, env):
-    for case in (check_index, check_deltas, check_depth, check_tree, check_single, check_history, check_paths):
+    for case in (check_index, check_deltas, check_depth, check_tree, check_single, check_export, check_history, check_paths):
         case(Repository(directory / case.__name__, run), env)
         print("Verified indexed reads", case.__name__)

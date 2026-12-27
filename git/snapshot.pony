@@ -196,6 +196,21 @@ primitive _Read
     | let err: GitError => err
     end
 
+  fun directory(
+    objects: (_Objects | _IndexedStore),
+    root: String,
+    path: String,
+    budget: USize)
+    : (String | GitError)
+  =>
+    if path == "" then return root end
+    match \exhaustive\ _Read.lookup(objects, root, path, budget)
+    | let e: Entry =>
+      if e.mode != "40000" then return InvalidRequest end
+      try e.id._raw()? else InvalidData end
+    | let err: GitError => err
+    end
+
   fun lookup(
     objects: (_Objects | _IndexedStore),
     root: String,
@@ -287,13 +302,7 @@ class val Snapshot
   fun _directory(path: String, budget: USize = USize.max_value())
     : (String | GitError)
   =>
-    if path == "" then return _root end
-    match \exhaustive\ _Read.lookup(_objects, _root, path, budget)
-    | let e: Entry =>
-      if e.mode != "40000" then return InvalidRequest end
-      try e.id._raw()? else InvalidData end
-    | let err: GitError => err
-    end
+    _Read.directory(_objects, _root, path, budget)
 
   fun file(path: String): (String | GitError) =>
     """
@@ -463,7 +472,14 @@ class val Snapshot
     FileRead, FileWrite and FileChmod.
     ExportFailed can leave a partial directory. Never reuse that directory.
     """
-    ifdef linux then _export(_root, destination) else Unsupported end
+    ifdef linux then
+      let plan = _Export(_objects)
+      let result = plan.collect(_root)
+      if result isnt None then return result end
+      plan.write(destination)
+    else
+      Unsupported
+    end
 
   fun export_directory(path: String, destination: FilePath)
     : (None | GitError)
@@ -482,24 +498,13 @@ class val Snapshot
     by sibling paths.
     """
     ifdef linux then
-      if (path == "") or (path.size() > _Path.max_bytes()) or
-        path.contains("\\")
-      then
-        return InvalidRequest
-      end
-      match \exhaustive\ _directory(path, _Tree.limit())
-      | let id: String => _export(id, destination)
-      | let err: GitError => err
-      end
+      let plan = _Export(_objects)
+      let result = plan.collect_directory(_root, path)
+      if result isnt None then return result end
+      plan.write(destination)
     else
       Unsupported
     end
-
-  fun _export(id: String, destination: FilePath): (None | GitError) =>
-    let plan = _Export(_objects)
-    let result = plan.collect(id)
-    if result isnt None then return result end
-    plan.write(destination)
 
   fun replay(
     original: Snapshot,

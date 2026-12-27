@@ -20,12 +20,15 @@ actor Main
         _open_bundle(env, op, name)?
         return
       end
-      if (op == "indexed") or (op == "indexed-pin") or
+      let exporting =
+        (op == "indexed-export-dir") or (op == "indexed-export-dir-pin")
+      if exporting or (op == "indexed") or (op == "indexed-pin") or
         (op == "file") or (op == "file-pin") or
         (op == "includes") or (op == "includes-pin") or
         (op == "added") or (op == "added-pin")
       then
-        if (args(1)? != op) or (args.size() != 5) then error end
+        let count: USize = if exporting then 6 else 5 end
+        if (args(1)? != op) or (args.size() != count) then error end
         let rights =
           recover val
             FileCaps
@@ -38,7 +41,7 @@ actor Main
         let path = args(4)?
         let tip: (String | git.ObjectId) =
           match op
-          | "file-pin" | "added-pin" | "includes-pin" =>
+          | "file-pin" | "added-pin" | "includes-pin" | "indexed-export-dir-pin" =>
             try git.ObjectId.from_hex(name)?
             else
               _invalid_id(env, op)
@@ -46,6 +49,28 @@ actor Main
             end
           else name
           end
+        if exporting then
+          let output = args(5)?
+          if not path.at("dir=") or (path.size() == 4) or
+            not output.at("out=") or (output.size() == 4)
+          then
+            env.err.print("Supply dir=PATH and out=DEST for a new directory.")
+            env.exitcode(1)
+            return
+          end
+          let dest = _destination(env, output.trim(4), true)
+          match \exhaustive\ git.OpenRepository.export_directory(
+            dir, tip, path.trim(4), dest)
+          | None => None
+          | git.InvalidRequest =>
+            env.err.print(
+              "Use dir=PATH for a nonempty relative directory path " +
+              "without backslashes.")
+            env.exitcode(1)
+          | let err: git.GitError => _fail(env, err)
+          end
+          return
+        end
         match op
         | "includes" | "includes-pin" =>
           let ancestor =
@@ -463,13 +488,7 @@ actor Main
     env.err.print(err.string())
     env.exitcode(1)
 
-  fun _export(
-    env: Env,
-    snapshot: git.Snapshot,
-    output: String,
-    chmod: Bool,
-    directory: (String | None) = None)
-  =>
+  fun _destination(env: Env, output: String, chmod: Bool): FilePath =>
     let caps =
       recover val
         let rights: FileCaps = FileCaps
@@ -482,7 +501,16 @@ actor Main
         if chmod then rights.set(FileChmod) end
         rights
       end
-    let dest = FilePath(FileAuth(env.root), output, caps)
+    FilePath(FileAuth(env.root), output, caps)
+
+  fun _export(
+    env: Env,
+    snapshot: git.Snapshot,
+    output: String,
+    chmod: Bool,
+    directory: (String | None) = None)
+  =>
+    let dest = _destination(env, output, chmod)
     let result =
       match \exhaustive\ directory
       | let path: String => snapshot.export_directory(path, dest)
