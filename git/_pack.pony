@@ -81,6 +81,8 @@ primitive _Delta
   fun max_depth(): USize => 64
 
   fun apply(base: _Object, code: String, limit: USize): _Object ? =>
+    // Git requires at least four bytes even when the result is empty.
+    if code.size() < 4 then error end
     let input = _Cursor(code)
     if input.size(input.byte()?)? != base.body.size() then error end
     let size = input.size(input.byte()?)?
@@ -184,6 +186,10 @@ class _Pack
   let _budget: _Budget
 
   new create(budget: _Budget = _Budget) => _budget = budget
+
+  fun ref index(data: String): PackIndex ? =>
+    read(data)?
+    _WritePackIndex(data, _offsets)?
 
   fun ref read(data: String): Map[String, _Object] ? =>
     if data.size() < 32 then error end

@@ -125,7 +125,7 @@ class _Inflate
   fun ref _dynamic(bits: _Bits) ? =>
     let n = bits.read(5)? + 257
     let m = bits.read(5)? + 1
-    if n > 286 then error end
+    if (n > 286) or (m > 30) then error end
     let order =
       [ as USize: 16; 17; 18; 0; 8; 7; 9; 6; 10; 5; 11; 4; 12
         3; 13; 2; 14; 1; 15]

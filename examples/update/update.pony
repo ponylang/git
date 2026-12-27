@@ -10,6 +10,7 @@ Compute a tree ID with OpenRepository.staged_tree_id.
 Find commits that change a path with OpenRepository.path_history.
 Prepare a temporary branch deletion with Remote.delete_branch.
 Follow merge parents with OpenRepository.resolve_ancestor.
+Build a pack index with IndexPack.
 Build staging index bytes with OpenRepository.index_bytes.
 Set the executable bit with Put.with_executable.
 List one local directory with OpenRepository.entries.

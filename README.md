@@ -118,6 +118,20 @@ Supply a nonempty path relative to the repository root. The last component can n
 
 On Unix, run `build/release/update entry HEAD .git path=VERSION` or use `entry-pin` with a full lowercase ID. Reject arguments starting with `-pony` or `--pony` before launch. Check for exit 0 and a six-digit octal mode, one space, the full ID and a newline.
 
+#### Building a pack index
+
+Use `git.IndexPack(pack)` to build a version 2 index for a self-contained version 2 SHA-1 pack. A pack index locates objects in the pack. The [staging index](#building-an-index-from-a-commit) lists files.
+
+The result is a `PackIndex` or `InvalidData`. The call decodes the entire pack synchronously under the [pack limits](#limits). It checks the checksum, rejects duplicate object IDs and resolves the deltas. It does not parse commit, tree or tag contents. Referenced objects such as parents can be absent. A malformed, unsupported or oversized pack gives `InvalidData`.
+
+Git 2.56.1 can fail to report the size of an empty blob stored as a delta. In our four-byte delta test, `git index-pack` accepts the pack and `git cat-file blob` reads the blob, but `git cat-file -s` fails.
+
+Use a fresh private directory with an `objects/pack` subdirectory. For a result named `index`, write the original pack as `index.basename + ".pack"` and `index.bytes` as `index.basename + ".idx"` in that subdirectory. The basename is `pack-` followed by the lowercase pack checksum. Check both writes before exposing the directory to readers. Rebuild the index and use the new basename whenever you replace the pack.
+
+Supply that private directory and a known commit ID to `git.OpenRepository.at_id(dir, hex)`. The [local limits](#reading-one-local-snapshot) apply across the store. Use at most 32 packs and 8 MiB of indexes in total.
+
+Run `update index-pack` in a directory with `objects.pack`. Redirect standard output to a new file. On success, the example writes the binary index to standard output and the basename with a newline to standard error. Check for exit 0 and verify the bytes before use. Output can be incomplete even at exit 0.
+
 #### Listing one local directory
 
 Call `git.OpenRepository.entries(dir, "HEAD", "docs")` to list the immediate children of `docs`. Omit the path to list the root. The [local file rules](#reading-one-local-file) apply to targets, permissions, path syntax and indexed reads. The limit of 100,000 entries includes the selected listing and all its ancestor listings.
@@ -897,7 +911,7 @@ Other files can change between attempts. The command does not check whether the 
 
 The reader permits 100,000 advertised refs including HEAD. It permits 100,000 local refs excluding HEAD. Ref names can contain up to 1,024 bytes. The local reader descends up to 64 directories under `refs` and follows up to 16 symbolic ref links. Each tree can contain up to 100,000 entries except during [path history](#finding-changes-to-one-path), which allows up to 1,000,000 entries per page.
 
-Decoding runs synchronously on the calling actor. The HTTPS client does this work on a network actor. Limit response sizes in the transport. The reader accepts at most 8 MiB of advertisement data, 64 MiB of pack data, 100,000 objects and 128 MiB of decoded data including delta instructions and results. It allows 200,000 DEFLATE blocks, 64 delta levels and 32 tag levels when peeling. Paths can have up to 64 components and 4,096 bytes. Export counts each occurrence of a tree or file against 128 MiB and permits 100,000 entries with a total of 16 MiB of relative paths. Edits allow 128 MiB for the original trees on edited paths and 64 MiB for the contents of all puts, rebuilt trees and the commit. This limit counts duplicate input before deduplication. SHA-1 identifies Git objects. Authenticate the server separately.
+Decoding runs synchronously on the calling actor. The HTTPS client does this work on a network actor. Limit response sizes in the transport. The reader accepts at most 8 MiB of advertisement data, 64 MiB of pack data, 100,000 objects and 128 MiB of decoded data including delta instructions and results. Delta instructions with their size headers must total at least four bytes per delta. The reader accepts at most 30 distance codes in a dynamic DEFLATE block. The reader allows 200,000 DEFLATE blocks, 64 delta levels and 32 tag levels when peeling. Paths can have up to 64 components and 4,096 bytes. Export counts each occurrence of a tree or file against 128 MiB and permits 100,000 entries with a total of 16 MiB of relative paths. Edits allow 128 MiB for the original trees on edited paths and 64 MiB for the contents of all puts, rebuilt trees and the commit. This limit counts duplicate input before deduplication. SHA-1 identifies Git objects. Authenticate the server separately.
 
 For `Snapshot.additions` and `OpenRepository.additions`, each side can read 100,000 entries and 128 MiB of tree data across all directory listings. The limits include ancestor listings and repeated visits to shared trees. The comparison can build up to 16 MiB of paths, counting the full path to each directory it descends into and each new leaf. It skips matching subtrees and does not read blobs.
 

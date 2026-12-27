@@ -32,6 +32,18 @@ class \nodoc\ iso _TestZlib is UnitTest
       streams.inflate(empty, 0, 0)?
       h.fail("Accepted a third empty block")
     end
+    // Only the end-of-block code is used. With 32 distance lengths,
+    // the end-of-block code starts a new byte.
+    let table =
+      "01040000000010" +
+      "0000000000000000000000000000000000000000000000000000000000000080"
+    let suffix = "0000000000000001"
+    let allowed = _Hex.decode("780105dd" + table + suffix)?
+    (let decoded, let end_pos) = _Inflate.inflate(allowed, 0, 0)?
+    h.assert_eq[String]("", decoded)
+    h.assert_eq[USize](allowed.size(), end_pos)
+    _reject(h, _Hex.decode("780105de" + table + suffix)?, 0)
+    _reject(h, _Hex.decode("780105df" + table + "00" + suffix)?, 0)
     let valid = _Zlib.store("x")
     _reject(h, "x\x00" + valid.trim(2), 1)
     _reject(h, valid.trim(0, 5) + "\x00\x00" + valid.trim(7), 1)

@@ -11,6 +11,11 @@ actor Main
       let command = if check then args(1)?.trim(6) else args(1)? end
       let shallow = command.at("shallow-")
       let op = if shallow then command.trim(8) else command end
+      if op == "index-pack" then
+        if (args(1)? != op) or (args.size() != 2) then error end
+        _index_pack(env)
+        return
+      end
       if op == "hash-object" then
         _hash_object(env)?
         return
@@ -706,6 +711,22 @@ actor Main
       end
     else
       env.err.print("Check the operation, ref, path and input files.")
+      env.exitcode(1)
+    end
+
+  fun _index_pack(env: Env) =>
+    try
+      match \exhaustive\ git.IndexPack(ReadInput.pack(env)?)
+      | let index: git.PackIndex =>
+        env.err.print(index.basename)
+        env.out.write(index.bytes)
+      | git.InvalidData =>
+        env.err.print(
+          "The pack is malformed, unsupported or exceeds a processing limit.")
+        env.exitcode(1)
+      end
+    else
+      env.err.print("Cannot read objects.pack. Check the path and size.")
       env.exitcode(1)
     end
 
