@@ -151,6 +151,7 @@ class \nodoc\ iso _TestIndexedAccess is UnitTest
         let id = ObjectId._from_hex(hex)?
         h.assert_true(OpenRepository.file(dir, id, "a") is ReadFailed)
         h.assert_true(OpenRepository.peel_object(dir, id) is ReadFailed)
+        h.assert_true(OpenRepository.leaves(dir, id) is ReadFailed)
         h.assert_true(OpenRepository.includes(dir, id, id) is ReadFailed)
         h.assert_true(OpenRepository.diff(dir, id, id) is ReadFailed)
         h.assert_true(OpenRepository.merge_bases(dir, id, id) is ReadFailed)
@@ -347,6 +348,14 @@ class \nodoc\ iso _TestIndexedTree is UnitTest
     let single = _store(dir, _Budget(where count = 1))?
     h.assert_true(single.compare_history(old, other_id) is InvalidData)
     _closed(h, dir)?
+    // The commit, its delta base and both trees fit without the blobs.
+    let listing = _store(dir, _Budget(where count = 4))?
+    let leaves = listing.leaves(id) as Array[TreeLeaf]
+    h.assert_eq[USize](5, leaves.size())
+    _closed(h, dir)?
+    let short_listing = _store(dir, _Budget(where count = 3))?
+    h.assert_true(short_listing.leaves(id) is InvalidData)
+    _closed(h, dir)?
     // The comparison also needs both loose trees.
     let four = _store(dir, _Budget(where count = 4))?
     h.assert_eq[USize](5, (four.additions(id, "") as Array[Addition]).size())
@@ -420,6 +429,7 @@ class \nodoc\ iso _TestIndexedTree is UnitTest
     h.assert_true(OpenRepository.diff(dir, old, id) is InvalidData)
     h.assert_true(OpenRepository.merge_bases(dir, old, id) is InvalidData)
     h.assert_true(OpenRepository.additions(dir, id) is InvalidData)
+    h.assert_true(OpenRepository.leaves(dir, id) is InvalidData)
     let page = OpenRepository.path_history(dir, id, "a/run", 1)
     h.assert_true(page is InvalidData)
     ifdef linux then

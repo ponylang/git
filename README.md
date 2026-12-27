@@ -125,6 +125,16 @@ build/release/update entries-pin "$COMMIT_ID" .git dir=docs >docs.bin
 
 Each record contains a six-digit octal mode, a space, the 40-digit lowercase ID, a tab, the raw name and a NUL byte. The example pads the directory mode to `040000`. Capture the output as bytes and keep it out of CI logs. Names can include tabs and newlines. Check the exit status. A failed write can truncate the output even at exit 0. Use the library directly when you need the complete listing.
 
+#### Listing all leaf paths
+
+Call `snapshot.leaves()` or `git.OpenRepository.leaves(dir, "HEAD")` to list files, links and submodules recursively. The local reader follows the [local file rules](#reading-one-local-file) for targets, rights and indexed reads. It follows annotated tags to a commit and walks its trees. It does not follow leaf entries.
+
+The result is an immutable array of `TreeLeaf` values in path byte order or a `GitError`. Each leaf has a repository-relative `path` and an `entry` with a basename, mode and ID. The list omits directories. A missing tree gives `MissingObject`. A leaf ID can be all zeros or name a missing object. Check for a regular or executable file before using `snapshot.blob(leaf.entry)`.
+
+The walk allows up to 100,000 entries and 128 MiB of tree data. Each visit counts, including repeated subtrees. Paths can total up to 16 MiB including directory prefixes. Each path can have up to 64 components and 4,096 bytes. Exceeding a limit gives `InvalidData`.
+
+On Unix, run `build/release/update leaves HEAD .git` or `build/release/update leaves-pin "$COMMIT_ID" .git`. Use the [directory listing precautions and output format](#listing-one-local-directory). The last field contains the full repository-relative path.
+
 #### Reading one local file
 
 Call `git.OpenRepository.file(dir, "HEAD", "VERSION")` when you need only one file. For a branch or tag, use its full ref name. For a pin, pass `git.ObjectId.from_hex(hex)?` as the second argument. A string always means a ref name. An ID skips ref discovery. The reader peels annotated tags to commits.

@@ -325,6 +325,15 @@ class _IndexedStore
     _close()
     result
 
+  fun ref leaves(id: ObjectId): (Array[TreeLeaf] | GitError) =>
+    let result =
+      match \exhaustive\ _resolve(id, _Index.limit())
+      | (_, let root: String) => _ListLeaves(this, root)
+      | let err: GitError => err
+      end
+    _close()
+    result
+
   fun ref diff_staged(base: ObjectId, items: Array[IndexEntry] val)
     : (Array[TreeChange] | GitError)
   =>

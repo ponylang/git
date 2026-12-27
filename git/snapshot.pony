@@ -409,6 +409,19 @@ class val Snapshot
     """
     recover val _WriteIndex()(_objects, _root) end
 
+  fun leaves(): (Array[TreeLeaf] val | GitError) =>
+    """
+    List files, links and submodules in path byte order. Visit every
+    directory but omit directories from the result. A missing tree gives
+    MissingObject. Leaf objects can be absent. Preserve even zero leaf IDs.
+
+    Allow 128 MiB of tree data and 100,000 entries across tree visits.
+    Each visit counts, including repeated subtrees. Allow 16 MiB of paths
+    including prefixes, 4,096 bytes and 64 components per path.
+    Exceeding a limit gives InvalidData.
+    """
+    recover val _ListLeaves(_objects, _root) end
+
   fun entries(path: String = ""): (Array[Entry] val | GitError) =>
     """
     List a directory in Git order. Omit the path for the root.

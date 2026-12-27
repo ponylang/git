@@ -168,6 +168,7 @@ def check_index(repo, env):
     commit = repo.loose(b"commit", b"tree " + oid.hex().encode() +
                         b"\nauthor A\ncommitter B\n\n")
     assert not repo.run("local-info-pin", commit.hex(), repo.path, failure=UNSUPPORTED)
+    assert not repo.run("leaves-pin", commit.hex(), repo.path, failure=UNSUPPORTED)
     assert not repo.run("object-pin", commit.hex(), repo.path, failure=UNSUPPORTED)
     assert not repo.run("peel-pin", commit.hex(), repo.path, failure=UNSUPPORTED)
     assert not repo.run("local-tag-pin", commit.hex(), repo.path, failure=UNSUPPORTED)

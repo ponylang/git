@@ -14,7 +14,7 @@ class _TreeLeaves
   fun ref apply(
     store: (_Objects | _IndexedStore),
     root: String,
-    visitor: (_StagedDiff | _WriteIndex),
+    visitor: (_StagedDiff | _WriteIndex | _ListLeaves),
     prefix: String = "",
     depth: USize = 0)
     ?
