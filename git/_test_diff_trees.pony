@@ -33,6 +33,18 @@ class \nodoc\ iso _TestDiffTrees is UnitTest
     let tip = _DiffFixture(b, [nested; edited])?
     let rows = DiffTrees(base, tip) as Array[TreeChange] val
     let reverse = DiffTrees(tip, base) as Array[TreeChange] val
+    let moves = ExactRenames(rows) as Array[(TreeChange | ExactRename)] val
+    let back = ExactRenames(reverse) as Array[(TreeChange | ExactRename)] val
+    h.assert_eq[USize](4, moves.size())
+    h.assert_eq[USize](4, back.size())
+    h.assert_is[TreeChange](rows(1)?, moves(0)? as TreeChange)
+    let pair = moves(1)? as ExactRename
+    h.assert_is[TreeChange](rows(0)?, pair.deletion)
+    h.assert_is[TreeChange](rows(2)?, pair.addition)
+    let inverse = back(0)? as ExactRename
+    h.assert_is[TreeChange](reverse(2)?, inverse.deletion)
+    h.assert_is[TreeChange](reverse(0)?, inverse.addition)
+    h.assert_is[TreeChange](reverse(1)?, back(1)? as TreeChange)
     let paths = ["a"; "a.c"; "a/b"; "link"; "z/b"]
     h.assert_eq[USize](paths.size(), rows.size())
     h.assert_eq[USize](paths.size(), reverse.size())

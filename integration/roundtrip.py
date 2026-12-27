@@ -992,6 +992,7 @@ def exercise(directory, program):
     make_tree(directory, git, run)
     make_trees(directory, git, run, repo)
     merge_leaves(directory, git, run)
+    exact_renames(git, run, repo)
     make_index(directory, git, run)
     object_ids = entries(git, run, repo)
     hash_object(directory, git, run, object_ids)
@@ -1278,6 +1279,70 @@ def merge_leaves(directory, git, run):
     files[0].write_bytes(b"".join(row + b"%d\0" % i for i in range(100_001)))
     assert not run(command, status=1, stderr=b"Invalid leaf listing in base.leaves.\n",
                    timeout=60)
+
+
+def exact_renames(git, run, repo):
+    op = "exact-renames"
+    modes = (b"100644", b"100755", b"120000", b"160000")
+    regular, executable, link, module = modes
+    blob = git("hash-object", "-w", "--stdin", data=b"body").strip()
+    empty = git("hash-object", "-w", "--stdin").strip()
+    missing = b"1" * 40
+
+    def commit(*rows):
+        data = bytearray()
+        for path, mode, oid in rows:
+            kind = b"commit" if mode == module else b"blob"
+            data.extend(mode + b" " + kind + b" " + oid + b"\t" + path + b"\0")
+        tree = git("mktree", "-z", "--missing", data=data).strip()
+        return git("commit-tree", tree, data=b"test\n").strip()
+
+    def compare(before, after):
+        expected = git("diff", "-M100%", "--name-status", "-z", before, after)
+        assert run(op, before, after, repo, stderr=b"") == expected
+
+    root = commit()
+    compare(root, root)
+    for old in modes:
+        for new in modes:
+            # A single local object cannot be both a commit and a blob.
+            if old == new == module:
+                oid = root
+            elif module in (old, new):
+                oid = missing
+            else:
+                oid = blob
+            compare(commit((b"z\n", old, oid)), commit((b"a\t\xff", new, oid)))
+
+    left = commit((b"z", regular, empty), (b"b", regular, blob))
+    for mode in (executable, link):
+        right = commit((b"a", regular, empty), (b"b", mode, blob))
+        compare(left, right)
+        compare(right, left)
+    compare(commit((b"a", regular, empty)), commit((b"z", regular, blob)))
+    compare(commit((b"a", link, empty)), commit((b"a", link, blob)))
+    compare(commit((b"a", module, root)), commit((b"a", module, left)))
+
+    # Match the complete diff. Filtering out the first source would
+    # leave an apparently unique move within the test directory.
+    def suite(name):
+        child = git("mktree", "-z", data=b"100644 blob " + blob + b"\t" + name + b"\0")
+        return b"040000 tree " + child.strip() + b"\ttest\0"
+
+    a = git("mktree", "-z", data=b"100644 blob " + blob + b"\tother\0" + suite(b"a"))
+    b = git("mktree", "-z", data=suite(b"b"))
+    before = git("commit-tree", a.strip(), data=b"a\n").strip()
+    after = git("commit-tree", b.strip(), data=b"b\n").strip()
+    assert run(op, before, after, repo) == b"D\0other\0D\0test/a\0A\0test/b\0"
+    before = commit((b"a", regular, blob))
+    after = commit((b"a", link, blob), (b"b", regular, blob))
+    assert run(op, before, after, repo) == b"T\0a\0A\0b\0"
+    for args in ((op, root, root), (op, root, root, repo, "extra"),
+                 ("check-" + op, root, root, repo), ("shallow-" + op, root, root, repo)):
+        assert not run(*args, failure=b"Check the operation")
+    assert not run(op, "bad", root, repo, failure=b"Each exact-renames ID")
+    assert not run(op, root, missing, repo, failure=b"object is missing")
+    print("Verified exact renames against git diff -M100%")
 
 
 def check_tree_pack(git, pack, root):
