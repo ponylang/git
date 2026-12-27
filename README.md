@@ -754,6 +754,19 @@ The [line comparison rules and limits](#comparing-lines) apply. The search count
 
 Save the two bodies as `before` and `after` in a private directory. Run the [update example](examples/update/) with `diff-stat` and check the exit status. Require one complete line with two decimal counts separated by a tab, insertions first. Check for the final newline. A failed write can truncate the output even at exit 0.
 
+Use `git.DiffLines.numstat(before, after)` to distinguish binary changes from line counts. The method compares the contents of two files. It ignores paths, modes, attributes and Git configuration. It cannot distinguish an absent file from an empty one if you pass an empty string for both.
+
+The first matching rule determines the result.
+
+| Condition | Result |
+| --- | --- |
+| Either body exceeds 16 MiB | `InvalidData` |
+| The bytes match | `None` |
+| Either body contains NUL in its first 8,000 bytes | `BinaryDiff` |
+| All other inputs | The result of `DiffLines.stats`, including its limits |
+
+With the same files, run `diff-numstat` in the update example. It writes nothing for equal bodies. For binary changes it writes two dashes separated by a tab and ends the line with LF. For text changes it uses the same format as `diff-stat`. Check the exit status. A failed write can also give empty output at exit 0. Use the library to determine whether the bodies match.
+
 #### Checking line changes
 
 Use `git.DiffLines.check(before, after)` to check a proposed change in CI. The result is an immutable array of `LineIssue` values or `InvalidData`. The [line comparison rules and limits](#comparing-lines) apply. Each affected line appears once in file order. Its `offset` counts the lines before it in `after`. A line can have several findings. The result retains no file contents.

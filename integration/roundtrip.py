@@ -2302,7 +2302,7 @@ def line_changes(directory, run, env):
     assert not run("reverse-hunks", status=1, stderr=invalid, timeout=60)
     after.unlink()
     failed = b"Cannot read before or after"
-    for command in ("diff-lines", "diff-hunks", "diff-stat", "diff-check"):
+    for command in ("diff-lines", "diff-hunks", "diff-stat", "diff-check", "diff-numstat"):
         usage = b"Use " + command.encode()
         for args in ((command, "extra"), ("check-" + command,), ("shallow-" + command,)):
             assert not run(*args, failure=usage)
@@ -2361,6 +2361,29 @@ def line_changes(directory, run, env):
     assert run("diff-check", stderr=b"") == b"0 blank\n"
     print("Verified line diagnostics against git diff --check")
 
+    def write_pair_and_check_numstat(a, b):
+        before.write_bytes(a)
+        after.write_bytes(b)
+        result = subprocess.run(
+            ["git", "diff", "--no-index", "--minimal", "--numstat", "--", "before", "after"],
+            env=env, cwd=directory, capture_output=True, timeout=15)
+        assert result.returncode == int(a != b) and not result.stderr, result
+        expected = b""
+        if a != b:
+            added, deleted, path = result.stdout.split(b"\t", 2)
+            assert path.endswith(b"\n")
+            expected = added + b"\t" + deleted + b"\n"
+        else:
+            assert not result.stdout
+        assert run("diff-numstat", stderr=b"") == expected
+
+    for n in (0, 7999, 8000):
+        content = b"x" * n + b"\0"
+        write_pair_and_check_numstat(content, content)
+        write_pair_and_check_numstat(b"", content)
+        write_pair_and_check_numstat(content, b"new\nlines")
+    print("Verified binary changes and text line counts against git diff --numstat")
+
     def coordinates(field):
         start, _, count = field[1:].partition(b",")
         size = int(count or b"1")
@@ -2376,8 +2399,7 @@ def line_changes(directory, run, env):
         return result.stdout.split(b"\n")
 
     def compare(a, b):
-        before.write_bytes(a)
-        after.write_bytes(b)
+        write_pair_and_check_numstat(a, b)
         expected = bytearray()
         insertions = deletions = 0
         for row in diff(0, a != b):
@@ -2444,13 +2466,14 @@ def line_changes(directory, run, env):
         compare(b, a)
     compare(b"a\n" * 1024, b"b\n" * 1024)
     before.write_bytes(b"a\n" * 1025)
-    for command in ("diff-lines", "diff-hunks", "diff-stat", "diff-check"):
+    for command in ("diff-lines", "diff-hunks", "diff-stat", "diff-check", "diff-numstat"):
         assert not run(command, failure=b"Line comparison exceeded a limit")
     with after.open("wb") as out:
         out.truncate(16_777_217)
     assert not run("diff-lines", failure=failed)
     assert not run("diff-hunks", failure=failed)
     assert not run("diff-stat", failure=failed)
+    assert not run("diff-numstat", failure=failed)
     assert not run("diff-check", failure=failed)
     before.unlink()
     after.unlink()

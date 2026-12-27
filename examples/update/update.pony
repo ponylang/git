@@ -2,6 +2,7 @@
 Use diff-check with DiffLines.check to check whitespace and conflict markers.
 Compare raw file bodies with DiffLines. Render hunks with DiffLines.unified.
 Use diff-stat to count insertions and deletions in before and after.
+Use diff-numstat with DiffLines.numstat to report binary changes separately.
 Use similarity to score the file bodies in before and after.
 Use exact-renames to pair unique moves in a local comparison.
 Use match-renames to also pair ambiguous moves by basename and path order.

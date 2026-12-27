@@ -37,11 +37,16 @@ class val LineStats
     insertions = added
     deletions = removed
 
+primitive BinaryDiff
+  """
+  The bodies differ and at least one has a NUL in its first 8,000 bytes.
+  """
+
 primitive DiffLines
   """
   Compare two raw file bodies as lines. An LF ends a line and belongs
   to that line. A nonempty tail counts as one more line. Preserve all
-  bytes, including CR and NUL.
+  bytes, including CR and NUL. Only numstat checks for binary data.
   """
   fun apply(before: String, after: String)
     : (Array[LineChange] val | InvalidData)
@@ -81,6 +86,25 @@ primitive DiffLines
     all files. Ignore Git configuration and attributes.
     """
     try _LineDiff(before, after)?.check()? else InvalidData end
+
+  fun numstat(before: String, after: String)
+    : (LineStats | BinaryDiff | None | InvalidData)
+  =>
+    """
+    Return InvalidData if either body exceeds 16 MiB. Return None for
+    equal bodies. For different bodies, return BinaryDiff if either
+    has a NUL in the first 8,000 bytes. These checks ignore file names,
+    modes, attributes and Git configuration. For all other inputs,
+    count changed lines with the same rules and limits as stats.
+    """
+    if (before.size() > _LineLimits.bytes()) or
+      (after.size() > _LineLimits.bytes())
+    then
+      return InvalidData
+    end
+    if before == after then return None end
+    if _BinaryBody(before) or _BinaryBody(after) then return BinaryDiff end
+    stats(before, after)
 
   fun stats(before: String, after: String): (LineStats | InvalidData) =>
     """

@@ -5,6 +5,7 @@ class \nodoc\ iso _TestDiffLines is UnitTest
   fun name(): String => "git/diff-lines"
 
   fun apply(h: TestHelper) ? =>
+    _numstat(h)?
     let old = "a\nb\nc\nd\n"
     let fresh = "x\na\ny\nz\nc\n"
     let forward = DiffLines(old, fresh) as Array[LineChange] val
@@ -37,6 +38,25 @@ class \nodoc\ iso _TestDiffLines is UnitTest
     _range(h, moves(0)?.after, 0, 0, "")
     _range(h, moves(1)?.before, 3, 0, "")
     _range(h, moves(1)?.after, 2, 1, long)
+
+  fun _numstat(h: TestHelper) ? =>
+    let raw = String.from_array([255; 10])
+    let early: String = "x".mul(7999) + "\x00"
+    let late: String = "x" + early
+    h.assert_true(DiffLines.numstat("", "") is None)
+    h.assert_true(DiffLines.numstat(early, "x".mul(7999) + "\x00") is None)
+    h.assert_true(DiffLines.numstat(early, raw) is BinaryDiff)
+    h.assert_true(DiffLines.numstat(raw, early) is BinaryDiff)
+    h.assert_true(DiffLines.numstat(early, late) is BinaryDiff)
+    let text = DiffLines.numstat(late, raw + "y") as LineStats
+    h.assert_eq[USize](2, text.insertions)
+    h.assert_eq[USize](1, text.deletions)
+    let added = DiffLines.numstat("", late) as LineStats
+    h.assert_eq[USize](1, added.insertions)
+    h.assert_eq[USize](0, added.deletions)
+    let removed = DiffLines.numstat(raw, "") as LineStats
+    h.assert_eq[USize](0, removed.insertions)
+    h.assert_eq[USize](1, removed.deletions)
 
   fun _one(h: TestHelper, a: String, n: USize, b: String, m: USize) ? =>
     let changes = DiffLines(a, b) as Array[LineChange] val
@@ -124,6 +144,19 @@ class \nodoc\ iso _TestLineLimits is UnitTest
     h.assert_true(DiffLines.stats(over, "") is InvalidData)
     h.assert_true(DiffLines.stats("", over) is InvalidData)
     h.assert_true(DiffLines.stats(over, over) is InvalidData)
+    h.assert_true(DiffLines.numstat(exact, exact) is None)
+    h.assert_true(DiffLines.numstat(exact, "\x00") is BinaryDiff)
+    h.assert_true(DiffLines.numstat("\x00", exact) is BinaryDiff)
+    h.assert_true(DiffLines.numstat("", over) is InvalidData)
+    h.assert_true(DiffLines.numstat(over, "") is InvalidData)
+    if byte == 10 then
+      h.assert_true(DiffLines.numstat(over, over) is None)
+      h.assert_true(DiffLines.numstat("\x00", over) is BinaryDiff)
+    else
+      h.assert_true(DiffLines.numstat(over, over) is InvalidData)
+      h.assert_true(DiffLines.numstat(over, "\x00") is InvalidData)
+      h.assert_true(DiffLines.numstat("\x00", over) is InvalidData)
+    end
 
   fun _over(h: TestHelper, a: String, bytes: USize, lines: USize) =>
     h.assert_error({()? => _LineDiff(a, a, bytes, lines)?()? })

@@ -2,6 +2,7 @@
 Check whitespace and conflict markers with DiffLines.check.
 Compare raw file bodies with DiffLines. Render hunks with DiffLines.unified.
 Count insertions and deletions with DiffLines.stats.
+Use DiffLines.numstat to distinguish binary changes from line counts.
 Score two file bodies for possible moves with BlobSimilarity.
 Use ExactRenames to pair exact moves in a complete comparison. Choose
 prefer_basename to pair ambiguous moves as well.
