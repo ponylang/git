@@ -39,6 +39,16 @@ A direct ID can name a missing object. For an annotated tag, it names the tag ob
 
 Use a trusted, stable Git directory with loose or packed refs. `OpenRepository(dir)` scans loose objects and self-contained packs with matching index filenames. It does not use the index contents or run hooks. All object files share the pack limits below. You can still use `OpenRepository.refs(dir)` when the objects exceed these limits. Both methods reject misplaced headers in `packed-refs`. Each peeled ID must immediately follow a ref record. The reader limits metadata to 8 MiB and checks the total of 250,000 directory entries after each directory listing. Linked worktrees, alternates, reftable and concurrent changes are outside this contract. Reopen the directory after changes.
 
+#### Building an index from a commit
+
+Call `snapshot.index_bytes()` to build a fresh version 2 SHA-1 staging index in memory. For a stable local repository, use `git.OpenRepository.index_bytes(dir, target)`. A `String` selects `HEAD` or a full ref name. For a pin, pass an `ObjectId` such as `snapshot.commit` or `git.ObjectId.from_hex(hex)?`. The reader follows annotated tags to a commit. A raw tree ID gives `Unsupported`. The [local snapshot rules](#reading-one-local-snapshot) apply to directory rights and indexed reads.
+
+Both methods return a binary `String` or a `GitError`. They leave the saved index and working tree alone. Each leaf contributes its raw path, mode and ID at stage zero. The index omits empty directories. It has no extensions. The writer sets the timestamps and other stat fields apart from the mode to zero. A missing tree gives `MissingObject`. Links and submodules remain leaves. The reader does not need leaf objects except as delta bases.
+
+Allow 128 MiB of tree data and 100,000 entries across all tree visits. Each visit counts, including repeated trees. Allow 16 MiB of paths including directory prefixes. Each path can contain up to 4,096 bytes and 64 components. A zero leaf ID or a result larger than 16 MiB gives `InvalidData`.
+
+On Unix, set `UPDATE` and `GIT_DIR` to absolute paths for the executable and Git directory. Run `"$UPDATE" build-index HEAD "$GIT_DIR" >new.index` in a fresh private directory outside the worktree. Use `build-index-pin "$ID"` in place of `build-index HEAD` for a full lowercase ID. Reject arguments starting with `-pony` or `--pony` before launch. Keep raw paths out of logs. Check the exit status and validate the checksum. A failed write can truncate the output even at exit 0.
+
 #### Reading the staging index
 
 Use `git.OpenRepository.index(dir)` to read the saved index in a trusted, stable Git directory. Grant `FileRead`, `FileStat` and `FileLookup`. This reads the file named `index` in that directory. It ignores configuration and `GIT_INDEX_FILE`. It does not open the working tree, refs or objects. A missing index gives an empty array.

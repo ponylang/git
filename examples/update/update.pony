@@ -1,5 +1,6 @@
 """
 Follow merge parents with OpenRepository.resolve_ancestor.
+Build staging index bytes with OpenRepository.index_bytes.
 List one local directory with OpenRepository.entries.
 List commits in a two-dot range with OpenRepository.commit_range.
 Read staging entries and conflict stages with OpenRepository.index.
