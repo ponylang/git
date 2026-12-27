@@ -600,6 +600,17 @@ class val Repository
     | MissingRef => MissingRef
     end
 
+  fun diff(base: ObjectId, tip: ObjectId): (Array[TreeChange] val | GitError) =>
+    """
+    Compare two commits in this store. Follow annotated tags using
+    their object headers and read the tree header of each commit.
+    A raw tree ID gives Unsupported. Equal trees can be absent, even
+    at the root. Two all-zero tree IDs also give an empty diff.
+    A missing required tree gives MissingObject.
+    See DiffTrees for result order and traversal limits.
+    """
+    recover val _Read.diff(_objects, base, tip) end
+
   fun compare_history(local: ObjectId, upstream: ObjectId)
     : (HistoryComparison | GitError)
   =>

@@ -1,3 +1,4 @@
+use "collections"
 use "pony_test"
 
 primitive \nodoc\ _DiffFixture
@@ -58,6 +59,99 @@ class \nodoc\ iso _TestDiffTrees is UnitTest
     h.assert_eq[USize](0, same.size())
     let wrong = _Object(2, "40000 bad\x00" + x.id)?
     h.assert_true(DiffTrees(base, _DiffFixture(wrong, [x])?) is InvalidData)
+    _repository(h, a, b, nested, edited, rows)?
+
+  fun _repository(
+    h: TestHelper,
+    a: _Object,
+    b: _Object,
+    nested: _Object,
+    edited: _Object,
+    expected: Array[TreeChange] val)
+    ?
+  =>
+    let old = _Fixture.commit(a, [], "first")?
+    let fresh = _Fixture.commit(b, [old], "next")?
+    let before =
+      _Object(4, "object " + _Hex(old.id) + "\ntype commit\ntag v1\n\n")?
+    let after =
+      _Object(4, "object " + _Hex(fresh.id) + "\ntype commit\ntag v2\n\n")?
+    let items: Array[_Object] val =
+      recover val [old; fresh; before; after; a; b; nested; edited] end
+    let repo = ReadPack.repository(_WritePack(items)?) as Repository
+    let base = ObjectId._create(old.id)
+    let tip = ObjectId._create(fresh.id)
+    let first = ObjectId._create(before.id)
+    let second = ObjectId._create(after.id)
+    let rows = repo.diff(first, second) as Array[TreeChange] val
+    let reverse = repo.diff(tip, base) as Array[TreeChange] val
+    h.assert_eq[USize](expected.size(), rows.size())
+    h.assert_eq[USize](expected.size(), reverse.size())
+    for (i, change) in expected.pairs() do
+      h.assert_eq[String](change.path, rows(i)?.path)
+      h.assert_eq[String](change.path, reverse(i)?.path)
+      _equal(h, change.before, rows(i)?.before)?
+      _equal(h, change.after, rows(i)?.after)?
+      _equal(h, change.before, reverse(i)?.after)?
+      _equal(h, change.after, reverse(i)?.before)?
+    end
+
+    let missing = ObjectId._create(edited.id)
+    let other = _Fixture.commit(a, [old], "same tree")?
+    let broken = _Object(1, "bad")?
+    let commits: Array[_Object] val =
+      recover val [old; fresh; other; broken] end
+    let history = ReadPack.repository(_WritePack(commits)?) as Repository
+    let same = ObjectId._create(other.id)
+    let empty = history.diff(base, same) as Array[TreeChange] val
+    h.assert_eq[USize](0, empty.size())
+    h.assert_true(history.diff(base, tip) is MissingObject)
+    h.assert_true(history.diff(missing, base) is MissingObject)
+    h.assert_true(history.diff(base, missing) is MissingObject)
+    h.assert_true(history.diff(missing, missing) is MissingObject)
+    let bad = ObjectId._create(broken.id)
+    h.assert_true(history.diff(bad, missing) is InvalidData)
+    h.assert_true(history.diff(base, bad) is InvalidData)
+    let root = ObjectId._create(a.id)
+    h.assert_true(repo.diff(root, tip) is Unsupported)
+    h.assert_true(repo.diff(base, root) is Unsupported)
+    let partial: Array[_Object] val = recover val [old; fresh; a; b; nested] end
+    let gap = ReadPack.repository(_WritePack(partial)?) as Repository
+    h.assert_true(gap.diff(base, tip) is MissingObject)
+    h.assert_true(gap.diff(tip, base) is MissingObject)
+    _roots(h)?
+
+  fun _roots(h: TestHelper) ? =>
+    let empty = _Object(2, "")?
+    let folder = _Object(2, "40000 dir\x00" + empty.id)?
+    let a = _Fixture.commit(empty, [], "a")?
+    let b = _Fixture.commit(folder, [], "b")?
+    let zero = _Object(1, "tree " + _Names.zero() + "\n\na")?
+    let other = _Object(1, "tree " + _Names.zero() + "\n\nb")?
+    let items = recover iso Array[_Object] end
+    items .> push(empty) .> push(folder) .> push(a) .> push(b)
+    items .> push(zero) .> push(other)
+    var left = a
+    var right = b
+    for i in Range[USize].till(0, 32) do
+      left = _Object(4, "object " + _Hex(left.id) + "\n")?
+      right = _Object(4, "object " + _Hex(right.id) + "\n")?
+      items .> push(left) .> push(right)
+    end
+    let extra = _Object(4, "object " + _Hex(left.id) + "\n")?
+    items.push(extra)
+    let repo = ReadPack.repository(_WritePack(consume items)?) as Repository
+    let first = ObjectId._create(left.id)
+    let second = ObjectId._create(right.id)
+    let over = ObjectId._create(extra.id)
+    let changes = repo.diff(first, second) as Array[TreeChange] val
+    h.assert_eq[USize](0, changes.size())
+    h.assert_true(repo.diff(over, second) is InvalidData)
+    h.assert_true(repo.diff(second, over) is InvalidData)
+    let x = ObjectId._create(zero.id)
+    let y = ObjectId._create(other.id)
+    let skipped = repo.diff(x, y) as Array[TreeChange] val
+    h.assert_eq[USize](0, skipped.size())
 
   fun _equal(h: TestHelper, a: (Entry | None), b: (Entry | None)) ? =>
     match a

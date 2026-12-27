@@ -166,7 +166,9 @@ actor Main
         _open_bundle(env, op, name)?
         return
       end
-      let packed = (op == "pack-ahead-behind") or (op == "pack-range")
+      let packed =
+        (op == "pack-ahead-behind") or (op == "pack-range") or
+          (op == "pack-diff")
       if packed or (op == "diff-pins") or (op == "merge-bases") or
         (op == "ahead-behind") or (op == "commit-range")
       then
@@ -178,7 +180,9 @@ actor Main
           if packed then
             match \exhaustive\ _pack_repository(env)
             | let repo: git.Repository =>
-              if op == "pack-range" then
+              if op == "pack-diff" then
+                _diff(env, repo.diff(base, tip))
+              elseif op == "pack-range" then
                 _history_ids(env, repo.commit_range(base, tip))
               else
                 _counts(env, repo.compare_history(base, tip))

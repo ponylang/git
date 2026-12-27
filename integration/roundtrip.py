@@ -2503,7 +2503,7 @@ def additions(directory, git, run, repo, env):
     print("Verified first-parent pages from a commit-only pack against git rev-list")
 
     objects.unlink()
-    for cmd in ("pack-ahead-behind", "pack-range"):
+    for cmd in ("pack-ahead-behind", "pack-range", "pack-diff"):
         for args in ((cmd, main), (cmd, main, merge, "extra"),
                      ("check-" + cmd, main, merge), ("shallow-" + cmd, main, merge)):
             assert not run(*args, cwd=history, failure=b"Check the operation")
@@ -2613,14 +2613,29 @@ def additions(directory, git, run, repo, env):
             side + b"\nnext=" + root + b"\n")
         assert not run("path-history-pin", annotation, source, "1", "dir", failure=b"Unsupported")
 
-    def check_diff(source):
+    def check_diff(source=None):
         for base, tip in ((root, side), (side, root), (merge, main), (main, merge),
                           (annotation, main), (root, annotation), (side, side)):
             raw = git("diff-tree", "--no-renames", "-r", "--raw", "-z",
                       "--no-abbrev", base, tip)
             expected = diff_fields(raw)
-            actual = run("diff-pins", base, tip, source)
+            if source is None:
+                actual = run("pack-diff", base, tip, cwd=history)
+            else:
+                actual = run("diff-pins", base, tip, source)
             assert actual == expected, (base, tip, actual, expected)
+
+    # Equal roots need no trees. Changed paths need trees but no blobs.
+    assert not run("pack-diff", outer, side, cwd=history)
+    assert not run("pack-diff", root, side, cwd=history, failure=b"object is missing")
+    trees = set()
+    for start in commits:
+        trees.add(git("rev-parse", start + b"^{tree}").strip())
+        trees.update(git("ls-tree", "-rd", "--format=%(objectname)", start).splitlines())
+    selected = b"\n".join((*ids, *sorted(trees))) + b"\n"
+    objects.write_bytes(git("pack-objects", "--stdout", data=selected))
+    check_diff()
+    print("Verified changes from a pack without blobs against git diff-tree")
 
     check_diff(repo)
     check_info(repo)
