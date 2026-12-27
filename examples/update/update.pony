@@ -8,6 +8,7 @@ Read the advertised name of HEAD with Remote.head_target.
 Read the immediate HEAD name or detached ID with OpenRepository.head.
 List all leaf paths with OpenRepository.leaves.
 Look up a path with OpenRepository.lookup_entry.
+Display short IDs with OpenRepository.short_id and Repository.short_id.
 List matching names with OpenRepository.matching_ids.
 Compute a tree ID with OpenRepository.staged_tree_id.
 Use staged-tree-pack to pack the trees from OpenRepository.staged_tree.

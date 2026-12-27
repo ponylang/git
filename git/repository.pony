@@ -250,6 +250,26 @@ primitive OpenRepository
     if not _FirstParent.valid(limit) then return InvalidRequest end
     _Local(dir).read_log(target, limit)
 
+  fun short_id(dir: FilePath, id: ObjectId, minimum: USize = 7)
+    : (String | GitError)
+  =>
+    """
+    Return the shortest unique prefix of id with at least minimum digits.
+    Set minimum to a value from 4 through 40. Other values give
+    InvalidRequest. If the search succeeds but the full name is absent,
+    return MissingObject.
+
+    Use the same stable directory, rights and limits as matching_ids.
+    Count names even if the object data is unreadable. A search prepares
+    the pack indexes and lists at most one loose object directory.
+    The length can reveal that other names share a prefix. Show the
+    result only to callers who can see all object names. Keep full IDs
+    for pins.
+    """
+    let prefix =
+      try _ShortId.prefix(id, minimum)? else return InvalidRequest end
+    _ShortId(id, minimum, matching_ids(dir, prefix))
+
   fun matching_ids(dir: FilePath, prefix: String)
     : (Array[ObjectId] val | GitError)
   =>
@@ -767,6 +787,16 @@ class val Repository
       if raw != zero then names.push(raw) end
     end
     _SortedIds(names)
+
+  fun short_id(id: ObjectId, minimum: USize = 7): (String | GitError) =>
+    """
+    Return a display prefix as in OpenRepository.short_id. Check only
+    this store. Other stores can contain additional matches. A minimum
+    below 40 requires a scan of all object names in this store.
+    """
+    let prefix =
+      try _ShortId.prefix(id, minimum)? else return InvalidRequest end
+    _ShortId(id, minimum, matching_ids(prefix))
 
   fun matching_ids(prefix: String): (Array[ObjectId] val | GitError) =>
     """

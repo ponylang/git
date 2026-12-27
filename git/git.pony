@@ -46,6 +46,7 @@ OpenRepository.diff_trees. Pass None for an empty side.
 Use DiffTrees to compare two snapshots. Compare commits with
 OpenRepository.diff for a local directory or Repository.diff for
 one store. Pass commit IDs or tags that lead to commits.
+Use short_id on Repository, Snapshot or OpenRepository for display.
 Use matching_ids on Repository, Snapshot or OpenRepository to list
 all names in that store that start with a given ID prefix.
 List all nonzero object IDs in a decoded store with Repository.object_ids.
@@ -66,7 +67,7 @@ Use OpenRepository.head to read HEAD without resolving symbolic refs.
 Use OpenRepository.info to inspect a local commit and find its parents.
 The OpenRepository methods read_object, peel_object, entries, leaves,
 lookup_entry, file, snapshot, at_id, export_directory, resolve_ancestor,
-path_history, matching_ids, info, tag_info, first_parent_log, diff,
+path_history, short_id, matching_ids, info, tag_info, first_parent_log, diff,
 diff_trees, merge_bases, compare_history, commit_range, reachable_commits,
 includes and additions use pack indexes.
 They skip the whole-pack checksum.

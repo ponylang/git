@@ -673,6 +673,16 @@ class val Snapshot
     else _FirstParent(_objects, commit, false, limit)
     end
 
+  fun short_id(id: ObjectId, minimum: USize = 7): (String | GitError) =>
+    """
+    Return a display prefix as in OpenRepository.short_id. Check only
+    this store. Other stores can contain additional matches. A minimum
+    below 40 requires a scan of all object names in this store.
+    """
+    let prefix =
+      try _ShortId.prefix(id, minimum)? else return InvalidRequest end
+    _ShortId(id, minimum, matching_ids(prefix))
+
   fun matching_ids(prefix: String): (Array[ObjectId] val | GitError) =>
     """
     List matching IDs in this store, including unrelated objects.
