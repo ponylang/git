@@ -27,7 +27,12 @@ class \nodoc\ iso _TestPack is UnitTest
     _reject(h, broken, 100)
     h.assert_true(ReadPack.repository(broken) is InvalidData)
     _reject(h, _pack("v" + result.id + delta + full)?, 100)
-    for hex in ["030100"; "03019004"; "0301910301"; "03020161"].values() do
+    let empty = _Delta(base, _Hex.decode("83800000")?, 0)?
+    h.assert_eq[String]("", empty.body)
+    for hex in
+      [ "0300"; "830000"; "030100"; "0301016100"; "03019004"
+        "0301910301"; "03020161" ].values()
+    do
       try
         _Delta(base, _Hex.decode(hex)?, 10)?
         h.fail("Invalid delta " + hex)

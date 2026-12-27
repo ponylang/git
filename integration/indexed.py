@@ -213,6 +213,112 @@ def check_index(repo, env):
     repo.check(body)  # Ignore orphan indexes.
 
 
+def generated_index(repo, env, data, expected):
+    source = repo.path / "objects.pack"
+    source.write_bytes(data)
+    name = "pack-" + data[-20:].hex()
+    index = repo.run("index-pack", cwd=repo.path, stderr=name.encode() + b"\n")
+    assert source.read_bytes() == data
+    assert index == expected
+    oracle = source.with_suffix(".idx")
+    subprocess.run(["git", "index-pack", "--index-version=2", source],
+                   check=True, env=env, stdout=subprocess.PIPE, timeout=15)
+    assert index == oracle.read_bytes()
+    oracle.unlink()
+    path = repo.packs / (name + ".pack")
+    path.write_bytes(data)
+    idx = path.with_suffix(".idx")
+    idx.write_bytes(index)
+    subprocess.run(["git", "verify-pack", idx], check=True, env=env, timeout=15)
+    return path
+
+
+def check_index_pack(repo, env):
+    def reject(*args, reason=b"Check the operation"):
+        assert not repo.run(*args, failure=reason, cwd=repo.path)
+
+    for prefix in ("check-", "shallow-", "check-shallow-"):
+        reject(prefix + "index-pack")
+    reject("index-pack", "extra")
+    reject("index-pack", reason=b"Cannot read objects.pack")
+    source = repo.path / "objects.pack"
+    with source.open("wb") as out:
+        out.truncate(67_108_865)
+    reject("index-pack", reason=b"Cannot read objects.pack")
+    source.write_bytes(pack([])[0][:-1])
+    reject("index-pack", reason=BAD)
+
+    def rows(values):
+        return [(blob(v), record(3, v)) for v in values]
+
+    generated_index(repo, env, *pack([]))
+    generated_index(repo, env, *pack(rows([b""])))
+    values = [b"401", b"105", b"125", b"407"]
+    entries = rows(values)
+    assert [oid.hex()[:4] for oid, _ in entries] == ["ffe7", "ffda", "00c9", "009b"]
+    first = generated_index(repo, env, *pack(entries))
+    stale = first.with_suffix(".idx").read_bytes()
+    first.with_suffix(".idx").unlink()
+    first.unlink()
+    second = generated_index(repo, env, *pack(entries[::-1]))
+    assert first != second
+    idx = second.with_suffix(".idx")
+    current = idx.read_bytes()
+    idx.write_bytes(stale)
+    assert not repo.run("object-pin", blob(values[0]).hex(), repo.path, failure=BAD)
+    idx.write_bytes(current)
+    for value in values:
+        assert repo.run("object-pin", blob(value).hex(), repo.path) == b"blob 3\n" + value
+
+    tree = digest(raw(b"tree", b""))
+    commit = (b"tree " + tree.hex().encode() + b"\nparent " + b"1" * 40 +
+              b"\nauthor A <a@b> 1 +0000\ncommitter A <a@b> 1 +0000\n\nmessage\n")
+    tip = digest(raw(b"commit", commit))
+    tag = b"object " + tip.hex().encode() + b"\ntype commit\ntag v1\n\nnote\n"
+    mixed = [(digest(raw(b"tag", tag)), record(4, tag)), (tip, record(1, commit)),
+             (tree, record(2, b"")), *rows([b"extra"])]
+    generated_index(repo, env, *pack(mixed))
+
+
+def check_empty_delta(repo, env):
+    # Only the base size changes. The final zero declares an empty result.
+    for n, code in ((3, b"\x03\0"), (128, b"\x80\x01\0"), (16384, b"\x80\x80\x01\0")):
+        base = b"a" * n
+        full = record(3, base)
+        delta = record(6, code, bytes([len(full)]))
+        data, index = pack([(blob(base), full), (blob(b""), delta)])
+        check_empty_result(repo, env, data, index, n == 16384)
+
+
+def check_distances(repo, env):
+    # Dynamic block with just an end-of-block symbol. The low five
+    # bits of the fourth byte store the distance count minus one.
+    table = bytes.fromhex("01040000000010") + bytes(31) + b"\x80"
+    for count in (31, 32, 30):
+        header = bytes([0x78, 1, 5, 0xc0 | (count - 1)])
+        stream = header + table + bytes(8 if count == 32 else 7) + b"\x01"
+        data, index = pack([(blob(b""), b"\x30" + stream)])
+        check_empty_result(repo, env, data, index, count == 30)
+
+
+def check_empty_result(repo, env, data, index, accepted):
+    pin = blob(b"").hex()
+    if accepted:
+        generated_index(repo, env, data, index)
+        assert repo.run("object-pin", pin, repo.path) == b"blob 0\n"
+    else:
+        source = repo.path / "objects.pack"
+        source.write_bytes(data)
+        result = subprocess.run(["git", "index-pack", "--index-version=2", source],
+                                env=env, capture_output=True, timeout=15)
+        assert result.returncode != 0, result
+        assert not repo.run("index-pack", cwd=repo.path, failure=BAD)
+        path = repo.install((data, index))
+        assert not repo.run("object-pin", pin, repo.path, failure=BAD)
+        path.with_suffix(".idx").unlink()
+        path.unlink()
+
+
 def check_deltas(repo, env):
     # A forward REF delta points to an OFS delta with a two-byte distance.
     base = bytes(range(160))
@@ -231,9 +337,8 @@ def check_deltas(repo, env):
             (blob(mid), ofs(distance))]
     data, index = pack(rows)
     repo.select(b"100644 a\0" + blob(final))
-    path = repo.install((data, index))
+    path = generated_index(repo, env, data, index)
     idx = path.with_suffix(".idx")
-    subprocess.run(["git", "verify-pack", idx], check=True, env=env, timeout=15)
     repo.check(final)
     repo.file(final)
 
@@ -724,6 +829,7 @@ def link_check(repo, cid, path, expected):
 
 
 def exercise_indexed(directory, run, env):
-    for case in (check_index, check_deltas, check_depth, check_tree, check_single, check_export, check_history, check_paths):
+    for case in (check_index, check_index_pack, check_empty_delta, check_distances, check_deltas, check_depth,
+                 check_tree, check_single, check_export, check_history, check_paths):
         case(Repository(directory / case.__name__, run), env)
         print("Verified indexed reads", case.__name__)

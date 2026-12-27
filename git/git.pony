@@ -9,7 +9,8 @@ Use Snapshot.leaves or OpenRepository.leaves to list files, links and
 submodules recursively.
 Use Snapshot.lookup_entry or OpenRepository.lookup_entry for the mode
 and ID at one path.
-Build a new index with Snapshot.index_bytes or OpenRepository.index_bytes.
+Use IndexPack to generate the matching pack index for a saved pack.
+Build a staging index with Snapshot.index_bytes or OpenRepository.index_bytes.
 The local method uses pack indexes and skips the whole-pack checksum.
 Use OpenRepository.index to read the staging index without opening objects.
 Use OpenRepository.staged_tree_id to compute the staged tree ID.

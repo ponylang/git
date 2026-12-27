@@ -187,7 +187,7 @@ def exercise(directory, program):
             ["git", *args], cwd=repo, input=data, env=env, timeout=15
         )
 
-    def run(*args, failure=None, cwd=directory, status=0, diagnostic=None):
+    def run(*args, failure=None, cwd=directory, status=0, diagnostic=None, stderr=None):
         result = subprocess.run(
             [program, *args, "--ponymaxthreads=1"], cwd=cwd, env=env,
             capture_output=True, timeout=15
@@ -199,6 +199,8 @@ def exercise(directory, program):
                 args, result.returncode, result.stderr)
         if diagnostic is not None:
             assert diagnostic in result.stderr, result
+        if stderr is not None:
+            assert stderr == result.stderr, (args, result.stderr)
         return result.stdout
 
     def advertise(service, filename):
