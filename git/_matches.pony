@@ -16,7 +16,7 @@ class _Matches
     first = _Hex.decode(text + _Names.zero().trim(n))?
     let high = "ffffffffffffffffffffffffffffffffffffffff"
     _last = _Hex.decode(text + high.trim(n))?
-    _zero = _Hex.decode(_Names.zero())?
+    _zero = _Names.raw_zero()
     _limit = limit
 
   fun ref add(raw: String): Bool ? =>
@@ -40,6 +40,10 @@ class _Matches
   fun result(): Array[ObjectId] val =>
     let names = Array[String](_names.size())
     for raw in _names.values() do names.push(raw) end
+    _SortedIds(names)
+
+primitive _SortedIds
+  fun apply(names: Array[String]): Array[ObjectId] val =>
     let ids = recover iso Array[ObjectId](names.size()) end
     for raw in Sort[Array[String], String](names).values() do
       ids.push(ObjectId._create(raw))

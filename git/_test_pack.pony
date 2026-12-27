@@ -114,6 +114,7 @@ class \nodoc\ iso _TestReadPackRepository is UnitTest
   fun apply(h: TestHelper) ? =>
     let empty = ReadPack.repository(_WritePack([])?) as Repository
     h.assert_eq[USize](0, empty.refs.size())
+    h.assert_eq[USize](0, empty.object_ids().size())
     h.assert_true(empty.snapshot("HEAD") is MissingRef)
     let file = _Object(3, "x\x00y")?
     let id = ObjectId._create(file.id)
@@ -135,6 +136,14 @@ class \nodoc\ iso _TestReadPackRepository is UnitTest
     let objects = recover val [annotation; tip; base; tree; old; file] end
     let pack = _WritePack(objects)?
     let repo = ReadPack.repository(pack) as Repository
+    let listed = repo.object_ids()
+    h.assert_eq[USize](objects.size(), listed.size())
+    var previous: String = ""
+    for oid in listed.values() do
+      h.assert_true(previous < oid.hex)
+      previous = oid.hex
+      h.assert_true((repo.read_object(oid) as GitObject).id == oid)
+    end
     h.assert_eq[USize](0, repo.refs.size())
     h.assert_true(repo.snapshot("refs/tags/v1") is MissingRef)
     let before = repo.at_id(_Hex(base.id)) as Snapshot

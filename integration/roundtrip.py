@@ -1024,23 +1024,32 @@ def saved_objects(directory, git, run):
     print("Verified bundle objects against Git")
 
     objects = cache / "objects.pack"
+    listing = "pack-ids"
+    for args in ((listing, "extra"), ("check-" + listing,), ("shallow-" + listing,)):
+        assert not run(*args, cwd=cache, failure=b"Check the operation")
+    assert not run(listing, cwd=cache, failure=b"Cannot read objects.pack")
     op = "pack-object"
     for args in ((op,), (op, tag, "extra"), ("check-" + op, tag), ("shallow-" + op, tag)):
         assert not run(*args, cwd=cache, failure=b"Check the operation")
     for invalid in ("HEAD", "0" * 40, "A" * 40):
         assert not run(op, invalid, cwd=cache, failure=b"40 lowercase")
     assert not run(op, tag, cwd=cache, failure=b"Cannot read objects.pack")
+    objects.write_bytes(git("pack-objects", "--stdout", data=b""))
+    assert run(listing, cwd=cache) == b""
     objects.write_bytes(git("pack-objects", "--stdout", data=blob + b"\n"))
+    assert run(listing, cwd=cache) == blob + b"\n"
     compare(blob, op)
     assert not run(op, commit, cwd=cache, failure=b"object is missing")
     ids = (tag, blob, commit, git("rev-parse", commit + b"^{tree}").strip())
     pack = git("pack-objects", "--stdout", data=b"\n".join(ids) + b"\n")
     objects.write_bytes(pack)
+    assert run(listing, cwd=cache) == b"".join(oid + b"\n" for oid in sorted(ids))
     for oid in ids:
         compare(oid, op)
     objects.write_bytes(pack[:-1])
     assert not run(op, tag, cwd=cache, failure=b"malformed")
-    print("Verified saved pack objects against Git")
+    assert not run(listing, cwd=cache, failure=b"malformed")
+    print("Verified saved pack objects and IDs against Git")
 
 
 def entries(git, run, repo):

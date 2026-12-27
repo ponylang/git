@@ -77,6 +77,9 @@ primitive _Names
 
   fun zero(): String => "0000000000000000000000000000000000000000"
 
+  fun raw_zero(): String =>
+    String.from_array(recover val Array[U8].init(0, 20) end)
+
 class _Packets
   embed _in: _Cursor
 

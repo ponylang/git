@@ -35,6 +35,10 @@ class \nodoc\ iso _TestGitObject is UnitTest
       "# v2 git bundle\n" + _Hex(blob.id) + " " + ref_name + "\n\n"
     let pack = _WritePack(recover val [blob; extra] end)?
     let repo = ReadBundle(header + pack) as Repository
+    let all = repo.object_ids()
+    h.assert_eq[USize](2, all.size())
+    h.assert_true(all.contains(ObjectId._create(extra.id), {(a, b) => a == b }))
+    h.assert_true(all.contains(ObjectId._create(blob.id), {(a, b) => a == b }))
     h.assert_true(repo.snapshot(ref_name) is Unsupported)
     let pin = repo.refs(ref_name)?
     let item = repo.read_object(pin) as GitObject
@@ -101,8 +105,10 @@ class \nodoc\ iso _TestParseObject is UnitTest
     h.assert_eq[String]("zero", tree(1)?.name)
     h.assert_eq[String](_Names.zero(), tree(1)?.id.hex)
     h.assert_eq[String](blob.body, _read(repo, blob)?.parse() as String)
+    let inventory = repo.object_ids()
     for bad in [bad_tag; bad_commit; bad_tree].values() do
       let item = _read(repo, bad)?
+      h.assert_true(inventory.contains(item.id, {(a, b) => a == b }))
       h.assert_true(item.parse() is InvalidData)
       h.assert_eq[String](bad.body, item.body)
     end
