@@ -938,7 +938,7 @@ def test(root, program, retry_program):
             pin = git("rev-parse", "refs/tags/base").strip()
             history_tests(pin)
             git("tag", "-d", "base")
-            bad_id = b"The name, object ID, ID count, metadata or file edit is invalid."
+            bad_id = b"The name, object ID, ID count, limit, metadata or file edit is invalid."
             missing = b"Unsupported capability, object type or format."
             pack_tests()
             selection_tests()

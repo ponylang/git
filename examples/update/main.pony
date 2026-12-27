@@ -54,7 +54,8 @@ actor Main
         (op == "indexed-export-dir") or (op == "indexed-export-dir-pin")
       let dates = (op == "local-times") or (op == "local-times-pin")
       let inspecting = dates or (op == "local-info") or (op == "local-info-pin")
-      if inspecting or exporting or
+      let history = (op == "first-parent") or (op == "first-parent-pin")
+      if inspecting or exporting or history or
         (op == "indexed") or (op == "indexed-pin") or
         (op == "file") or (op == "file-pin") or
         (op == "includes") or (op == "includes-pin") or
@@ -67,7 +68,8 @@ actor Main
         let tip: (String | git.ObjectId) =
           match op
           | "local-times-pin" | "local-info-pin" | "file-pin"
-          | "added-pin" | "includes-pin" | "indexed-export-dir-pin" =>
+          | "added-pin" | "includes-pin" | "first-parent-pin"
+          | "indexed-export-dir-pin" =>
             try git.ObjectId.from_hex(name)?
             else
               _invalid_id(env, op)
@@ -91,6 +93,31 @@ actor Main
             env.out.print(info.author)
             env.out.print(info.committer)
             env.out.write(info.message)
+          | let err: git.GitError => _fail(env, err)
+          end
+          return
+        end
+        if history then
+          let arg = args(4)?
+          let limit =
+            try
+              if arg.size() > 4 then error end
+              let n = arg.usize()?
+              if arg != n.string() then error end
+              n
+            else
+              _invalid_limit(env)
+              return
+            end
+          match \exhaustive\ git.OpenRepository.first_parent_log(dir, tip, limit)
+          | let page: Array[git.CommitInfo] val =>
+            let lines = recover iso String(page.size() * 41) end
+            for item in page.values() do
+              lines .> append(item.id.hex) .> push(10)
+            end
+            env.out.write(consume lines)
+          | git.InvalidRequest if (limit == 0) or (limit > 1_000) =>
+            _invalid_limit(env)
           | let err: git.GitError => _fail(env, err)
           end
           return
@@ -404,6 +431,10 @@ actor Main
       env.err.print("Check the operation, ref, path and input files.")
       env.exitcode(1)
     end
+
+  fun _invalid_limit(env: Env) =>
+    env.err.print("Use a limit from 1 to 1000 in decimal without leading zeros.")
+    env.exitcode(1)
 
   fun _replacement(env: Env, check: Bool, result: (git.Update | git.GitError))
     ?

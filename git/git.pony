@@ -14,10 +14,12 @@ Use DiffTrees to compare two snapshots. Use OpenRepository.diff to
 compare two local IDs.
 Use OpenRepository.info to inspect a local commit and find its parents.
 The OpenRepository methods file, snapshot, at_id, export_directory,
-info, diff, merge_bases, compare_history, includes and additions use pack
-indexes. They skip the whole-pack checksum. Use Snapshot.info to inspect
-commits in memory. Read the dates with CommitInfo.author_time and
-CommitInfo.committer_time.
+info, first_parent_log, diff, merge_bases, compare_history, includes and
+additions use pack indexes. They skip the whole-pack checksum.
+Use Snapshot.info to inspect commits in memory.
+Read dates with CommitInfo.author_time and CommitInfo.committer_time.
+Follow the first parent with Snapshot.first_parent_log
+or OpenRepository.first_parent_log.
 Use ReadPack for a single self-contained pack and a pinned object ID.
 
 For a remote repository, start with Discover.upload. Select a ref with

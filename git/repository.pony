@@ -56,6 +56,28 @@ primitive OpenRepository
     """
     try _select(dir, _Read.pin(hex)?) else InvalidRequest end
 
+  fun first_parent_log(
+    dir: FilePath,
+    target: (String | ObjectId),
+    limit: USize)
+    : (Array[CommitInfo] val | GitError)
+  =>
+    """
+    Read up to limit commits from a stable local repository in first-parent
+    order, starting at target. Use the directory and rights required by
+    info. HEAD and full ref names can lead through annotated tags. An
+    explicit ObjectId must name a commit. A tag ID gives Unsupported.
+    This keeps parent checks the same when you resume a walk. Follow
+    stored parent links. Ignore shallow markers, grafts and replacement
+    refs.
+
+    Use a limit from 1 to 1,000. Other limits give InvalidRequest.
+    See Snapshot.first_parent_log for page boundaries, errors and limits.
+    Each call shares one set of indexes and object budgets across the page.
+    """
+    if not _FirstParent.valid(limit) then return InvalidRequest end
+    _Local(dir).read_log(target, limit)
+
   fun info(dir: FilePath, target: (String | ObjectId))
     : (CommitInfo | GitError)
   =>
@@ -302,6 +324,20 @@ class _Local
         (tip, commit, root, objects)
       | let err: GitError => err
       end
+    | let err: GitError => err
+    end
+
+  fun ref read_log(target: (String | ObjectId), limit: USize)
+    : (Array[CommitInfo] val | GitError)
+  =>
+    match \exhaustive\ _indexed(target)
+    | (let tip: ObjectId, let store: _IndexedStore) =>
+      let peel =
+        match target
+        | let name: String => true
+        else false
+        end
+      store.first_parent_log(tip, peel, limit)
     | let err: GitError => err
     end
 

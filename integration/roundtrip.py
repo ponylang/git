@@ -1267,6 +1267,15 @@ def additions(directory, git, run, repo, env):
         assert run("local-info", "refs/tags/event", source) == expected_info(side)
         assert run("local-info-pin", annotation, source) == expected_info(side)
 
+        for start, count in ((merge, "1"), (merge, "2"), (merge, "1000"),
+                             (main, "3"), (root, "1")):
+            expected = git("rev-list", "--first-parent", "--max-count=" + count, start)
+            assert run("first-parent-pin", start, source, count) == expected
+        assert run("first-parent", "HEAD", source, "2") == merge + b"\n" + main + b"\n"
+        assert run("first-parent", "refs/tags/event", source, "2") == (
+            side + b"\n" + root + b"\n")
+        assert not run("first-parent-pin", annotation, source, "1", failure=b"Unsupported")
+
     def check_diff(source):
         for base, tip in ((root, side), (side, root), (merge, main), (main, merge),
                           (annotation, main), (root, annotation), (side, side)):
@@ -1293,6 +1302,15 @@ def additions(directory, git, run, repo, env):
     check_info(packed)
     check_diff(packed)
     print("Verified changes against git diff-tree for loose and packed commits")
+    for count in ("0", "-1", "01", "1_0", "1001", "10000", "2x", ""):
+        assert not run("first-parent", "HEAD", repo, count, failure=b"limit from 1 to 1000")
+    absent = "refs/heads/absent"
+    assert not run("first-parent", absent, repo, "1", failure=b"ref is missing")
+    for count in ("0", "1001"):
+        assert not run("first-parent", absent, repo, count, failure=b"limit from 1 to 1000")
+    assert not run("first-parent-pin", "0" * 40, repo, "1", failure=b"40 lowercase")
+    assert not run("shallow-first-parent", "HEAD", repo, "1", failure=b"Check")
+    print("Verified first-parent pages against git rev-list")
     for op in ("check-local-info", "shallow-local-info", "check-local-info-pin"):
         assert not run(op, "HEAD", repo, failure=b"Check")
     assert not run("local-info", "HEAD", repo, "extra", failure=b"Check")
