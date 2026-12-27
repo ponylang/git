@@ -146,7 +146,8 @@ class _IndexedStore
     try
       match \exhaustive\ _resolve(id, index_limit)
       | (let commit: ObjectId, let root: String) =>
-        match \exhaustive\ _trees(_selected(root)?, limit)
+        let complete = _Read.trees(this, _selected, _selected(root)?, limit)
+        match \exhaustive\ complete
         | None => (commit, root, _selected)
         | let err: GitError => err
         end
@@ -438,33 +439,4 @@ class _IndexedStore
     match \exhaustive\ _prepare(index_limit)
     | let err: GitError => err
     | None => _Read.target(id, this, true)
-    end
-
-  fun ref _trees(root: _Object, limit: USize): (None | GitError) =>
-    try
-      let pending = [root]
-      var left = limit
-      while pending.size() > 0 do
-        let entries = _Tree(pending.pop()?, left)?
-        left = left - entries.size()
-        for e in entries.values() do
-          if e.mode == "160000" then continue end
-          let id = e.id._raw()?
-          let directory = e.mode == "40000"
-          let seen = directory and _selected.contains(id)
-          match \exhaustive\ get(id)
-          | let obj: _Object =>
-            if directory then
-              if obj.kind != 2 then return InvalidData end
-              if not seen then pending.push(obj) end
-            elseif obj.kind != 3 then
-              return InvalidData
-            end
-          | let err: GitError => return err
-          end
-        end
-      end
-      None
-    else
-      InvalidData
     end

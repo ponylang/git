@@ -751,7 +751,7 @@ Use a single pack when you need one revision offline. To keep all the branch and
 Call `server.fetch_pack("refs/tags/0.8.0", done)` for a named ref or `server.fetch_commit_pack(hex, done)` for a locked commit. Both default to depth one. Use `where depth = 0` to request all available history. The callback receives a `git.PackedSnapshot` or an `https.Failure`. With another HTTP client, use `Fetch.finish_pack` in place of `Fetch.finish`.
 
 1. Read the revision through `result.snapshot`. For an annotated tag, check `snapshot.tip.hex` against the tag ID you selected. Record `snapshot.commit.hex` as the pin. Keep the pin in a trusted place separate from the cache.
-2. Send the result to your actor before writing to disk. Save `result.pack` as binary data in a new private file. Check the write result and `file.errno()` after closing. Keep the file within the same access scope as the repository. The server can send extra objects. Keeping the pack in memory can retain the entire upload response.
+2. Send the result to your actor before writing to disk. Save `result.pack` as binary data in a new private file. Check the write result and `file.errno()` after closing. Keep the file within the same access scope as the repository. Keeping `result.pack` in memory can retain the entire upload response. The server can send extra objects. To omit them, [build a pack from the snapshot](#packing-one-commit-and-its-tree).
 3. Check the file size before reading. Allow at most 64 MiB. Call `ReadPack(bytes, pin)` and require `snapshot.commit.hex == pin` for an exact commit. The reader can also peel a tag ID. The reopened snapshot has no ref name. You can read files. On Linux with a case-sensitive filesystem, you can also [export directories](#exporting-one-directory). Use the snapshot to create a branch on a server that has the source objects. With sufficient history, you can also [fast-forward a branch](#advancing-a-branch). To edit files on an existing branch, fetch it by name.
 
 A shallow pack can omit parents. Check that you can read or export the required files before publishing the pin. A valid pack can lack objects needed for later lookups.
@@ -776,6 +776,18 @@ On case-sensitive Linux, you can export the saved tree or just one directory. Us
 ```
 
 Both commands require the exact lowercase commit ID. They reject an annotated tag object ID even if the pack contains its target. Check the exit status before using the files. A write failure can leave a partial directory. The [directory export limits](#exporting-one-directory) apply.
+
+### Packing one commit and its tree
+
+Call `snapshot.pack_bytes()` to save one revision from a larger repository. The result is a binary `String` or a `GitError`. Keep `snapshot.commit.hex` as a trusted pin separate from the pack. Reopen the pack with `git.ReadPack(bytes, pin)` and check that the returned commit matches the pin.
+
+The new pack includes the selected commit, all its directory trees and the blobs for files and symbolic links. It preserves empty directories and repeated references to the same object. Each distinct object ID has one full record. Record order is unspecified. The pack omits parent commits, tag objects and unrelated objects. It does not follow submodule links. The pack carries no ref names or shallow boundary. A history walk can return `MissingObject`.
+
+**Check who can read the contents.** All selected objects keep their original bodies, including commit messages, signatures, parent IDs, submodule IDs and link targets. The writer skips submodules even if their IDs are all zeros. A missing file, link or directory object gives `MissingObject`.
+
+Each call compresses synchronously and allocates a complete pack. Allow 100,000 entries across distinct trees. Count each tree once, including entries for submodules. Packing does not construct paths. It can succeed even when a later path lookup exceeds the depth limit. The [pack writer limits](#writing-a-pack-of-selected-objects) also apply. A malformed tree, an unexpected object kind or an exceeded limit gives `InvalidData`.
+
+On Unix, put the source `objects.pack` in a private directory. Set `UPDATE` to the absolute path of the example and `PIN` to the full lowercase commit ID. In that directory, run `"$UPDATE" offline-pack "$PIN" >snapshot.pack` with a fresh output path. Redirecting to the input path truncates the source. Check the exit status and reopen the result before using it. A failed write can truncate output even at exit 0.
 
 ### Archiving a snapshot
 

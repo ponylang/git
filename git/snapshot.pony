@@ -370,6 +370,45 @@ primitive _Read
       InvalidData
     end
 
+  fun trees(
+    objects: (_Objects | _IndexedStore),
+    selected: Map[String, _Object],
+    root: _Object,
+    limit: USize)
+    : (None | GitError)
+  =>
+    try
+      let pending = [root]
+      var left = limit
+      while pending.size() > 0 do
+        let items = _Tree(pending.pop()?, left)?
+        left = left - items.size()
+        for e in items.values() do
+          if e.mode == "160000" then continue end
+          let id = e.id._raw()?
+          let is_dir = e.mode == "40000"
+          // Indexed reads add the object to selected during lookup.
+          let seen = is_dir and selected.contains(id)
+          match \exhaustive\ _get(objects, id)
+          | let obj: _Object =>
+            match objects
+            | let store: _Objects => selected(id) = obj
+            end
+            if is_dir then
+              if obj.kind != 2 then return InvalidData end
+              if not seen then pending.push(obj) end
+            elseif obj.kind != 3 then
+              return InvalidData
+            end
+          | let err: GitError => return err
+          end
+        end
+      end
+      None
+    else
+      InvalidData
+    end
+
   fun tree_root(objects: (_Objects | _IndexedStore), id: ObjectId)
     : (String | GitError)
   =>
@@ -520,6 +559,23 @@ class val Snapshot
     commit = target
     _root = root
     _objects = objects
+
+  fun pack_bytes(): (String | GitError) =>
+    """
+    Build a version 2 pack for this commit and its tree. Keep commit.hex
+    separately to reopen the pack with ReadPack. Include empty trees
+    and symlink blobs. Keep submodule links without following them.
+    Omit tag objects, parent commits and unrelated objects. The original
+    bodies still contain metadata such as parent and submodule IDs.
+    Write one full record per distinct object ID. Record order is
+    unspecified.
+
+    A missing tree or blob gives MissingObject. A malformed tree, wrong
+    object kind or exceeded limit gives InvalidData. Allow 100,000
+    entries across distinct trees. Count each tree once. The WritePack
+    limits also apply. Compression runs synchronously.
+    """
+    _SnapshotPack(this)
 
   fun index_bytes(): (String | GitError) =>
     """

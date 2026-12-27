@@ -526,6 +526,16 @@ class \nodoc\ iso _TestIndexedTree is UnitTest
     end
     _closed(h, dir)?
     h.assert_true(dir.join("objects")?.remove())
+    for view in [tagged; release].values() do
+      let bytes = view.pack_bytes() as String
+      let copy = ReadPack(bytes, hex) as Snapshot
+      h.assert_eq[USize](5, copy._store().size())
+      for obj in [tip; tree; child; file; other].values() do
+        h.assert_true(copy._store().contains(obj.id))
+      end
+      h.assert_eq[String]("abcd", copy.file("a/run") as String)
+      h.assert_eq[String]("abcd", copy.file("b/run") as String)
+    end
     h.assert_eq[String]("abcd", named.file("a/run") as String)
     h.assert_eq[String]("abcd", named.file("b/run") as String)
     h.assert_eq[String]("abce", named.file("c") as String)
