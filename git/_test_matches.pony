@@ -71,5 +71,71 @@ class \nodoc\ iso _TestMatches is UnitTest
         h.assert_eq[USize](1, b.size())
         h.assert_eq[String](hex, a(0)?.hex)
         h.assert_eq[String](hex, b(0)?.hex)
+        let key = ObjectId._create(raw)
+        h.assert_eq[String](prefix, view.short_id(key, n) as String)
+        h.assert_eq[String](prefix, repo.short_id(key, n) as String)
       end
     end
+
+    let id = view.commit
+    let overflow = _Matches(id.hex, 0)?.scan(view._store())
+    h.assert_true(_ShortId(id, 40, overflow) is InvalidData)
+    for n in [as USize: 0; 3; 41; USize.max_value()].values() do
+      h.assert_true(view.short_id(id, n) is InvalidRequest)
+      h.assert_true(repo.short_id(id, n) is InvalidRequest)
+    end
+    for length in Range[USize].through(4, 39) do
+      _short(h, tree, length)?
+    end
+
+  fun _short(h: TestHelper, tree: _Object, length: USize) ? =>
+    let high = "ffffffffffffffffffffffffffffffffffffffff"
+    let low = _Names.zero()
+    let left: String = "aaaa" + low.trim(4)
+    let right: String = "aaaa" + high.trim(4)
+    let keys: Array[String] val =
+      recover val
+        [ left
+          left.trim(0, length) + "3" + low.trim(length + 1)
+          right.trim(0, length) + "c" + high.trim(length + 1)
+          right ]
+      end
+    // Only the names matter. Use one body for all the synthetic keys.
+    let objects: _Objects =
+      recover val
+        let store = Map[String, _Object]
+        for key in keys.values() do store(_Hex.decode(key)?) = tree end
+        store
+      end
+    let refs: Map[String, ObjectId] val = recover val Map[String, ObjectId] end
+    let repo = Repository._create(refs, objects)
+    let tip = ObjectId.from_hex(left)?
+    let view = Snapshot._create("", tip, tip, tree.id, objects)
+    for key in keys.values() do
+      let id = ObjectId.from_hex(key)?
+      let normal = repo.short_id(id, 7) as String
+      h.assert_eq[String](normal, view.short_id(id) as String)
+      h.assert_eq[String](normal, repo.short_id(id) as String)
+      for n in Range[USize].through(4, 40) do
+        let short = repo.short_id(id, n) as String
+        h.assert_eq[String](short, view.short_id(id, n) as String)
+        h.assert_true(key.at(short))
+        h.assert_true(short.size() >= n)
+        h.assert_eq[USize](1, _count(keys, short))
+        if short.size() > n then
+          h.assert_true(_count(keys, short.trim(0, short.size() - 1)) > 1)
+        end
+      end
+    end
+    let absent = ObjectId.from_hex(left.trim(0, 39) + "1")?
+    for n in [as USize: 4; 39; 40].values() do
+      h.assert_true(repo.short_id(absent, n) is MissingObject)
+      h.assert_true(view.short_id(absent, n) is MissingObject)
+    end
+
+  fun _count(keys: Array[String] val, prefix: String): USize =>
+    var count: USize = 0
+    for key in keys.values() do
+      if key.at(prefix) then count = count + 1 end
+    end
+    count

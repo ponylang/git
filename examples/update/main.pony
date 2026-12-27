@@ -165,6 +165,41 @@ actor Main
         end
         return
       end
+      if (op == "short-id") or (op == "pack-short-id") then
+        let packed_id = op == "pack-short-id"
+        let count: USize = if packed_id then 4 else 5 end
+        if (args(1)? != op) or (args.size() != count) then error end
+        let id =
+          try git.ObjectId.from_hex(name)?
+          else
+            _invalid_id(env, "The object ID")
+            return
+          end
+        let minimum =
+          match \exhaustive\ _decimal(args(3)?, 2)
+          | let n: USize if (n >= 4) and (n <= 40) => n
+          else
+            env.err.print("Supply a minimum of 4 to 40 digits.")
+            env.exitcode(1)
+            return
+          end
+        let result =
+          if packed_id then
+            match \exhaustive\ _pack_repository(env)
+            | let repo: git.Repository => repo.short_id(id, minimum)
+            | let err: git.GitError => err
+            | None => return
+            end
+          else
+            let dir = _indexed_dir(env, args(4)?)
+            git.OpenRepository.short_id(dir, id, minimum)
+          end
+        match \exhaustive\ result
+        | let text: String => env.out.print(text)
+        | let err: git.GitError => _fail(env, err)
+        end
+        return
+      end
       if op == "matching-ids" then
         if (args(1)? != op) or (args.size() != 4) then error end
         let dir = _indexed_dir(env, args(3)?)
@@ -1088,10 +1123,15 @@ actor Main
     end
 
   fun _page_limit(arg: String): (USize | None) =>
+    match _decimal(arg, 4)
+    | let n: USize if (n > 0) and (n <= 1_000) => n
+    end
+
+  fun _decimal(arg: String, digits: USize): (USize | None) =>
     try
-      if arg.size() > 4 then return None end
+      if arg.size() > digits then return None end
       let n = arg.usize()?
-      if (n > 0) and (n <= 1_000) and (arg == n.string()) then n end
+      if arg == n.string() then n end
     end
 
   fun _counts(env: Env, value: (git.HistoryComparison | git.GitError)) =>

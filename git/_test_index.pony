@@ -149,6 +149,12 @@ class \nodoc\ iso _TestIndexedAccess is UnitTest
         h.assert_true(OpenRepository.matching_ids(dir, "abc") is InvalidRequest)
         h.assert_true(OpenRepository.file(dir, "HEAD", "a") is ReadFailed)
         let id = ObjectId._from_hex(hex)?
+        for n in [as USize: 0; 3; 41; USize.max_value()].values() do
+          h.assert_true(OpenRepository.short_id(dir, id, n) is InvalidRequest)
+        end
+        for n in [as USize: 4; 7; 40].values() do
+          h.assert_true(OpenRepository.short_id(dir, id, n) is ReadFailed)
+        end
         h.assert_true(OpenRepository.file(dir, id, "a") is ReadFailed)
         h.assert_true(OpenRepository.diff_trees(dir, None, None) is ReadFailed)
         h.assert_true(OpenRepository.diff_trees(dir, id, id) is ReadFailed)
@@ -304,6 +310,12 @@ class \nodoc\ iso _TestIndexedTree is UnitTest
     h.assert_eq[String]("abc", full.blob(entry) as String)
     h.assert_true(current.blob(entry) is MissingObject)
     let key_base = _Hex(base.id)
+    let base_id = ObjectId._create(base.id)
+    h.assert_true(current.short_id(base_id) is MissingObject)
+    h.assert_eq[String](key_base.trim(0, 7), full.short_id(base_id) as String)
+    h.assert_eq[String](
+      key_base.trim(0, 7), OpenRepository.short_id(dir, base_id) as String)
+    _closed(h, dir)?
     let present = full.matching_ids(key_base) as Array[ObjectId] val
     let absent = current.matching_ids(key_base) as Array[ObjectId] val
     h.assert_eq[USize](0, absent.size())
@@ -467,6 +479,8 @@ class \nodoc\ iso _TestIndexedTree is UnitTest
 
     _IndexFixture.write(dir, "objects/ff", "bad")?
     h.assert_true(OpenRepository.matching_ids(dir, "ff00") is ReadFailed)
+    let absent_id = ObjectId.from_hex("ff" + _Names.zero().trim(2))?
+    h.assert_true(OpenRepository.short_id(dir, absent_id) is ReadFailed)
     _closed(h, dir)?
     h.assert_true(dir.join("objects/ff")?.remove())
 
@@ -481,6 +495,7 @@ class \nodoc\ iso _TestIndexedTree is UnitTest
     h.assert_true(OpenRepository.peel_object(dir, annotation_id) is InvalidData)
     h.assert_true(OpenRepository.lookup_entry(dir, id, "a") is InvalidData)
     h.assert_true(OpenRepository.matching_ids(dir, hex) is InvalidData)
+    h.assert_true(OpenRepository.short_id(dir, id) is InvalidData)
     h.assert_true(OpenRepository.file(dir, id, "a/run") is InvalidData)
     h.assert_true(OpenRepository.includes(dir, id, old) is InvalidData)
     h.assert_true(OpenRepository.reachable_commits(dir, id) is InvalidData)

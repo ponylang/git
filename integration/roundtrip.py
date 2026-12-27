@@ -1004,6 +1004,17 @@ def exercise(directory, program):
     atomic_tags(directory, git, run, advertise, fetch)
 
 
+def invalid_short_ids(run, command, oid, *extra, **options):
+    args = (oid, "4", *extra)
+    for case in ((command, *args[:-1]), (command, *args, "extra"),
+                 ("check-" + command, *args), ("shallow-" + command, *args)):
+        assert not run(*case, failure=b"Check the operation", **options)
+    for invalid in ("HEAD", "0" * 40, "A" * 40):
+        assert not run(command, invalid, "4", *extra, failure=b"40 lowercase", **options)
+    for invalid in ("", "+4", "04", "3", "41", "4a", "18446744073709551620"):
+        assert not run(command, oid, invalid, *extra, failure=b"4 to 40", **options)
+
+
 def saved_objects(directory, git, run, env):
     cache = directory / "assets"
     cache.mkdir()
@@ -1048,6 +1059,9 @@ def saved_objects(directory, git, run, env):
     for invalid in ("HEAD", "0" * 40, "A" * 40):
         assert not run(select, tag, invalid, cwd=cache, failure=b"40 lowercase")
     assert not run(select, tag, cwd=cache, failure=b"Cannot read objects.pack")
+    short = "pack-short-id"
+    invalid_short_ids(run, short, tag, cwd=cache)
+    assert not run(short, tag, "4", cwd=cache, failure=b"Cannot read objects.pack")
     listing = "pack-ids"
     for args in ((listing, "extra"), ("check-" + listing,), ("shallow-" + listing,)):
         assert not run(*args, cwd=cache, failure=b"Check the operation")
@@ -1060,8 +1074,11 @@ def saved_objects(directory, git, run, env):
     assert not run(op, tag, cwd=cache, failure=b"Cannot read objects.pack")
     objects.write_bytes(git("pack-objects", "--stdout", data=b""))
     assert run(listing, cwd=cache) == b""
+    assert not run(short, blob, "40", cwd=cache, failure=b"object is missing")
     objects.write_bytes(git("pack-objects", "--stdout", data=blob + b"\n"))
     assert run(listing, cwd=cache) == blob + b"\n"
+    assert run(short, blob, "5", cwd=cache) == blob[:5] + b"\n"
+    assert not run(short, commit, "4", cwd=cache, failure=b"object is missing")
     compare(blob, op)
     assert not run(select, blob, commit, cwd=cache, failure=b"object is missing")
     assert not run(op, commit, cwd=cache, failure=b"object is missing")
@@ -1074,9 +1091,14 @@ def saved_objects(directory, git, run, env):
     assert not run(select, tag, blob, tag, cwd=cache, failure=b"distinct object IDs")
     for oid in ids:
         compare(oid, op)
+        for digits in (4, 5, 39, 40):
+            prefix = next(oid[:n] for n in range(digits, 41)
+                          if sum(other.startswith(oid[:n]) for other in ids) == 1)
+            assert run(short, oid, str(digits), cwd=cache) == prefix + b"\n"
     objects.write_bytes(pack[:-1])
     assert not run(op, tag, cwd=cache, failure=b"malformed")
     assert not run(listing, cwd=cache, failure=b"malformed")
+    assert not run(short, tag, "4", cwd=cache, failure=b"malformed")
     assert not run(select, tag, cwd=cache, failure=b"malformed")
     print("Verified saved pack objects and IDs against Git")
 
@@ -1239,6 +1261,11 @@ def entries(git, run, repo):
     assert not run("peel-pin", nested, repo, "extra", failure=b"Check")
     assert not run("peel-pin", "1" * 40, repo, failure=b"object is missing")
 
+    invalid_short_ids(run, "short-id", blob, repo)
+
+    def abbreviation(oid, digits):
+        return run("short-id", oid, str(digits), repo)
+
     def matches(prefix):
         expected = git("rev-parse", b"--disambiguate=" + prefix)
         assert run("matching-ids", prefix, repo) == expected, prefix
@@ -1306,15 +1333,18 @@ def entries(git, run, repo):
         for oid in (tip, child, tag, blob, previous):
             for digits in (4, 5, 39, 40):
                 matches(oid[:digits])
+                assert abbreviation(oid, digits) == git("rev-parse", f"--short={digits}", oid)
         matches(b"00000000")
         assert not run("entry", "refs/heads/old", repo, "path=dir", failure=b"path does not exist")
         assert not run("entries", "refs/heads/old", repo, "dir=")
         assert not run("entries-pin", previous, repo, "dir=")
         assert not run("entries", tip, repo, "dir=", failure=b"ref is missing")
         assert not run("entries-pin", blob, repo, "dir=", failure=b"Unsupported")
+        expected_tip = git("rev-parse", "--short=4", tip)
         head = repo / "HEAD"
         saved = head.read_bytes()
         head.write_bytes(b"invalid")
+        assert abbreviation(tip, 4) == expected_tip
         assert not run("entries", "HEAD", repo, "dir=", failure=b"malformed")
         assert run("parse-pin", tip, repo) == tree + b"\n"
         assert run("peel-pin", nested, repo) == blob + b"\n"
@@ -1354,9 +1384,19 @@ def entries(git, run, repo):
     verify()
     assert not loose.exists()
     loose.parent.mkdir(exist_ok=True)
-    loose.write_bytes(data)
-    # Names alone count, including malformed objects with valid names.
+    # A stale loose name can extend the abbreviation of a packed object.
     sibling = loose.name[:-1] + ("1" if loose.name.endswith("0") else "0")
+    other = blob[:2] + sibling.encode()
+    for n in ("4", "39", "40"):
+        assert not run("short-id", other, n, repo, failure=b"object is missing")
+    loose.with_name(sibling).write_bytes(b"bad")
+    for key in (blob, other):
+        for digits in (39, 40):
+            assert abbreviation(key, digits) == key + b"\n"
+    loose.with_name(sibling).unlink()
+    expected = git("rev-parse", "--short=4", blob)
+    loose.write_bytes(data)
+    assert abbreviation(blob, 4) == expected
     loose.with_name(sibling).write_bytes(b"bad")
     loose.with_name(loose.name[:-1] + "x").write_bytes(b"bad")
     matches(blob[:5])
