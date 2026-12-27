@@ -1769,10 +1769,16 @@ def staging_index(git, run, repo, env):
     compare(tip, tag)
     missing = git("hash-object", "--stdin", data=b"absent").strip()
     git("update-index", "--add", "--cacheinfo", "100644", missing, "missing")
+    staged = run("staged-tree-id", dot).strip()
+    assert not run("diff-trees", "empty", staged, dot, failure=b"object is missing")
     compare(tip, tip)
     empty = run("diff-staged", "empty", dot)
     tree = git("write-tree", "--missing-ok")
+    assert tree == staged + b"\n"
+    with as_link(index):
+        assert run("diff-trees", "empty", staged, dot) == empty
     with as_link(dot / "objects"):
+        assert not run("diff-trees", "empty", "empty", dot, failure=b"Cannot read")
         assert run("staged-tree-id", dot) == tree
         assert not run("diff-staged", tip, dot, failure=b"Cannot read")
         assert run("diff-staged", "empty", dot) == empty
@@ -2429,6 +2435,59 @@ def atomic_tags(directory, git, run, advertise, fetch):
     print("Verified atomic tags, stale trigger, unsupported server and both races")
 
 
+def literal_trees(git, run, loose, packed, history, trees, root, side, tree_tag):
+    work = history / "trees"
+    work.mkdir()
+    missing = b"1" * 40
+    saved = work / "objects.pack"
+    for cmd, extra in (("diff-trees", (work,)), ("pack-diff-trees", ())):
+        args = (cmd, "empty", "empty", *extra)
+        for invalid in (args[:-1], (*args, "extra"), ("check-" + cmd, *args[1:]),
+                        ("shallow-" + cmd, *args[1:])):
+            assert not run(*invalid, cwd=work, failure=b"Check the operation")
+        for bad in ("0" * 40, "A" * 40, "HEAD", "emptyx", ""):
+            for pair in ((bad, "empty"), ("empty", bad)):
+                assert not run(cmd, *pair, *extra, cwd=work, failure=b"40 lowercase")
+    assert not run("pack-diff-trees", "empty", "empty", cwd=work, failure=b"Cannot read")
+    saved.write_bytes(b"bad")
+    assert not run("pack-diff-trees", "empty", "empty", cwd=work, failure=b"malformed")
+
+    def compare(a, b, store, **kwargs):
+        if store is None:
+            return run("pack-diff-trees", a, b, cwd=work, **kwargs)
+        return run("diff-trees", a, b, store, **kwargs)
+
+    def save(ids):
+        data = b"\n".join(sorted(ids)) + b"\n"
+        saved.write_bytes(git("pack-objects", "--stdout", data=data))
+
+    save(trees | {root, tree_tag})
+    for store in (None, loose, packed):
+        for oid in (root, tree_tag):
+            assert not compare(oid, oid, store, failure=b"Unsupported")
+        assert not compare(missing, missing, store, failure=b"object is missing")
+    save(trees)
+    for oid in (root, tree_tag):
+        assert not compare("empty", oid, None, failure=b"object is missing")
+
+    old = git("rev-parse", root + b"^{tree}").strip()
+    new = git("rev-parse", side + b"^{tree}").strip()
+    sub = git("rev-parse", root + b":dir").strip()
+    other = git("rev-parse", side + b":file").strip()
+    empty = git("mktree").strip()
+    for a, b in ((old, new), (new, old), (sub, other), (other, sub), (sub, sub),
+                 (b"empty", new), (old, b"empty"), (b"empty", b"empty")):
+        left = empty if a == b"empty" else a
+        right = empty if b == b"empty" else b
+        raw = git("diff-tree", "--no-renames", "-r", "--raw", "-z", "--no-abbrev",
+                  left, right)
+        expected = diff_fields(raw)
+        for store in (None, loose, packed):
+            actual = compare(a, b, store)
+            assert actual == expected, (a, b, store, actual, expected)
+    print("Verified literal tree comparisons against git diff-tree")
+
+
 def additions(directory, git, run, repo, env):
     cache = directory / "events"
     cache.mkdir()
@@ -2645,6 +2704,7 @@ def additions(directory, git, run, repo, env):
     check_info(packed)
     print("Verified loose and packed raw objects against git cat-file")
     check_diff(packed)
+    literal_trees(git, run, repo, packed, history, trees, root, side, tree_tag)
     print("Verified changes against git diff-tree for loose and packed commits")
     for count in ("0", "-1", "01", "1_0", "1001", "10000", "2x", ""):
         assert not run("first-parent", "HEAD", repo, count, failure=b"limit from 1 to 1000")
