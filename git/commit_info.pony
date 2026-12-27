@@ -20,7 +20,7 @@ class val CommitInfo
     tree = ObjectId.from_hex(_Info.field(input, "tree ")?)?
     let ids = recover iso Array[ObjectId] end
     while data.at("parent ", input.pos.isize()) do
-      if ids.size() == 100_000 then error end
+      if ids.size() == _Commit.parent_limit() then error end
       ids.push(ObjectId.from_hex(_Info.field(input, "parent ")?)?)
     end
     parents = consume ids

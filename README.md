@@ -288,6 +288,16 @@ The reader checks each tag as in [tag_info](#inspecting-an-annotated-tag). It al
 
 On Unix, use `"$UPDATE" peel-pin "$ID" "$GIT_DIR"` with the same precautions as `object-pin`. Check for exit 0 and a full lowercase ID followed by a newline.
 
+#### Building a commit
+
+Call `git.CommitTree(tree, parents, author, message)` to create one [GitObject](#reading-an-object-by-id) of kind `CommitKind`. Supply the ID of the result tree. Use `[]` for a root or an array of parent IDs in the order you want. For a merge, compute the result tree first. This call records the parents and tree you supply. It does not merge files, write a ref or check the linked objects.
+
+For example, with a [CommitInfo](#inspecting-a-commit) named `tip`, call `git.CommitTree(tip.tree, [tip.id], author, message where committer = bot)` to record a child with the same tree. Use a `git.Signature` for each identity. The committer defaults to the author. If you [write a pack](#writing-a-pack-of-selected-objects), include any linked objects the recipient needs. A staged tree ID alone gives you no tree bytes.
+
+The writer preserves the message bytes, including any final newline. It returns `InvalidRequest` for a zero ID, duplicate parents, more than 100,000 parents, an empty message, a NUL byte in the message or a commit body over 64 MiB. Git's `commit-tree` can drop duplicate parents, accept empty messages or recode invalid UTF-8. Loose objects and packs have separate size limits.
+
+On Unix, save the message in a stable regular file named `commit.message` in a fresh private directory. Run `"$UPDATE" commit-tree TREE [PARENT ...] >object.body` with full lowercase IDs. Before launch, check that each ID contains exactly 40 lowercase hexadecimal digits. The runtime can consume an option in place of a parent. The example uses `CI Bot <ci@example.org> 1700000000 +0000` for both identities. It writes the raw commit body. Require exit 0. A failed write can still truncate `object.body`. The expected length in bytes is 146 plus 48 per parent plus the message length. Verify the tree, ordered parents, identities, blank line and exact message bytes before you run `"$UPDATE" hash-object commit` to compute the ID.
+
 #### Inspecting a commit
 
 Use `OpenRepository.info(dir, "HEAD")` to read a commit from a stable local repository. Supply the same rights as for `OpenRepository.file`. A string selects HEAD or a full ref name. An `ObjectId` skips ref discovery. Both forms follow annotated tags. The reader uses pack indexes and skips tree and parent traversal. It can still need other objects as delta bases.

@@ -18,6 +18,13 @@ actor Main
         _select_pack(env)
         return
       end
+      if op == "commit-tree" then
+        if (args(1)? != op) or (args.size() < 3) or (args.size() > 100_003) then
+          error
+        end
+        _commit_tree(env)
+        return
+      end
       if op == "index-pack" then
         if (args(1)? != op) or (args.size() != 2) then error end
         _index_pack(env)
@@ -763,6 +770,35 @@ actor Main
       env.exitcode(1)
     | git.InvalidData =>
       env.err.print("The selected objects exceed a pack limit.")
+      env.exitcode(1)
+    end
+
+  fun _commit_tree(env: Env) =>
+    let parents = Array[git.ObjectId](env.args.size() - 3)
+    let tree =
+      try
+        let id = git.ObjectId.from_hex(env.args(2)?)?
+        for (i, text) in env.args.pairs() do
+          if i >= 3 then parents.push(git.ObjectId.from_hex(text)?) end
+        end
+        id
+      else
+        _invalid_id(env, "Each tree or parent ID")
+        return
+      end
+    let message =
+      try ReadInput(env, "commit.message", 67_108_864)?
+      else
+        env.err.print("Cannot read commit.message. The limit is 64 MiB.")
+        env.exitcode(1)
+        return
+      end
+    try
+      let who = git.Signature("CI Bot", "ci@example.org", 1700000000)?
+      let obj = git.CommitTree(tree, parents, who, message) as git.GitObject
+      env.out.write(obj.body)
+    else
+      env.err.print("Invalid commit. Check parents, message and body size.")
       env.exitcode(1)
     end
 

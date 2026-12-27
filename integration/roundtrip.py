@@ -254,6 +254,10 @@ def exercise(directory, program):
     git("init", "-q", "--bare", "--object-format=sha1", "--initial-branch=main")
     archive_pack(directory, git, run)
 
+    repo = directory / "commits.git"
+    repo.mkdir()
+    git("init", "-q", "--bare", "--object-format=sha1", "--initial-branch=main")
+    commit_tree(directory, git, run)
     line_changes(directory, run, env)
     repo = directory / "repo"
     repo.mkdir()
@@ -1346,6 +1350,62 @@ def hash_object(directory, git, run, object_ids):
     assert not run("hash-object", "blob", failure=failed)
     path.unlink()
     print("Verified all four object kinds against git hash-object")
+
+
+def commit_tree(directory, git, run):
+    work = directory / "commit-input"
+    work.mkdir()
+    path = work / "commit.message"
+    tree = git("mktree").strip()
+    command = "commit-tree"
+    unreadable = b"Cannot read commit.message"
+    invalid = b"Invalid commit"
+    for args in ((command,), ("check-" + command, tree), ("shallow-" + command, tree)):
+        assert not run(*args, cwd=work, failure=b"Check the operation")
+    assert not run(command, tree, cwd=work, failure=unreadable)
+
+    def compare(msg, *parents):
+        args = [arg for parent in parents for arg in ("-p", parent)]
+        oid = git(command, tree, *args, data=msg).strip()
+        path.write_bytes(msg)
+        actual = run(command, tree, *parents, cwd=work)
+        assert actual == git("cat-file", "commit", oid)
+        assert oid == git("hash-object", "-t", "commit", "--stdin", data=actual).strip()
+        return oid
+
+    root = compare(b"first")
+    left = compare(b"\nleft\r\n", root)
+    right = compare("right π\n\n".encode(), root)
+    compare(b"merge", right, left)
+    compare(b"reverse", left, right)
+    for bad in (b"0" * 40, b"A" * 40, tree[:-1], tree + b"1"):
+        for args in ((bad,), (tree, left, bad)):
+            assert not run(command, *args, cwd=work, failure=b"40 lowercase")
+    assert not run(command, tree, left, right, left, cwd=work, failure=invalid)
+    for msg in (b"", b"before\0after"):
+        path.write_bytes(msg)
+        assert not run(command, tree, cwd=work, failure=invalid)
+
+    who = b"CI Bot <ci@example.org> 1700000000 +0000\n"
+    header = b"tree " + tree + b"\nauthor " + who + b"committer " + who + b"\n"
+    # commit-tree can recode invalid UTF-8. Hash these bytes directly.
+    path.write_bytes(b"\xff")
+    oid = git("hash-object", "-w", "-t", "commit", "--stdin", data=header + b"\xff")
+    assert run(command, tree, cwd=work) == git("cat-file", "commit", oid.strip())
+
+    limit = 67_108_864
+    path.write_bytes(b"x" * (limit - len(header)))
+    result = run(command, tree, cwd=work, timeout=90)
+    assert len(result) == limit and result.startswith(header)
+    assert result.count(b"x", len(header)) == limit - len(header)
+    del result
+    with path.open("ab") as stream:
+        stream.write(b"x")
+    assert not run(command, tree, cwd=work, failure=invalid, timeout=60)
+    with path.open("ab") as stream:
+        stream.write(b"x" * len(header))
+    assert not run(command, tree, cwd=work, failure=unreadable)
+    print("Verified commit construction against Git")
 
 
 def line_changes(directory, run, env):
