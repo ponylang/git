@@ -83,6 +83,8 @@ On Unix, prepare `tree.paths` as a stable regular file in a fresh private direct
 
 Use `git.OpenRepository.index(dir)` to read the saved index in a trusted, stable Git directory. Grant `FileRead`, `FileStat` and `FileLookup`. This reads the file named `index` in that directory. It ignores configuration and `GIT_INDEX_FILE`. It does not open the working tree, refs or objects. A missing index gives an empty array.
 
+For a complete staging index in memory, call `git.ReadIndex(bytes)`. For example, pass the bytes from [WriteIndex.from_paths](#building-an-index-from-paths). A valid empty index has at least 32 bytes. An empty byte string gives `InvalidData`. For input within the size limits, the reader checks the `DIRC` signature before it checks the checksum. An all-zero checksum gives `Unsupported`.
+
 The result is an immutable array of `IndexEntry` values or a `GitError`. Each entry has a repository-relative byte path, octal mode, object ID and stage. Entries appear in byte order by path, then by stage. A normal entry has stage 0. During a conflict, stages 1, 2 and 3 represent the base, our side and their side. Some stages can be absent.
 
 Check `intent_to_add` before treating an entry as staged content. The reader also exposes `assume_valid` and `skip_worktree`. These flags describe the saved index. They do not tell you whether a file has changed.
@@ -92,6 +94,8 @@ The reader accepts [Git index versions 2 through 4](https://git-scm.com/docs/git
 Allow at most 250,000 names in the Git directory and 100,000 entries in the index. Both the input and the combined expanded paths have a 16 MiB limit. Each path can contain up to 4,096 bytes and 64 components.
 
 On Unix, run `build/release/update index .git >index.bin` in a private workspace. Reject arguments starting with `-pony` or `--pony` before launch. The example writes the same fields as `git ls-files --stage -z` and omits the flags. Each record contains the mode, ID and stage separated by spaces, then a tab, the raw path and a NUL byte. Keep these bytes out of CI logs. Check the exit status. A failed write can truncate the output even at exit 0. Use the library directly for a complete listing.
+
+To inspect saved bytes on Unix, put a stable regular file named `saved.index` in a fresh private directory outside the worktree. Set `UPDATE` to the absolute path of the example. In that private directory, run `"$UPDATE" read-index >index.bin`. The output format and precautions for the `index` command apply. Neither command checks that the entries can form a tree.
 
 #### Computing the staged tree ID
 

@@ -816,7 +816,7 @@ class _Local
         return recover val Array[IndexEntry] end
       end
       let path = _dir.join("index")?
-      _StagingIndex(_read(path, _StagingIndex.limit())?)
+      ReadIndex(_read(path, _StagingIndex.limit())?)
     else
       _failure
     end
