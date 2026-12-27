@@ -1,3 +1,4 @@
+use "collections"
 use "pony_test"
 
 class \nodoc\ iso _TestCommitRange is UnitTest
@@ -35,6 +36,56 @@ class \nodoc\ iso _TestCommitRange is UnitTest
     h.assert_true(few.range(base.commit, x.commit) is InvalidData)
     let links = _HistoryWalk(base._store(), x._store(), 3, 4)
     h.assert_true(links.range(base.commit, x.commit) is InvalidData)
+
+    h.assert_true(shallow.reachable_commits() is MissingObject)
+    let all = _Fixture.snapshot(left, recover val [tree; root; a; b; left] end)?
+    let objects = all._store()
+    let walk = _HistoryWalk(objects, objects, 4, 5)
+    _check(h, walk.range(None, all.commit), [left; b; a; root])?
+    let small = _HistoryWalk(objects, objects, 3, 5)
+    h.assert_true(small.range(None, all.commit) is InvalidData)
+    let short = _HistoryWalk(objects, objects, 4, 4)
+    h.assert_true(short.range(None, all.commit) is InvalidData)
+    let single = _HistoryWalk(objects, objects, 1, 0)
+    _check(h, single.range(None, base.commit), [root])?
+    let empty = _HistoryWalk(objects, objects, 0, 0)
+    h.assert_true(empty.range(None, base.commit) is InvalidData)
+    for edges in Range[USize].till(0, 64) do _graph(h, tree, edges)? end
+
+  fun _graph(h: TestHelper, tree: _Object, edges: USize) ? =>
+    // Four commits allow six possible edges to earlier commits.
+    let keys = Array[String]
+    let nodes = Array[_Object]
+    let ancestors = Array[USize]
+    var bit: USize = 1
+    for i in Range[USize].till(0, 4) do
+      let parents = Array[_Object]
+      var mask: USize = 1 << i
+      for (j, prior) in nodes.pairs() do
+        if (edges and bit) != 0 then
+          parents.push(prior)
+          mask = mask or ancestors(j)?
+        end
+        bit = bit << 1
+      end
+      nodes.push(_Fixture.commit(tree, parents, i.string())?)
+      keys.push(_Hex(nodes(i)?.id))
+      ancestors.push(mask)
+    end
+    let items = recover iso Array[_Object] end
+    items.push(tree)
+    for obj in nodes.values() do items.push(obj) end
+    let snapshot = _Fixture.snapshot(nodes(3)?, consume items)?
+    let ids = snapshot.reachable_commits() as Array[ObjectId] val
+    h.assert_true(ids(0)? == snapshot.commit)
+    h.assert_eq[USize](ancestors(3)?.popcount(), ids.size())
+    var seen: USize = 0
+    for id in ids.values() do
+      let i = keys.find(id.hex where predicate = {(a, b) => a == b })?
+      h.assert_eq[USize](0, seen and ancestors(i)?)
+      seen = seen or (USize(1) << i)
+    end
+    h.assert_eq[USize](ancestors(3)?, seen)
 
   fun _check(
     h: TestHelper,

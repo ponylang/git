@@ -122,6 +122,22 @@ actor Main
         | "want-all" | "bundle" | "want-refresh" | "remote-head" => ""
         else args(2)?
         end
+      if op == "pack-reachable" then
+        if (args(1)? != op) or (args.size() != 3) then error end
+        let start =
+          try git.ObjectId.from_hex(name)?
+          else
+            _invalid_id(env, "The object ID")
+            return
+          end
+        match \exhaustive\ _pack_repository(env)
+        | let repo: git.Repository =>
+          _history_ids(env, repo.reachable_commits(start))
+        | let err: git.GitError => _fail(env, err)
+        | None => None
+        end
+        return
+      end
       if op == "diff-staged" then
         if (args(1)? != op) or (args.size() != 4) then error end
         let dir = _indexed_dir(env, args(3)? where seek = name != "empty")
@@ -258,7 +274,9 @@ actor Main
       let building = (op == "build-index") or (op == "build-index-pin")
       let reading_object = (op == "object-pin") or (op == "parse-pin")
       let listing = (op == "leaves") or (op == "leaves-pin")
+      let reachable = (op == "reachable") or (op == "reachable-pin")
       let inspecting =
+        reachable or
         listing or building or dates or reading_tag or reading_object or
         (op == "peel-pin") or (op == "local-info") or (op == "local-info-pin")
       let history = (op == "first-parent") or (op == "first-parent-pin")
@@ -282,7 +300,7 @@ actor Main
           | "added-pin" | "includes-pin" | "first-parent-pin" | "ancestor-pin"
           | "build-index-pin" | "path-history-pin" | "leaves-pin"
           | "entries-pin" | "object-pin" | "parse-pin" | "peel-pin"
-          | "entry-pin" | "indexed-export-dir-pin" =>
+          | "entry-pin" | "indexed-export-dir-pin" | "reachable-pin" =>
             try git.ObjectId.from_hex(name)?
             else
               _invalid_id(env, op)
@@ -290,6 +308,10 @@ actor Main
             end
           else name
           end
+        if reachable then
+          _history_ids(env, git.OpenRepository.reachable_commits(dir, tip))
+          return
+        end
         if listing then
           match \exhaustive\ git.OpenRepository.leaves(dir, tip)
           | let items: Array[git.TreeLeaf] val =>

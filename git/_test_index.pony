@@ -157,6 +157,7 @@ class \nodoc\ iso _TestIndexedAccess is UnitTest
         let denied = OpenRepository.lookup_entry(dir, id, "a")
         h.assert_true(denied is ReadFailed)
         h.assert_true(OpenRepository.includes(dir, id, id) is ReadFailed)
+        h.assert_true(OpenRepository.reachable_commits(dir, id) is ReadFailed)
         h.assert_true(OpenRepository.diff(dir, id, id) is ReadFailed)
         h.assert_true(OpenRepository.merge_bases(dir, id, id) is ReadFailed)
         h.assert_true(OpenRepository.additions(dir, "HEAD") is ReadFailed)
@@ -295,7 +296,9 @@ class \nodoc\ iso _TestIndexedTree is UnitTest
     let old = ObjectId._create(parent.id)
     h.assert_true(current.includes(old) is MissingObject)
     h.assert_true(current.additions() is MissingObject)
-    let full = (OpenRepository(dir) as Repository).snapshot("HEAD") as Snapshot
+    let repo = OpenRepository(dir) as Repository
+    let full = repo.snapshot("HEAD") as Snapshot
+    let release = repo.snapshot("refs/tags/v") as Snapshot
     h.assert_true(full.includes(old) as Bool)
     let entry = Entry._create("old", "100644", base.id)
     h.assert_eq[String]("abc", full.blob(entry) as String)
@@ -308,6 +311,33 @@ class \nodoc\ iso _TestIndexedTree is UnitTest
     h.assert_eq[String](key_base, present(0)?.hex)
 
     let annotation_id = ObjectId._create(annotation.id)
+    h.assert_true(current.reachable_commits() is MissingObject)
+    _IndexFixture.write(dir, "shallow", hex + "\n")?
+    let walk = _store(dir, _Budget(where count = 3))?
+    let histories =
+      [
+        full.reachable_commits()
+        release.reachable_commits()
+        OpenRepository.reachable_commits(dir, "HEAD")
+        OpenRepository.reachable_commits(dir, "refs/tags/v")
+        OpenRepository.reachable_commits(dir, annotation_id)
+        walk.reachable_commits(annotation_id)
+      ]
+    for result in histories.values() do
+      let found = result as Array[ObjectId] val
+      h.assert_eq[USize](2, found.size())
+      h.assert_true(id == found(0)?)
+      h.assert_true(old == found(1)?)
+    end
+    _closed(h, dir)?
+    h.assert_true(dir.join("shallow")?.remove())
+    for key in [hex; "refs/heads/absent"].values() do
+      h.assert_true(OpenRepository.reachable_commits(dir, key) is MissingRef)
+    end
+    let few = _store(dir, _Budget(where count = 2))?
+    h.assert_true(few.reachable_commits(annotation_id) is InvalidData)
+    _closed(h, dir)?
+
     // One loose tag, the packed commit and its delta base.
     let chain = _store(dir, _Budget(where count = 3))?
     let peeled = chain.peel_object(annotation_id) as GitObject
@@ -453,6 +483,7 @@ class \nodoc\ iso _TestIndexedTree is UnitTest
     h.assert_true(OpenRepository.matching_ids(dir, hex) is InvalidData)
     h.assert_true(OpenRepository.file(dir, id, "a/run") is InvalidData)
     h.assert_true(OpenRepository.includes(dir, id, old) is InvalidData)
+    h.assert_true(OpenRepository.reachable_commits(dir, id) is InvalidData)
     h.assert_true(OpenRepository.diff_trees(dir, None, None) is InvalidData)
     h.assert_true(OpenRepository.diff_trees(dir, sub, sub) is InvalidData)
     h.assert_true(OpenRepository.diff(dir, old, id) is InvalidData)

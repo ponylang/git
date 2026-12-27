@@ -134,7 +134,7 @@ On Unix, run `build/release/update diff-staged "$BASE_ID" .git` with a full lowe
 
 Use `OpenRepository.snapshot(dir, "HEAD")` when the history exceeds the [reader limits](#limits). Use a full branch name such as `refs/heads/main` to edit files on an existing branch. For a pinned commit or annotated tag, call `OpenRepository.at_id(dir, hex)` with the full lowercase ID. It skips ref discovery. Grant `FileRead`, `FileStat`, `FileLookup` and `FileSeek` for both calls.
 
-Both calls read the complete selected tree into memory before returning. They read symlink blobs without following links and skip submodule targets. If any blob in the selected tree is missing, both calls return `MissingObject`. The snapshot omits parent history, including any parents that the reader used as delta bases. Operations such as `additions` can return `MissingObject`. Use `OpenRepository(dir)` when you need the whole history. Reading runs synchronously on the calling actor.
+Both calls read the complete selected tree into memory before returning. They read symlink blobs without following links and skip submodule targets. If any blob in the selected tree is missing, both calls return `MissingObject`. The snapshot omits parent history, including any parents that the reader used as delta bases. Operations such as `additions` can return `MissingObject`. Use [`OpenRepository.reachable_commits`](#listing-reachable-commits) for the full list of commit IDs. Use `OpenRepository(dir)` to load the whole store. Reading runs synchronously on the calling actor.
 
 The reader checks each pack’s header, trailer and matching index. It ignores indexes without a pack. It checks the CRC and object ID of each record it reads. It skips the checksum over the entire pack. Damage to an unused record can go undetected. The reader searches packs in filename order before loose objects. A failed check stops the read even when another copy exists.
 
@@ -332,6 +332,8 @@ With `objects.pack` in the private directory, run `"$UPDATE" pack-log "$COMMIT_I
 #### Comparing histories without trees
 
 With a `Repository`, you can check whether a build includes a fix or list the commits since the previous build. The [same access and tag rules](#reading-history-without-trees) apply. The walks use the stored parent links.
+
+Use `repo.reachable_commits(target)` to [list the full history](#listing-reachable-commits) of one ref or ID. The walk requires a nonzero tree ID in each commit.
 
 Use `repo.includes(target, ancestor)` to check whether the selected commit equals or descends from `ancestor`. The target can be a ref name or an ID. Pass a commit ID for the ancestor. The walk follows tags only for the target. A match gives `true` even if a parent on another line is absent. Without a match, a missing parent gives `MissingObject`. Only a complete search can give `false`. Use this method for reachability. It accepts an all-zero tree ID in a commit header. The three methods below reject that ID with `InvalidData`.
 
@@ -561,6 +563,16 @@ Use `git.CompareHistory(local, upstream)` for two snapshots. For two local IDs, 
 The `ahead` field counts commits reachable only from the first commit. The `behind` field counts commits reachable only from the second. Each side includes its starting commit. Each commit counts at most once, even when several paths lead to it. The `bases` field contains all best common ancestors. For example, if each branch has one new commit since a shared base, the result has one commit ahead and one behind.
 
 On Unix, run `build/release/update ahead-behind "$LOCAL_ID" "$UPSTREAM_ID" .git` with full lowercase IDs. Reject arguments starting with `-pony` or `--pony` before launch. Require exit 0 and exactly two decimal counts separated by one space and followed by a newline. The first count is ahead. The second is behind.
+
+#### Listing reachable commits
+
+To list the full history of a branch, call `git.OpenRepository.reachable_commits(dir, "HEAD")` or `repo.reachable_commits("refs/heads/main")`. Supply an exact ref name or an `ObjectId`. The reader follows up to 32 tag object headers. It ignores the declared target type. A tree or blob target gives `Unsupported`. A missing name gives `MissingRef`.
+
+For a snapshot with complete history, call `snapshot.reachable_commits()`. A snapshot from `OpenRepository.snapshot` can omit parents. For local history, call `OpenRepository.reachable_commits`.
+
+Each call returns an immutable array of commit IDs or a `GitError`. The starting commit comes first. The walk follows all stored parents through merges. Each ID occurs once. Children precede their parents. Independent commits can appear in any order. The [merge-base limits](#finding-merge-bases) apply. A missing parent gives `MissingObject` even at a shallow boundary. The walk checks the tree ID and consecutive parent headers. It does not need tree contents or valid author fields.
+
+On Unix, run `build/release/update reachable HEAD .git` or `build/release/update reachable-pin "$ID" .git`. For a [saved pack](#reading-several-objects-from-a-saved-pack), run `"$UPDATE" pack-reachable "$ID"` in the private directory. Use a full lowercase ID. Reject arguments starting with `-pony` or `--pony` before launch. The example prints one ID per line. Check the exit status. A failed write can truncate the output even at exit 0. Use the library directly for a complete list.
 
 #### Listing commits in a range
 
