@@ -32,7 +32,8 @@ Build a pack index with IndexPack.
 Read a saved staging index with read-index and ReadIndex.
 Build staging index bytes with OpenRepository.index_bytes.
 Use make-index with WriteIndex.from_paths to build an index from a
-complete list of leaves.
+complete list of leaves. Use make-index-v4 with WriteIndex.from_paths_v4
+for version 4 with path compression.
 Set the executable bit with Put.with_executable.
 List one local directory with OpenRepository.entries.
 Use tree_entries, tree_leaves, lookup_tree_entry and tree_file on

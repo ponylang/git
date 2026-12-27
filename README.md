@@ -75,9 +75,11 @@ let bytes = git.WriteIndex.from_paths(edited) as String
 
 An empty array gives an empty index. Each entry has stage zero and zero stat fields except for its mode. The index has no extensions. The writer rejects duplicate paths, zero IDs and file and directory conflicts such as `a` and `a/b`.
 
-Allow 100,000 leaves and 16 MiB for the entire index including padding and checksum. This writer builds no directories. A valid index can describe more directories than [the staged tree builder](#building-the-staged-trees) accepts.
+Call `git.WriteIndex.from_paths_v4(leaves)` to build a version 4 index. Each entry stores the suffix after the longest common byte prefix with the previous path in sorted order. This can save space when many paths share long prefixes. Short paths can take more space.
 
-On Unix, prepare `tree.paths` as a stable regular file in a fresh private directory outside the worktree as for [make-trees](#building-trees-from-paths). Check the producer’s exit status and verify the complete list of expected paths independently. Run `"$UPDATE" make-index >new.index`. Check for exit 0 and verify the index checksum. A truncated input can give a valid index with missing paths. Even an empty input succeeds.
+Both writers allow 100,000 leaves, 16 MiB of full paths and 16 MiB for the entire index including any padding and the checksum. Neither writer builds directories. A valid index can describe more directories than [the staged tree builder](#building-the-staged-trees) accepts.
+
+On Unix, prepare `tree.paths` as a stable regular file in a fresh private directory outside the worktree as for [make-trees](#building-trees-from-paths). Check the producer’s exit status and verify the complete list of expected paths independently. Run `"$UPDATE" make-index >new.index` for version 2 or `"$UPDATE" make-index-v4 >new.index` for version 4. Check for exit 0 and verify the index checksum. A truncated input can give a valid index with missing paths. Even an empty input succeeds.
 
 #### Reading the staging index
 

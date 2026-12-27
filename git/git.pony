@@ -34,7 +34,8 @@ Use Snapshot.lookup_entry or OpenRepository.lookup_entry for the mode
 and ID at one path.
 Use IndexPack to generate the matching pack index for a saved pack.
 Build a staging index with Snapshot.index_bytes or OpenRepository.index_bytes.
-Use WriteIndex.from_paths to build one from a complete list of leaves.
+Use WriteIndex.from_paths for version 2 or WriteIndex.from_paths_v4 for
+version 4 with a complete list of leaves.
 OpenRepository.index_bytes uses pack indexes and skips the whole-pack checksum.
 Use ReadIndex for staging index bytes in memory.
 Use OpenRepository.index to read the staging index without opening objects.
