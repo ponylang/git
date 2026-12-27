@@ -26,6 +26,7 @@ class \nodoc\ iso _TestStagingIndex is UnitTest
     let second = _record("\x40\x01\x40\x00b\x00\x00\x00\x00\x00\x00\x00")
     let third = _record("\x40\x01\x20\x00c\x00\x00\x00\x00\x00\x00\x00")
     let three = _index(3, 3, first + second + third)?
+    _public(h, three)?
     _access(h, three)?
     _lengths(h)?
     _paths(h)?
@@ -44,6 +45,12 @@ class \nodoc\ iso _TestStagingIndex is UnitTest
     let next = _record("\x20\x03\x00\x00")
     let last = _record("\x00\x03\x01y\x00")
     let packed = _index(4, 3, v4 + next + last)?
+    let stages = ReadIndex(packed) as Array[IndexEntry] val
+    h.assert_eq[USize](3, stages.size())
+    h.assert_eq[U8](1, stages(0)?.stage)
+    h.assert_eq[U8](2, stages(1)?.stage)
+    h.assert_eq[String]("a/x", stages(1)?.path)
+    h.assert_eq[String]("a/y", stages(2)?.path)
     let decoded = _StagingIndex(packed, 9) as Array[IndexEntry] val
     h.assert_eq[String]("a/x", decoded(1)?.path)
     h.assert_eq[U8](2, decoded(1)?.stage)
@@ -92,6 +99,36 @@ class \nodoc\ iso _TestStagingIndex is UnitTest
     h.assert_true(_StagingIndex(_index(1, 0, "")?) is Unsupported)
     h.assert_true(_StagingIndex(_index(5, 0, "")?) is Unsupported)
     h.assert_true(_StagingIndex("DIRC" + zero + zero + blank) is Unsupported)
+
+  fun _public(h: TestHelper, three: String) ? =>
+    let entries = ReadIndex(three) as Array[IndexEntry] val
+    h.assert_eq[USize](3, entries.size())
+    h.assert_true(entries(0)?.assume_valid)
+    h.assert_true(entries(1)?.skip_worktree)
+    h.assert_true(entries(2)?.intent_to_add)
+    let id = entries(0)?.id
+    let leaf = TreeLeaf("dir/file", id, "100755")?
+    let two = WriteIndex.from_paths([leaf]) as String
+    let items = ReadIndex(two) as Array[IndexEntry] val
+    h.assert_eq[USize](1, items.size())
+    h.assert_eq[String](leaf.path, items(0)?.path)
+    h.assert_eq[String](leaf.entry.mode, items(0)?.mode)
+    h.assert_true(id == items(0)?.id)
+    let empty = WriteIndex.from_paths([]) as String
+    h.assert_eq[USize](0, (ReadIndex(empty) as Array[IndexEntry] val).size())
+    h.assert_true(ReadIndex("") is InvalidData)
+    h.assert_true(ReadIndex(empty.trim(0, 31)) is InvalidData)
+    h.assert_true(ReadIndex(two + "x") is InvalidData)
+    h.assert_true(ReadIndex(_index(5, 0, "")?) is Unsupported)
+    let omitted: String = empty.trim(0, 12) + _Names.raw_zero()
+    h.assert_true(ReadIndex(omitted) is Unsupported)
+    h.assert_true(ReadIndex(omitted.trim(0, 31)) is InvalidData)
+    h.assert_true(ReadIndex("dirc" + omitted.trim(4)) is InvalidData)
+    let large =
+      recover val
+        String.from_array(Array[U8].init(0, 16_777_217 - 4))
+      end
+    h.assert_true(ReadIndex("DIRC" + large) is InvalidData)
 
   fun _lengths(h: TestHelper) ? =>
     let flags = String.from_array([0x0f; 0xff; 0])

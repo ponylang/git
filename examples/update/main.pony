@@ -96,6 +96,18 @@ actor Main
         end
         return
       end
+      if op == "read-index" then
+        if (args.size() != 2) or (args(1)? != op) then error end
+        let data =
+          try ReadInput(env, "saved.index", 16_777_216)?
+          else
+            env.err.print("Cannot read saved.index. The limit is 16 MiB.")
+            env.exitcode(1)
+            return
+          end
+        _print_index(env, git.ReadIndex(data))
+        return
+      end
       if op == "pack-ids" then
         if (args.size() != 2) or (args(1)? != op) then error end
         match \exhaustive\ _pack_repository(env)
@@ -162,17 +174,7 @@ actor Main
       if op == "index" then
         if (args(1)? != op) or (args.size() != 3) then error end
         let source = _indexed_dir(env, name where seek = false)
-        match \exhaustive\ git.OpenRepository.index(source)
-        | let items: Array[git.IndexEntry] val =>
-          let output = recover iso String(items.size() * 51) end
-          for item in items.values() do
-            output.>append(item.mode).>push(' ').>append(item.id.hex)
-            output.>push(' ').>push('0' + item.stage).>push(9)
-            output.>append(item.path).>push(0)
-          end
-          env.out.write(consume output)
-        | let err: git.GitError => _fail(env, err)
-        end
+        _print_index(env, git.OpenRepository.index(source))
         return
       end
       if (op == "pack-object") or (op == "bundle-object") then
@@ -1318,6 +1320,24 @@ actor Main
     else
       env.err.print("Invalid tree entries. Check names, modes and IDs.")
       env.exitcode(1)
+    end
+
+  fun _print_index(
+    env: Env,
+    result: (Array[git.IndexEntry] val | git.GitError))
+  =>
+    match \exhaustive\ result
+    | let items: Array[git.IndexEntry] val =>
+      var size = items.size() * 51
+      for item in items.values() do size = size + item.path.size() end
+      let output = recover iso String(size) end
+      for item in items.values() do
+        output .> append(item.mode) .> push(' ') .> append(item.id.hex)
+        output .> push(' ') .> push('0' + item.stage) .> push(9)
+        output .> append(item.path) .> push(0)
+      end
+      env.out.write(consume output)
+    | let err: git.GitError => _fail(env, err)
     end
 
   fun _print_ids(env: Env, ids: Array[git.ObjectId] val) =>

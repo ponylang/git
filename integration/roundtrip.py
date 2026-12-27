@@ -1772,6 +1772,15 @@ def make_index(directory, git, run):
     expected = git_index(git, work, manifest)
     assert len(expected) == 16 * 1024 * 1024
     assert encode() == expected
+    listing = git("ls-files", "--stage", "-z",
+                  dates={"GIT_INDEX_FILE": str(work / "expected.index")})
+    saved = work / "saved.index"
+    saved.write_bytes(expected)
+    assert run("read-index", cwd=work, timeout=90) == listing
+    assert saved.read_bytes() == expected
+    with saved.open("ab") as stream:
+        stream.write(b"x")
+    assert not run("read-index", cwd=work, failure=b"Cannot read saved.index")
     path.write_bytes(manifest[:-1] + b"z\0")
     assert not encode(status=1, stderr=invalid)
     print("Verified the manifest index size limit and compared index bytes with Git")
@@ -1826,12 +1835,30 @@ def staging_index(git, run, repo, env):
     dot = repo / ".git"
     index = dot / "index"
 
+    with tempfile.TemporaryDirectory() as tmp:
+        saved = Path(tmp) / "saved.index"
+        for args in (("check-read-index",), ("shallow-read-index",), ("read-index", "extra")):
+            assert not run(*args, cwd=tmp, failure=b"Check the operation")
+        assert not run("read-index", cwd=tmp, failure=b"Cannot read saved.index")
+        header = b"DIRC\0\0\0\5\0\0\0\0"
+        for bad in (b"", b"short", header + b"x" * 20):
+            saved.write_bytes(bad)
+            assert not run("read-index", cwd=tmp, failure=b"malformed")
+        for unsupported in (header + hashlib.sha1(header).digest(), header + b"\0" * 20):
+            saved.write_bytes(unsupported)
+            assert not run("read-index", cwd=tmp, failure=b"Unsupported")
+
     def verify(version, conflict=False):
         git("update-index", "--index-version=" + str(version))
         data = index.read_bytes()
         assert data[:8] == b"DIRC" + version.to_bytes(4, "big")
         expected = git("ls-files", "--stage", "-z")
         assert run("index", dot) == expected
+        with tempfile.TemporaryDirectory() as tmp:
+            saved = Path(tmp) / "saved.index"
+            saved.write_bytes(data)
+            assert run("read-index", cwd=tmp) == expected
+            assert saved.read_bytes() == data
         if conflict:
             assert not run("staged-tree-id", dot, failure=b"Unsupported")
             assert not run("staged-tree-pack", dot, failure=b"Unsupported")
