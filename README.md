@@ -279,6 +279,22 @@ Each side can visit up to 100,000 entries and 128 MiB of tree data. Each visit c
 
 On Unix, run `build/release/update diff-pins "$BASE_ID" "$TIP_ID" .git` with full lowercase IDs. Reject arguments starting with `-pony` or `--pony` before launch. The example writes three NUL-terminated fields per change. The first two give the old and new entries. Each contains the mode, a space and the ID, or an empty field for an absent entry. The third contains the raw path. Keep these bytes out of CI logs. Check the exit status and verify the output. A failed write can truncate the output even at exit 0. Use the library when you need every change.
 
+#### Comparing lines
+
+Call `git.DiffLines(where before = old, after = fresh)` with two file bodies. To use a [tree change](#comparing-two-commits), read each regular or executable entry with `blob` on the corresponding snapshot. Pass the blob bytes even for an empty file. Substitute `""` for an absent entry. Handle read failures separately. The blob reader rejects links and submodules. Keep the tree change for file status. A mode change or an added empty file can give zero line changes.
+
+The result is an immutable array of `LineChange` values or `InvalidData`. Each change has two `LineRange` values, `before` and `after`. The `offset` counts preceding lines. A `count` of zero marks a gap. For example, an insertion at the start has a `before` offset and count of zero. For a nonempty range, add one to its offset to get the first line number. Sum the counts on each side to get the numbers of deleted and inserted lines.
+
+The `bytes` field contains the exact lines in the range. LF ends a line and belongs to it. A nonempty tail adds a line. The comparison treats all data as text and preserves every byte. A range can retain its entire input. Treat the contents as untrusted.
+
+The comparison minimizes the total number of inserted and deleted lines. Each pair of consecutive changes has at least one unchanged line between them. Several alignments can give the same minimum. Git can choose different lines.
+
+Allow up to 16 MiB and 100,000 lines per input. After removing common lines at both ends, the search allows up to 2,048 insertions plus deletions if both sides still have lines. The comparison allows 16,777,216 line comparisons in total. Each equal-length comparison also charges the length of one line against a 128 MiB budget. Exceeding a limit gives `InvalidData` without partial results.
+
+The call runs synchronously. Even a pair of small files can require several MiB of temporary storage. When comparing many files, process one pair per actor behavior so the runtime can collect temporary data between calls.
+
+In a private directory, save the two bodies as stable files named `before` and `after`. Run the [update example](examples/update/) with `diff-lines`. For each change it prints the old offset, old count, new offset and new count on one line, separated by spaces. Check for exit 0. A failed write can truncate the output even at exit 0. Use the library when you need every change.
+
 #### Finding merge bases
 
 Use `git.MergeBases(left, right)` for two snapshots or `git.OpenRepository.merge_bases(dir, left_id, right_id)` for two local IDs. The local reader uses the same [directory rights and indexed read limits](#reading-one-local-snapshot) as `OpenRepository.diff`. It skips ref discovery and peels annotated tags.

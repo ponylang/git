@@ -1,4 +1,5 @@
 """
+Compare raw file bodies with DiffLines.
 Compute an ID from raw bytes with ObjectId.from_body.
 Read the advertised name of HEAD with Remote.head_target.
 Read the immediate HEAD name or detached ID with OpenRepository.head.

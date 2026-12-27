@@ -917,7 +917,7 @@ def test(root, program, retry_program):
                     env=env, cwd=root, timeout=7, capture_output=True,
                 )
                 assert result.returncode == 2 and not requests, (flag, pem, result)
-            invalid = b"The Git data is malformed or exceeds a decoding limit."
+            invalid = b"The data is malformed or exceeds a processing limit."
             check("raw", "read", invalid, 1)
             check("raw-push", "push", invalid, 3)
             for name in ("untrusted", "wrong", "other-root"):

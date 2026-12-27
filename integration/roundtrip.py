@@ -166,6 +166,7 @@ def exercise(directory, program):
         print("Verified", *args, "(race)" if race else "")
         return request
 
+    line_changes(directory, run, env)
     repo.mkdir()
     git("init", "-q", "--initial-branch=main", "--object-format=sha1")
 
@@ -1046,6 +1047,58 @@ def hash_object(directory, git, run, object_ids):
     assert not run("hash-object", "blob", failure=failed)
     path.unlink()
     print("Verified all four object kinds against git hash-object")
+
+
+def line_changes(directory, run, env):
+    before = directory / "before"
+    after = directory / "after"
+    usage = b"Use diff-lines"
+    for args in (("diff-lines", "extra"), ("check-diff-lines",), ("shallow-diff-lines",)):
+        assert not run(*args, failure=usage)
+    failed = b"Cannot read before or after"
+    after.write_bytes(b"")
+    assert not run("diff-lines", failure=failed)
+    after.unlink()
+    before.write_bytes(b"")
+    assert not run("diff-lines", failure=failed)
+
+    def coordinates(field):
+        start, _, count = field[1:].partition(b",")
+        size = int(count or b"1")
+        # A zero-length range gives the number of preceding lines.
+        return int(start) - int(size > 0), size
+
+    def compare(a, b):
+        before.write_bytes(a)
+        after.write_bytes(b)
+        result = subprocess.run(
+            ["git", "diff", "--no-index", "--text", "--minimal", "--no-indent-heuristic",
+             "--no-color", "-U0", "--", "before", "after"],
+            env=env, cwd=directory, capture_output=True, timeout=15)
+        assert result.returncode == int(a != b), result
+        expected = bytearray()
+        for row in result.stdout.split(b"\n"):
+            if row.startswith(b"@@ "):
+                _, left, right, _ = row.split(b" ", 3)
+                fields = (*coordinates(left), *coordinates(right))
+                expected.extend(b"%d %d %d %d\n" % fields)
+        assert run("diff-lines") == expected, (a, b, expected)
+
+    for a, b in ((b"", b""), (b"", b"\n\nunterminated"), (b"same", b"same"),
+                 (b"a\nb\nc\nd\n", b"x\na\ny\nz\nc\n"),
+                 (b"a\nb\n", b"a\nb"), (b"a\r\nb\n", b"a\nb\n"),
+                 (b"x\np\x00\xff\n", b"x\np\x00\xfe\n")):
+        compare(a, b)
+        compare(b, a)
+    compare(b"a\n" * 1024, b"b\n" * 1024)
+    before.write_bytes(b"a\n" * 1025)
+    assert not run("diff-lines", failure=b"Line comparison exceeded a limit")
+    with after.open("wb") as out:
+        out.truncate(16_777_217)
+    assert not run("diff-lines", failure=failed)
+    before.unlink()
+    after.unlink()
+    print("Verified line changes against git diff")
 
 
 def diff_fields(raw):
