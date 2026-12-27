@@ -28,8 +28,9 @@ class \nodoc\ iso _TestFirstParent is UnitTest
     h.assert_true(view.first_parent_log(0) is InvalidRequest)
     h.assert_true(view.first_parent_log(1_001) is InvalidRequest)
     let store = view._store()
-    h.assert_true(_FirstParent(store, view.commit, false, 3, 2) is InvalidData)
-    let exact = _FirstParent(store, view.commit, false, 3, 3)
+    let over = _FirstParent.page(store, view.commit, false, 3, 2)
+    h.assert_true(over is InvalidData)
+    let exact = _FirstParent.page(store, view.commit, false, 3, 3)
       as Array[CommitInfo] val
     h.assert_eq[USize](3, exact.size())
 

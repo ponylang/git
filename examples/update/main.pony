@@ -92,7 +92,8 @@ actor Main
         building or dates or reading_tag or (op == "object-pin") or
         (op == "local-info") or (op == "local-info-pin")
       let history = (op == "first-parent") or (op == "first-parent-pin")
-      if inspecting or exporting or history or
+      let filtered = (op == "path-history") or (op == "path-history-pin")
+      if inspecting or exporting or history or filtered or
         (op == "ancestor") or (op == "ancestor-pin") or
         (op == "indexed") or (op == "indexed-pin") or
         (op == "file") or (op == "file-pin") or
@@ -101,14 +102,14 @@ actor Main
         (op == "added") or (op == "added-pin")
       then
         let count: USize =
-          if inspecting then 4 elseif exporting then 6 else 5 end
+          if inspecting then 4 elseif exporting or filtered then 6 else 5 end
         if (args(1)? != op) or (args.size() != count) then error end
         let dir = _indexed_dir(env, args(3)?)
         let tip: (String | git.ObjectId) =
           match op
           | "local-tag-pin" | "local-times-pin" | "local-info-pin" | "file-pin"
           | "added-pin" | "includes-pin" | "first-parent-pin" | "ancestor-pin"
-          | "build-index-pin"
+          | "build-index-pin" | "path-history-pin"
           | "entries-pin" | "object-pin" | "indexed-export-dir-pin" =>
             try git.ObjectId.from_hex(name)?
             else
@@ -171,7 +172,7 @@ actor Main
           end
           return
         end
-        if history then
+        if history or filtered then
           let arg = args(4)?
           let limit =
             try
@@ -183,6 +184,31 @@ actor Main
               _invalid_limit(env)
               return
             end
+          if (limit == 0) or (limit > 1_000) then
+            _invalid_limit(env)
+            return
+          end
+          if filtered then
+            let result =
+              git.OpenRepository.path_history(dir, tip, args(5)?, limit)
+            match \exhaustive\ result
+            | let changes: git.PathHistory =>
+              let output = recover iso String end
+              for id in changes.changes.values() do
+                output .> append(id.hex) .> push(10)
+              end
+              match changes.next_commit
+              | let next: git.ObjectId =>
+                output .> append("next=") .> append(next.hex) .> push(10)
+              end
+              env.out.write(consume output)
+            | git.InvalidRequest =>
+              env.err.print("Use a valid repository-relative path.")
+              env.exitcode(1)
+            | let err: git.GitError => _fail(env, err)
+            end
+            return
+          end
           match \exhaustive\ git.OpenRepository.first_parent_log(dir, tip, limit)
           | let page: Array[git.CommitInfo] val =>
             let lines = recover iso String(page.size() * 41) end
@@ -190,8 +216,6 @@ actor Main
               lines .> append(item.id.hex) .> push(10)
             end
             env.out.write(consume lines)
-          | git.InvalidRequest if (limit == 0) or (limit > 1_000) =>
-            _invalid_limit(env)
           | let err: git.GitError => _fail(env, err)
           end
           return

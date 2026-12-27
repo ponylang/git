@@ -1225,6 +1225,10 @@ def selection_limit(directory, git, run, repo):
         else:
             assert not (cache / "result").exists()
             assert not (cache / "local").exists()
+    wide = git("mktree", data=files + files.replace(b"\ta", b"\tb") +
+               line + b"c\n" + line + b"d\n" + line + b"e\n").strip()
+    pin = git("commit-tree", wide, data=b"Wide tree").strip()
+    assert run("path-history-pin", pin, repo, "1", "e") == pin + b"\n"
     print("Verified aggregate directory lookup limit")
 
 
@@ -1725,6 +1729,12 @@ def additions(directory, git, run, repo, env):
             expected.extend(b"%s %d\n" % (seconds, minutes))
         return bytes(expected)
 
+    git("read-tree", root)
+    blob = git("rev-parse", root + b":file").strip()
+    git("update-index", "--cacheinfo", "100755", blob, "file")
+    script = git("commit-tree", git("write-tree").strip(), "-p", root, data=b"mode").strip()
+    git("update-ref", "refs/heads/script", script)
+
     def check_info(source):
         tree = git("rev-parse", merge + b"^{tree}").strip()
         blob = git("rev-parse", merge + b":shared/file").strip()
@@ -1776,6 +1786,20 @@ def additions(directory, git, run, repo, env):
             side + b"\n" + root + b"\n")
         assert not run("first-parent-pin", annotation, source, "1", failure=b"Unsupported")
 
+        for start, path in ((merge, b"dir/x"), (merge, b"file/x"), (merge, b"raw"),
+                            (merge, b"raw/*"), (merge, b"raw/\xff"), (merge, b"other"),
+                            (merge, b"shared/file"), (script, b"file"), (side, b"shared"),
+                            (side, b"shared/file")):
+            expected = git("--literal-pathspecs", "log", "--first-parent", "--format=%H",
+                           "--no-renames", start, "--", path)
+            actual = run("path-history-pin", start, source, "1000", path)
+            assert actual == expected, (start, path, expected, actual)
+        assert run("path-history", "HEAD", source, "1", "other") == b"next=" + main + b"\n"
+        assert run("path-history-pin", main, source, "2", "other") == main + b"\n"
+        assert run("path-history", "refs/tags/event", source, "1", "shared/file") == (
+            side + b"\nnext=" + root + b"\n")
+        assert not run("path-history-pin", annotation, source, "1", "dir", failure=b"Unsupported")
+
     def check_diff(source):
         for base, tip in ((root, side), (side, root), (merge, main), (main, merge),
                           (annotation, main), (root, annotation), (side, side)):
@@ -1802,6 +1826,11 @@ def additions(directory, git, run, repo, env):
         assert not run("first-parent", absent, repo, count, failure=b"limit from 1 to 1000")
     assert not run("first-parent-pin", "0" * 40, repo, "1", failure=b"40 lowercase")
     assert not run("shallow-first-parent", "HEAD", repo, "1", failure=b"Check")
+    assert not run("path-history", absent, repo, "1", "../x", failure=b"repository-relative")
+    assert not run("path-history", absent, repo, "0", "dir", failure=b"limit from 1 to 1000")
+    assert not run("path-history", "HEAD", repo, "1", failure=b"Check")
+    assert not run("path-history-pin", "HEAD", repo, "1", "x", failure=b"40 lowercase")
+    print("Verified path history against git log")
     print("Verified first-parent pages against git rev-list")
     for suffix in ("", "^-1", "~1001", "^2x", "^@"):
         assert not run("ancestor", absent, repo, "suffix=" + suffix, failure=b"Use a suffix")

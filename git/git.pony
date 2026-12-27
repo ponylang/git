@@ -27,7 +27,7 @@ Use Snapshot.resolve_ancestor or OpenRepository.resolve_ancestor to
 select a commit by parent number.
 Use OpenRepository.info to inspect a local commit and find its parents.
 The OpenRepository methods read_object, entries, file, snapshot, at_id,
-export_directory, resolve_ancestor,
+export_directory, resolve_ancestor, path_history,
 info, tag_info, first_parent_log, diff, merge_bases, compare_history,
 commit_range, includes and additions use pack indexes.
 They skip the whole-pack checksum.
@@ -36,6 +36,8 @@ Use Snapshot.info to inspect commits in memory.
 Read dates with CommitInfo.author_time and CommitInfo.committer_time.
 Follow the first parent with Snapshot.first_parent_log
 or OpenRepository.first_parent_log.
+Find changes to a literal path with Snapshot.path_history or
+OpenRepository.path_history.
 Use ReadPack for a single self-contained pack and a pinned object ID.
 
 For a remote repository, start with Discover.upload. Select a ref with

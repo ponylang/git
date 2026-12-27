@@ -445,6 +445,35 @@ class val Snapshot
     | InvalidRequest => InvalidRequest
     end
 
+  fun path_history(
+    path: String,
+    limit: USize,
+    id: (ObjectId | None) = None)
+    : (PathHistory | GitError)
+  =>
+    """
+    Examine 1 to 1,000 commits in first-parent order from this commit
+    or an explicit commit ID. Reject other limits or invalid paths with
+    InvalidRequest. Compare the mode and ID at a literal repository path
+    with the first parent. Count a path present at a root as an addition.
+    A missing component or a file above the path means absence. Include
+    directories, links and submodules. Do not follow renames or read blobs.
+
+    Read one extra parent when available. Resume at its ID even if this
+    page has no changes. Apply the checks from first_parent_log to the
+    whole walk, including that parent. Allow 128 MiB of tree bodies and
+    1,000,000 tree entries in total. Count repeated visits. Excess gives
+    InvalidData. A missing commit or required tree gives MissingObject.
+    """
+    if not _FirstParent.valid(limit) then return InvalidRequest end
+    let parts = try _Path.parts(path)? else return InvalidRequest end
+    let start =
+      match id
+      | let oid: ObjectId => oid
+      else commit
+      end
+    _PathHistory(_objects, start, false, parts, limit)
+
   fun first_parent_log(limit: USize, id: (ObjectId | None) = None)
     : (Array[CommitInfo] val | GitError)
   =>

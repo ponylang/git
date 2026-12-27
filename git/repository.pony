@@ -104,6 +104,24 @@ primitive OpenRepository
     | InvalidRequest => InvalidRequest
     end
 
+  fun path_history(
+    dir: FilePath,
+    target: (String | ObjectId),
+    path: String,
+    limit: USize)
+    : (PathHistory | GitError)
+  =>
+    """
+    Find first-parent changes to one literal path in a stable repository.
+    Use the directory, rights and targets from first_parent_log. Only
+    ref names can lead through annotated tags. Resume with the returned
+    next_commit ID. The indexed read limits apply to the whole page.
+    See Snapshot.path_history for comparison rules, errors and limits.
+    """
+    if not _FirstParent.valid(limit) then return InvalidRequest end
+    let parts = try _Path.parts(path)? else return InvalidRequest end
+    _Local(dir).path_history(target, parts, limit)
+
   fun first_parent_log(
     dir: FilePath,
     target: (String | ObjectId),
@@ -482,17 +500,30 @@ class _Local
     | let err: GitError => err
     end
 
+  fun _peel_start(target: (String | ObjectId)): Bool =>
+    match target
+    | let name: String => true
+    else false
+    end
+
+  fun ref path_history(
+    target: (String | ObjectId),
+    parts: Array[String] val,
+    limit: USize)
+    : (PathHistory | GitError)
+  =>
+    match \exhaustive\ _indexed(target)
+    | (let tip: ObjectId, let store: _IndexedStore) =>
+      store.path_history(tip, _peel_start(target), parts, limit)
+    | let err: GitError => err
+    end
+
   fun ref read_log(target: (String | ObjectId), limit: USize)
     : (Array[CommitInfo] val | GitError)
   =>
     match \exhaustive\ _indexed(target)
     | (let tip: ObjectId, let store: _IndexedStore) =>
-      let peel =
-        match target
-        | let name: String => true
-        else false
-        end
-      store.first_parent_log(tip, peel, limit)
+      store.first_parent_log(tip, _peel_start(target), limit)
     | let err: GitError => err
     end
 
