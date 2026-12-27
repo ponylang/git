@@ -69,6 +69,22 @@ class _Export
       InvalidData
     end
 
+  fun ref tar_bytes(root: String, limit: USize = 268_435_456)
+    : (String ref | GitError)
+  =>
+    match \exhaustive\ collect(root)
+    | let err: GitError => return err
+    | None => None
+    end
+    try
+      match \exhaustive\ _Ustar(_dirs, _files, limit)?
+      | let data: String ref => data
+      | None => Unsupported
+      end
+    else
+      InvalidData
+    end
+
   fun write(destination: FilePath): (None | ExportFailed) =>
     if destination.path.contains("\x00") then return ExportFailed end
     let caps = destination.caps

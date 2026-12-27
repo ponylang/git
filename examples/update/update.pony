@@ -28,6 +28,7 @@ Use local-times or local-times-pin for author and committer dates.
 Use first-parent or first-parent-pin to list commits along the first parent.
 Use local-tag or local-tag-pin to read an annotated tag.
 Read a local file with OpenRepository.file and a ref or an object ID.
+Archive a saved commit with offline-tar and Snapshot.tar_bytes.
 Export a tree or one directory from a saved pack and a commit ID.
 Export one local directory through OpenRepository.export_directory.
 Check local ancestry and list added paths through pack indexes.

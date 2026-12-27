@@ -416,7 +416,7 @@ actor Main
         return
       end
       if (op == "offline") or (op == "offline-export") or
-        (op == "offline-export-dir")
+        (op == "offline-export-dir") or (op == "offline-tar")
       then
         _open_pack(env, op, name)?
         return
@@ -850,10 +850,19 @@ actor Main
   fun _open_pack(env: Env, op: String, pin: String) ? =>
     let args = env.args
     let selected = op == "offline-export-dir"
-    let count: USize = if selected then 5 else 4 end
+    let archive = op == "offline-tar"
+    let count: USize = if archive then 3 elseif selected then 5 else 4 end
     if (args(1)? != op) or (args.size() != count) then error end
     let last = args(count - 1)?
-    if (op != "offline") and (not last.at("out=") or (last.size() == 4)) then
+    if archive then
+      try git.ObjectId.from_hex(pin)?
+      else
+        _invalid_id(env, "The commit ID")
+        return
+      end
+    elseif (op != "offline") and
+      (not last.at("out=") or (last.size() == 4))
+    then
       error
     end
     let directory =
@@ -881,6 +890,11 @@ actor Main
       elseif saved.commit.hex != pin then
         env.err.print("Supply the commit ID for export. A tag ID is invalid.")
         env.exitcode(1)
+      elseif archive then
+        match \exhaustive\ saved.tar_bytes()
+        | let bytes: String => env.out.write(bytes)
+        | let err: git.GitError => _fail(env, err)
+        end
       else
         _export(env, saved, last.trim(4), true, directory)
       end

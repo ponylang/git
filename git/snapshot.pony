@@ -827,6 +827,26 @@ class val Snapshot
     | let err: GitError => err
     end
 
+  fun tar_bytes(): (String | GitError) =>
+    """
+    Return a deterministic, uncompressed USTAR archive of this tree.
+    Include empty directories and raw file contents. Ignore attributes,
+    including export-ignore and export-subst. Check the contents before
+    publishing. Omit the root and commit metadata. Use zero timestamps
+    and owner IDs, mode 0755 for directories and executable files, and
+    0644 for other files.
+
+    Return Unsupported for links, submodules, backslashes, paths deeper
+    than 64 components or names that do not fit. A path can use 100 bytes
+    plus an optional prefix of up to 155 bytes and a separating slash.
+    Return MissingObject for a missing tree or blob. Return InvalidData
+    for malformed trees, unexpected object types or excess data.
+    Allow 100,000 entries, 16 MiB of paths, 128 MiB of trees and files
+    and 256 MiB of output. Count each occurrence of a repeated object.
+    Hold the entire archive in memory.
+    """
+    recover val _Export(_objects).tar_bytes(_root) end
+
   fun export_to(destination: FilePath): (None | GitError) =>
     """
     Export regular files into a new directory on case-sensitive Linux.
