@@ -252,6 +252,16 @@ class _IndexedStore
     _close()
     result
 
+  fun ref read_entry(id: ObjectId, path: String): (Entry | GitError) =>
+    let result =
+      match \exhaustive\ _resolve(id, _Index.limit())
+      | (_, let root: String) =>
+        _Read.lookup_entry(this, root, path, _Tree.limit())
+      | let err: GitError => err
+      end
+    _close()
+    result
+
   fun ref export_directory(id: ObjectId, path: String, destination: FilePath)
     : (None | GitError)
   =>

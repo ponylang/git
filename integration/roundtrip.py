@@ -979,6 +979,15 @@ def entries(git, run, repo):
         assert not run(bad, blob, repo, failure=b"Check")
     assert not run("matching-ids", blob, repo, "extra", failure=b"Check")
 
+    for command in ("shallow-entry", "check-entry-pin"):
+        assert not run(command, tip, repo, "path=dir", failure=b"Check")
+    assert not run("entry-pin", "HEAD", repo, "path=dir", failure=b"40 lowercase")
+    assert not run("entry", "HEAD", repo, "dir", failure=b"path=PATH")
+    assert not run("entry-pin", tip, repo, "path=dir", "extra", failure=b"Check")
+    for path in ("", "dir/..", "dir/link/sub", "dir/project/sub"):
+        assert not run("entry", "HEAD", repo, "path=" + path, failure=b"path=PATH")
+    assert not run("entry", "HEAD", repo, "path=absent", failure=b"path does not exist")
+
     for cmd in ("check-parse-pin", "shallow-parse-pin"):
         assert not run(cmd, tip, repo, failure=b"Check")
     assert not run("parse-pin", "HEAD", repo, failure=b"40 lowercase")
@@ -1014,10 +1023,19 @@ def entries(git, run, repo):
         assert run("leaves-pin", tag, repo) == recursive
         assert not run("leaves-pin", previous, repo)
         assert not run("leaves-pin", tree, repo, failure=b"Unsupported")
+        for row in git("ls-tree", "-rtz", tip).split(b"\0")[:-1]:
+            meta, path = row.split(b"\t", 1)
+            mode, _, oid = meta.split()
+            expected = mode + b" " + oid + b"\n"
+            for name in ("HEAD", "refs/tags/saved"):
+                assert run("entry", name, repo, b"path=" + path) == expected
+            for pin in (tag, tip):
+                assert run("entry-pin", pin, repo, b"path=" + path) == expected
         for oid in (tip, child, tag, blob, previous):
             for digits in (4, 5, 39, 40):
                 matches(oid[:digits])
         matches(b"00000000")
+        assert not run("entry", "refs/heads/old", repo, "path=dir", failure=b"path does not exist")
         assert not run("entries", "refs/heads/old", repo, "dir=")
         assert not run("entries-pin", previous, repo, "dir=")
         assert not run("entries", tip, repo, "dir=", failure=b"ref is missing")
@@ -1030,6 +1048,7 @@ def entries(git, run, repo):
         assert run("peel-pin", nested, repo) == blob + b"\n"
         assert not run("leaves", "HEAD", repo, failure=b"malformed")
         assert run("leaves-pin", tip, repo) == recursive
+        assert run("entry-pin", tip, repo, "path=dir") == b"040000 " + child + b"\n"
         assert run("entries-pin", tip, repo, "dir=")
         assert run("matching-ids", tip, repo) == tip + b"\n"
         head.write_bytes(saved)

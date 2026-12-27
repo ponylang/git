@@ -141,6 +141,7 @@ actor Main
         (op == "ancestor") or (op == "ancestor-pin") or
         (op == "indexed") or (op == "indexed-pin") or
         (op == "file") or (op == "file-pin") or
+        (op == "entry") or (op == "entry-pin") or
         (op == "entries") or (op == "entries-pin") or
         (op == "includes") or (op == "includes-pin") or
         (op == "added") or (op == "added-pin")
@@ -155,7 +156,7 @@ actor Main
           | "added-pin" | "includes-pin" | "first-parent-pin" | "ancestor-pin"
           | "build-index-pin" | "path-history-pin" | "leaves-pin"
           | "entries-pin" | "object-pin" | "parse-pin" | "peel-pin"
-          | "indexed-export-dir-pin" =>
+          | "entry-pin" | "indexed-export-dir-pin" =>
             try git.ObjectId.from_hex(name)?
             else
               _invalid_id(env, op)
@@ -325,6 +326,17 @@ actor Main
           match \exhaustive\ git.OpenRepository.includes(dir, tip, ancestor)
           | let found: Bool =>
             env.out.print(if found then "included" else "absent" end)
+          | let err: git.GitError => _fail(env, err)
+          end
+          return
+        | "entry" | "entry-pin" =>
+          if not path.at("path=") then _invalid_path(env); return end
+          let found = git.OpenRepository.lookup_entry(dir, tip, path.trim(5))
+          match \exhaustive\ found
+          | let item: git.Entry =>
+            let mode = if item.mode == "40000" then "040000" else item.mode end
+            env.out.print(mode + " " + item.id.hex)
+          | git.InvalidRequest => _invalid_path(env)
           | let err: git.GitError => _fail(env, err)
           end
           return
@@ -938,6 +950,12 @@ actor Main
     env.err.print(
       label + " requires 40 lowercase hexadecimal digits. " +
       "The ID cannot be all zeros.")
+    env.exitcode(1)
+
+  fun _invalid_path(env: Env) =>
+    env.err.print(
+      "Use path=PATH with a nonempty relative path. " +
+      "Each component before the last must name a directory.")
     env.exitcode(1)
 
   fun _invalid_directory(env: Env) =>

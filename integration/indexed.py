@@ -169,6 +169,7 @@ def check_index(repo, env):
                         b"\nauthor A\ncommitter B\n\n")
     assert not repo.run("local-info-pin", commit.hex(), repo.path, failure=UNSUPPORTED)
     assert not repo.run("leaves-pin", commit.hex(), repo.path, failure=UNSUPPORTED)
+    assert not repo.run("entry-pin", commit.hex(), repo.path, "path=a", failure=UNSUPPORTED)
     assert not repo.run("object-pin", commit.hex(), repo.path, failure=UNSUPPORTED)
     assert not repo.run("peel-pin", commit.hex(), repo.path, failure=UNSUPPORTED)
     assert not repo.run("local-tag-pin", commit.hex(), repo.path, failure=UNSUPPORTED)
@@ -407,6 +408,12 @@ def check_single(repo, env):
     missing = b"\x11" * 20
     repo.select(b"40000 a\0" + missing)
     assert not listing(failure=MISSING)
+
+    def entry(name, **kwargs):
+        return repo.run("entry", "HEAD", repo.path, "path=" + name, **kwargs)
+
+    assert entry("a") == b"040000 " + missing.hex().encode() + b"\n"
+    assert not entry(path, failure=MISSING)
     repo.select(b"40000 a\0" + child + b"40000 other\0" + missing)
     line = b"100755 " + oid.hex().encode() + b"\trun\0"
     with as_link(repo.loose_path(oid)):
@@ -418,10 +425,12 @@ def check_single(repo, env):
     prefix = b"40000 a\0" + child
     rows = b"".join(b"100644 b%05d\0" % n + oid for n in range(99_998))
     repo.select(prefix + rows)
+    assert entry(path) == b"100755 " + oid.hex().encode() + b"\n"
     assert listing() == line
     repo.file(value, name=path)
     repo.select(prefix + rows + b"100644 c\0" + oid)
     assert not listing(failure=BAD)
+    assert not entry(path, failure=BAD)
     repo.file(failure=BAD, name=path)
     assert repo.run("local", "HEAD", repo.path, path) == value
 

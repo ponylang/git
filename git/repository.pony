@@ -295,6 +295,17 @@ primitive OpenRepository
     """
     _Local(dir).read_entries(target, path)
 
+  fun lookup_entry(dir: FilePath, target: (String | ObjectId), path: String)
+    : (Entry | GitError)
+  =>
+    """
+    Look up one entry as in Snapshot.lookup_entry. Use the same
+    directory, rights and target rules as file. Allow up to 100,000
+    entries across all listings on the path. The final object can be
+    missing unless the reader needs it as a delta base.
+    """
+    _Local(dir).read_entry(target, path)
+
   fun file(dir: FilePath, target: (String | ObjectId), path: String)
     : (String | GitError)
   =>
@@ -689,6 +700,15 @@ class _Local
     match \exhaustive\ _indexed(target)
     | (let tip: ObjectId, let store: _IndexedStore) =>
       store.read_file(tip, path)
+    | let err: GitError => err
+    end
+
+  fun ref read_entry(target: (String | ObjectId), path: String)
+    : (Entry | GitError)
+  =>
+    match \exhaustive\ _indexed(target)
+    | (let tip: ObjectId, let store: _IndexedStore) =>
+      store.read_entry(tip, path)
     | let err: GitError => err
     end
 
