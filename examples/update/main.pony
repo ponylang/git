@@ -406,6 +406,20 @@ actor Main
         env.out.write(selected.file(args(3)?) as String)
         return
       end
+      if op == "delete-branch-if" then
+        if shallow then
+          _fail(env, git.InvalidRequest)
+          return
+        end
+        match _event_id(env, 3, "branch")
+        | let expected: git.ObjectId =>
+          match \exhaustive\ remote.delete_branch(name, expected)
+          | let deletion: git.Update => _send(env, check, deletion)?
+          | let err: git.GitError => _fail(env, err)
+          end
+        end
+        return
+      end
       if (op == "delete") or (op == "delete-if") then
         if ((op == "delete") and (args.size() != 3)) or
           ((op == "delete-if") and shallow)
@@ -659,23 +673,28 @@ actor Main
     kind: String = "tag")
     : Bool
   =>
+    match \exhaustive\ _event_id(env, index, kind)
+    | let expected: git.ObjectId =>
+      if expected == observed then return true end
+      _fail(env, git.StaleRef)
+      false
+    | None => false
+    end
+
+  fun _event_id(env: Env, index: USize, kind: String): (git.ObjectId | None) =>
     if env.args.size() != (index + 1) then
       env.err.print("Supply id=HEX as the last argument.")
       env.exitcode(1)
-      return false
+      return None
     end
-    let expected =
-      try
-        let arg = env.args(index)?
-        if not arg.at("id=") then error end
-        git.ObjectId.from_hex(arg.trim(3))?
-      else
-        _invalid_id(env, "The direct " + kind + " ID (id=HEX)")
-        return false
-      end
-    if expected == observed then return true end
-    _fail(env, git.StaleRef)
-    false
+    try
+      let arg = env.args(index)?
+      if not arg.at("id=") then error end
+      git.ObjectId.from_hex(arg.trim(3))?
+    else
+      _invalid_id(env, "The direct " + kind + " ID (id=HEX)")
+      None
+    end
 
   fun _tag_message(tag_name: String): String =>
     "Version " + tag_name.trim("refs/tags/".size()) + "\n"

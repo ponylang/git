@@ -41,6 +41,7 @@ actor \nodoc\ Main is TestList
     test(_TestExecutable)
     test(_TestParentBounds)
     test(_TestPush)
+    test(_TestDeleteBranch)
     test(_TestTagRef)
     test(_TestReplaceTag)
     test(_TestAtomicPrepare)

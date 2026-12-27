@@ -495,6 +495,22 @@ On Unix, run the [update example](examples/update/) in a fresh private directory
 
 Capture standard output in memory. Exit 2 means the observed IDs already match. Send only a complete, nonempty request after exit 0. Save only this POST's reply as `status`. Keep all inputs unchanged and repeat with `check-fast-forward`. Require exit 0 from the check. The reply identifies the destination by name alone. An old reply for the same name can pass the check.
 
+### Deleting a temporary branch
+
+Save the branch name and its direct commit ID when you decide which build to clean up. Read a fresh upload advertisement from the same repository. Call `remote.delete_branch("refs/heads/temp/build", expected)` with that saved `ObjectId`. The result is an `Update` or a `GitError`. A missing branch gives `MissingRef`. A different ID gives `StaleRef`.
+
+Use a trusted server that protects the default branch and other important branches. The operation does not check for unmerged work. Keep the branch nonsymbolic throughout the operation. Git can follow a symbolic ref and delete its target. The server must retain the old object until the push completes and enforce the old ID check. A move away from the expected ID and back to it passes the check.
+
+Call `Update.push` with a fresh receive advertisement. The server must support `report-status` and `delete-refs`. A missing or changed branch now gives `StaleRef`. Check the reply with `Push.finish`. After a lost reply, inspect the branch again. A pending push can still complete.
+
+On Unix, run the [update example](examples/update/) in a fresh private directory. Save the [advertisements](#using-another-http-client) as `upload.refs` and `receive.refs`. Set `UPDATE` to the absolute path of the executable and `EXPECTED` to the saved 40-digit lowercase hexadecimal ID. Reject arguments starting with `-pony` or `--pony` before launch.
+
+```sh
+"$UPDATE" delete-branch-if refs/heads/temp/build "id=$EXPECTED"
+```
+
+Capture the complete binary output in memory. Send only a complete, nonempty request after exit 0. Save only this POST's reply as `status`. Keep the inputs unchanged. Repeat the command with `check-delete-branch-if`. Require exit 0 from the check.
+
 ### Creating a branch from a snapshot
 
 Use `snapshot.create_branch("refs/heads/topic")` to propose a branch at the snapshot's commit. A snapshot from an annotated tag uses the commit under the tag. Use `snapshot.edit_new_branch(name, changes, author, message)` to propose a new branch with one additional commit. Both methods prepare one push. To start an independent history with no parent, use `CreateBranch`.
@@ -630,7 +646,9 @@ Capture standard output as raw bytes in memory. Exit 2 means the observed tag al
 
 ### Retrying a push
 
-A lost reply can follow a successful push. For an edit to an existing branch, fetch the branch again and check `Snapshot.includes` with the proposed commit ID. For a tag, compare the advertised object ID with the proposed ID. For deletion, check that the tag is absent. This check requires continued access to the same refs. A server can hide an existing tag. Two annotated tags can point to the same commit and still differ.
+A lost reply can follow a successful push. For an edit to an existing branch, fetch the branch again and check `Snapshot.includes` with the proposed commit ID. For a tag, compare the advertised object ID with the proposed ID. Two annotated tags can point to the same commit and still differ.
+
+For deletion, check that the exact branch or tag in `Update.name` is absent. This check requires continued access to the same refs. A server can hide an existing branch or tag. Absence alone does not identify the writer.
 
 For branch creation, compare the advertised destination ID with `Update.new_id`. A match confirms the desired state at discovery time. It does not identify the writer. A different ID leaves the outcome unresolved. Another writer can create the branch at a descendant of your proposed commit, so ancestry alone is insufficient. Stop on a mismatch. Only prepare edits against a competing branch if you intend to share it and have checked its contents.
 
