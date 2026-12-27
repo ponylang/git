@@ -1271,14 +1271,41 @@ def merge_leaves(directory, git, run):
     (directory / "tree.paths").write_bytes(merged)
     check_tree_pack(git, run("make-trees"), root)
 
+    modes = "merge-modes"
+    for args in (("check-" + modes,), ("shallow-" + modes,), (modes, "extra")):
+        assert not run(*args, failure=b"Check the operation")
+    assert run(modes, stderr=b"") == merged
+
+    # Older Git versions can still build the expected tree with mktree.
+    version = git("version").split()[2].split(b".")
+    write_tree = (int(version[0]), int(version[1])) >= (2, 38)
+    executable = b"100755 blob"
+    for original, changed in ((regular, executable), (executable, regular)):
+        for updated in (a, b):
+            trees = [tree((mode, oid, b"run")) for mode, oid in
+                     ((original, a), (original, b), (changed, updated))]
+            expected = tree((changed, b, b"run"))
+            if write_tree:
+                old = git("commit-tree", trees[0], data=b"base\n").strip()
+                tips = [git("commit-tree", item, "-p", old, data=b"side\n").strip()
+                        for item in trees[1:]]
+                assert git("merge-tree", "--write-tree", *tips).strip() == expected
+            for path, item in zip(files, trees):
+                path.write_bytes(listing(git("ls-tree", "-rz", item)))
+            assert not run(command, status=2, stderr=b"The tree changes conflict.\n")
+            assert run(modes, stderr=b"") == listing(git("ls-tree", "-rz", expected))
+    print("Verified independent file modes with", "git merge-tree" if write_tree else "git mktree")
+
     row = b"100644 " + a + b"\tprivate"
     files[0].write_bytes(b"")
     files[1].write_bytes(row + b"\0")
     for other in (row.replace(a, b), row + b"/child"):
         files[2].write_bytes(other + b"\0")
         assert not run(command, status=2, stderr=b"The tree changes conflict.\n")
+        assert not run(modes, status=2, stderr=b"The tree changes conflict.\n")
     files[0].write_bytes((row + b"\0") * 2)
     assert not run(command, status=1, stderr=invalid)
+    assert not run(modes, status=1, stderr=invalid)
     files[0].write_bytes(b"".join(row + b"%d\0" % i for i in range(100_001)))
     assert not run(command, status=1, stderr=b"Invalid leaf listing in base.leaves.\n",
                    timeout=60)

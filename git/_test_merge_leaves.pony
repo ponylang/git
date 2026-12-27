@@ -169,3 +169,103 @@ class \nodoc\ iso _TestMergeLeafLimits is UnitTest
       h.assert_true(MergeLeaves([], rows, []) is InvalidRequest)
       h.assert_true(MergeLeaves([], [], rows) is InvalidRequest)
     end
+
+class \nodoc\ iso _TestMergeModes is UnitTest
+  fun name(): String => "git/merge-leaves/modes"
+
+  fun apply(h: TestHelper) ? =>
+    let states = Array[Array[TreeLeaf]]
+    states.push(Array[TreeLeaf])
+    for body in ["a"; "b"; "c"].values() do
+      let id = ObjectId.from_body(BlobKind, body)?
+      for mode in ["100644"; "100755"].values() do
+        states.push([TreeLeaf("p", id, mode)?])
+      end
+    end
+    states.push([TreeLeaf("p", ObjectId.from_body(BlobKind, "a")?, "120000")?])
+    let commit = ObjectId.from_body(CommitKind, "a")?
+    states.push([TreeLeaf("p", commit, "160000")?])
+    for (i, base) in states.pairs() do
+      for (j, left) in states.pairs() do
+        for (k, right) in states.pairs() do
+          let key: String = i.string() + j.string() + k.string()
+          let answer = _expected(i, j, k)
+          let merged = MergeLeaves.merge_modes(base, left, right)
+          match \exhaustive\ merged
+          | let failure: PathConflict =>
+            h.assert_eq[USize](9, answer, key)
+            h.assert_eq[String]("p", failure.path, key)
+            h.assert_true(failure.descendant is None, key)
+          | let leaves: Array[TreeLeaf] val =>
+            if answer == 9 then
+              h.fail(key)
+              continue
+            end
+            let expected = states(answer)?
+            h.assert_eq[USize](expected.size(), leaves.size(), key)
+            for (n, leaf) in expected.pairs() do
+              let got = leaves(n)?
+              h.assert_eq[String](leaf.path, got.path, key)
+              h.assert_eq[String](leaf.entry.mode, got.entry.mode, key)
+              h.assert_true(leaf.entry.id == got.entry.id, key)
+            end
+          | InvalidRequest => h.fail(key)
+          end
+        end
+      end
+    end
+    _paths(h)?
+
+  fun _expected(base: USize, left: USize, right: USize): USize =>
+    // State 0 is absent. Each pair from 1 to 6 has one blob, with
+    // the executable member second. States 7 and 8 are a link and
+    // a submodule. State 9 denotes a conflict.
+    if (left == right) or (right == base) then return left end
+    if left == base then return right end
+    for state in [base; left; right].values() do
+      if (state < 1) or (state > 6) then return 9 end
+    end
+    let old = (base - 1) / 2
+    let a = (left - 1) / 2
+    let b = (right - 1) / 2
+    let changed = Set[USize]
+    if a != old then changed.set(a) end
+    if b != old then changed.set(b) end
+    if changed.size() > 1 then return 9 end
+    let blob = if a == old then b else a end
+    let toggled = ((base % 2) != (left % 2)) or ((base % 2) != (right % 2))
+    let extra = if toggled then base % 2 else 1 - (base % 2) end
+    ((blob * 2) + 1) + extra
+
+  fun _paths(h: TestHelper) ? =>
+    let path: String = "dir/" + String.from_array([255])
+    let base = _MergeLeaf(path)?
+    let mode = _MergeLeaf(path, 2)?
+    let edit = _MergeLeaf(path, 3)?
+    let z = _MergeLeaf("z")?
+    let other = _MergeLeaf("z", 3)?
+    let left = [z; mode]
+    let right = [edit]
+    let result = MergeLeaves.merge_modes([base], left, right)
+      as Array[TreeLeaf] val
+    h.assert_eq[USize](2, result.size())
+    h.assert_eq[String](path, result(0)?.path)
+    h.assert_eq[String](String.from_array([255]), result(0)?.entry.name)
+    h.assert_eq[String](mode.entry.mode, result(0)?.entry.mode)
+    h.assert_true(result(0)?.entry.id == edit.entry.id)
+    h.assert_eq[String]("z", result(1)?.path)
+    h.assert_is[TreeLeaf](z, left(0)?)
+    h.assert_is[TreeLeaf](mode, left(1)?)
+    h.assert_is[TreeLeaf](edit, right(0)?)
+    let strict = MergeLeaves([base], left, right) as PathConflict
+    h.assert_eq[String](path, strict.path)
+    right.push(other)
+    let later = MergeLeaves.merge_modes([base], left, right) as PathConflict
+    h.assert_eq[String]("z", later.path)
+    let bad = MergeLeaves.merge_modes([base; base], left, right)
+    h.assert_true(bad is InvalidRequest)
+    let nested = _MergeLeaf("z/child")?
+    let clash = MergeLeaves.merge_modes([base], left, [nested; edit])
+      as PathConflict
+    h.assert_eq[String]("z", clash.path)
+    h.assert_eq[String]("z/child", clash.descendant as String)

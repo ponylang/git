@@ -51,6 +51,34 @@ primitive MergeLeaves
     can retain input buffers and exceed the limits of a writer. The
     input arrays stay unchanged.
     """
+    _merge(base, left, right, false)
+
+  fun merge_modes(
+    base: Array[TreeLeaf] box,
+    left: Array[TreeLeaf] box,
+    right: Array[TreeLeaf] box)
+    : (Array[TreeLeaf] val | PathConflict | InvalidRequest)
+  =>
+    """
+    Merge the executable bit separately from the blob ID when all
+    three trees have a regular file at the same path. Keep a mode
+    change from either side. Keep matching blob IDs or take the
+    changed ID if only one side changed it. Two different edits to
+    the contents still conflict.
+
+    Both methods use the same input limits. For other paths, follow
+    the merge rules of apply. Review the result before running a file.
+    A mode change can make the other side's new contents executable.
+    """
+    _merge(base, left, right, true)
+
+  fun _merge(
+    base: Array[TreeLeaf] box,
+    left: Array[TreeLeaf] box,
+    right: Array[TreeLeaf] box,
+    separate: Bool)
+    : (Array[TreeLeaf] val | PathConflict | InvalidRequest)
+  =>
     try
       let a = _LeafCursor(base)?
       let b = _LeafCursor(left)?
@@ -66,6 +94,11 @@ primitive MergeLeaves
           if _same(x, y) then x
           elseif _same(x, old) then y
           elseif _same(y, old) then x
+          elseif separate then
+            match \exhaustive\ _combine(old, x, y)?
+            | let combined: _PathRow => combined
+            | None => return PathConflict._create(path)
+            end
           else return PathConflict._create(path)
           end
         match choice
@@ -76,6 +109,32 @@ primitive MergeLeaves
     else
       InvalidRequest
     end
+
+  fun _combine(
+    base: (_PathRow | None),
+    left: (_PathRow | None),
+    right: (_PathRow | None))
+    : (_PathRow | None) ?
+  =>
+    match (base, left, right)
+    | (let old: _PathRow, let x: _PathRow, let y: _PathRow) =>
+      let a = old.leaf.entry
+      let b = x.leaf.entry
+      let c = y.leaf.entry
+      if not (_regular(a) and _regular(b) and _regular(c)) then return None end
+      let id =
+        if (b.id == c.id) or (c.id == a.id) then b.id
+        elseif b.id == a.id then c.id
+        else return None
+        end
+      let mode = if b.mode == a.mode then c.mode else b.mode end
+      if (b.id == id) and (b.mode == mode) then return x end
+      if (c.id == id) and (c.mode == mode) then return y end
+      _PathRow(TreeLeaf(old.leaf.path, id, mode)?)
+    end
+
+  fun _regular(entry: Entry): Bool =>
+    (entry.mode == "100644") or (entry.mode == "100755")
 
   fun _same(a: (_PathRow | None), b: (_PathRow | None)): Bool =>
     match (a, b)

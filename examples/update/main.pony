@@ -50,9 +50,9 @@ actor Main
         _decode_loose(env)
         return
       end
-      if op == "merge-leaves" then
+      if (op == "merge-leaves") or (op == "merge-modes") then
         if (args(1)? != op) or (args.size() != 2) then error end
-        _merge_leaves(env)
+        _merge_leaves(env, op == "merge-modes")
         return
       end
       if (op == "apply-hunks") or (op == "reverse-hunks") then
@@ -1539,7 +1539,7 @@ actor Main
     end
     leaves
 
-  fun _merge_leaves(env: Env) =>
+  fun _merge_leaves(env: Env, separate: Bool) =>
     let inputs = Array[Array[git.TreeLeaf]]
     for name in ["base.leaves"; "left.leaves"; "right.leaves"].values() do
       let data =
@@ -1558,7 +1558,13 @@ actor Main
       end
     end
     try
-      match \exhaustive\ git.MergeLeaves(inputs(0)?, inputs(1)?, inputs(2)?)
+      let merged =
+        if separate then
+          git.MergeLeaves.merge_modes(inputs(0)?, inputs(1)?, inputs(2)?)
+        else
+          git.MergeLeaves(inputs(0)?, inputs(1)?, inputs(2)?)
+        end
+      match \exhaustive\ merged
       | let result: Array[git.TreeLeaf] val => _leaves(env, result)
       | let conflict: git.PathConflict =>
         env.err.print(conflict.string())
