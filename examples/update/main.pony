@@ -231,7 +231,8 @@ actor Main
       | "commit" => env.out.print(snapshot.commit.hex)
       | "tag" => _send(env, check, snapshot.tag_commit(args(3)?) as git.Update)?
       | "annotate" =>
-        let annotation = snapshot.annotate(args(3)?, who, "Version 1\n")
+        let tag_name = args(3)?
+        let annotation = snapshot.annotate(tag_name, who, _tag_message(tag_name))
         _send(env, check, annotation as git.Update)?
       | "atomic" =>
         if (args.size() != 5) or not name.at("refs/heads/") then
@@ -249,8 +250,9 @@ actor Main
           | let seen: git.TagRef => seen
           | let err: git.GitError => _fail(env, err); return
           end
+        let tag_name = args(3)?
         match \exhaustive\ snapshot.annotate_and_delete_tag(
-          args(3)?, who, "Version 1\n", trigger)
+          tag_name, who, _tag_message(tag_name), trigger)
         | let pair: git.AtomicTags => _send(env, check, pair)?
         | let err: git.GitError => _fail(env, err)
         end
@@ -306,6 +308,9 @@ actor Main
       env.err.print("Check the operation, ref, path and input files.")
       env.exitcode(1)
     end
+
+  fun _tag_message(tag_name: String): String =>
+    "Version " + tag_name.trim("refs/tags/".size()) + "\n"
 
   fun _open_pack(env: Env, op: String, pin: String) ? =>
     let args = env.args

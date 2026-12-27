@@ -374,21 +374,25 @@ def exercise(directory, program):
     assert run("shallow-read", main, "docs/VERSION") == value
     fetch(main)
     assert run("read", main, "docs/VERSION") == value
-    for kind in ("tag", "annotate"):
-        ref = "refs/tags/" + kind
+    for kind, tag in (("tag", "tag"), ("annotate", "annotate"),
+                      ("shallow-annotate", "releases/v2")):
+        if kind == "shallow-annotate":
+            fetch(main, shallow=True)
+        ref = "refs/tags/" + tag
         push(kind, main, ref)
         fetch(ref)
         assert git("rev-parse", ref + "^{}") == git("rev-parse", main)
-        assert (git("cat-file", "-t", ref) == b"tag\n") == (kind == "annotate")
-        if kind == "annotate":
+        assert (git("cat-file", "-t", ref) == b"tag\n") == (kind != "tag")
+        if kind != "tag":
             expected = (
                 b"object " + git("rev-parse", main)
-                + b"type commit\ntag annotate\ntagger CI Bot <ci@example.org> "
-                + b"1700000000 +0000\n\nVersion 1\n"
+                + b"type commit\ntag " + tag.encode()
+                + b"\ntagger CI Bot <ci@example.org> 1700000000 +0000\n\n"
+                + b"Version " + tag.encode() + b"\n"
             )
             assert git("cat-file", "tag", ref) == expected
         push("delete", ref)
-        assert not git("tag", "-l", kind)
+        assert not git("tag", "-l", tag)
         fetch(main)
     (directory / "value").write_bytes(b"new")
     (directory / "old.refs").write_bytes((directory / "upload.refs").read_bytes())
@@ -798,6 +802,11 @@ def exercise(directory, program):
     if sys.platform == "linux":
         selection_limit(directory, git, run)
 
+    repo = directory / "release.git"
+    repo.mkdir()
+    git("init", "-q", "--bare", "--object-format=sha1", "--initial-branch=main")
+    release_flow(directory, repo, git, run, fetch, push)
+
     repo = directory / "atomic.git"
     repo.mkdir()
     git("init", "-q", "--bare", "--object-format=sha1", "--initial-branch=main")
@@ -861,6 +870,70 @@ def selected_export(cache, pin, tag, git, run):
     assert (dest / "VERSION").read_bytes() == git("show", pin + b":docs/VERSION")
     print("Verified selected export against Git despite sibling link")
 
+
+def release_flow(directory, repo, git, run, fetch, push):
+    branch = "refs/heads/main"
+    trigger = "refs/tags/release-0.8.1"
+    version = "refs/tags/0.8.1"
+    announcement = "refs/tags/announce-0.8.1"
+    files = {
+        "VERSION": b"0.8.0\n",
+        "corral.json": b'{"version":"0.8.0"}\n',
+        "README.md": b"Install version 0.8.0.\n",
+        "CHANGELOG.md": b"## [Unreleased]\n\nAn update.\n\n## [0.8.0]\n",
+    }
+
+    def tree():
+        entries = []
+        for path, value in files.items():
+            oid = git("hash-object", "-w", "--stdin", data=value).strip()
+            entries.append(b"100644 blob " + oid + b"\t" + path.encode() + b"\n")
+        return git("mktree", data=b"".join(entries)).strip()
+
+    start = git("commit-tree", tree(), data=b"Start\n").strip()
+    git("update-ref", branch, start)
+    fetch(branch, shallow=True)
+    push("shallow-tag", branch, trigger)
+    assert git("rev-parse", trigger).strip() == start
+    fetch(branch, shallow=True)
+    (directory / "old.refs").write_bytes((directory / "upload.refs").read_bytes())
+
+    tip = start
+    for path, old in files.items():
+        if path == "CHANGELOG.md":
+            value = old.replace(b"[Unreleased]", b"[0.8.1]")
+        else:
+            value = old.replace(b"0.8.0", b"0.8.1")
+        (directory / "value").write_bytes(value)
+        push("shallow-edit", branch, path)
+        files[path] = value
+        parent, tip = tip, git("rev-parse", branch).strip()
+        assert git("show", "-s", "--format=%P", tip).strip() == parent
+        assert git("show", "HEAD:" + path) == value
+        assert git("rev-parse", "HEAD^{tree}").strip() == tree()
+        fetch(branch, shallow=True)
+
+    push("shallow-atomic", branch, version, trigger)
+    assert not git("tag", "-l", "release-0.8.1")
+    body = (b"object " + tip + b"\ntype commit\ntag 0.8.1\n"
+            b"tagger CI Bot <ci@example.org> 1700000000 +0000\n\nVersion 0.8.1\n")
+    assert git("cat-file", "tag", version) == body
+    fetch(branch, shallow=True)
+    push("shallow-tag", branch, announcement)
+    assert git("rev-parse", announcement).strip() == tip
+    fetch(branch, shallow=True)
+    push("delete", announcement)
+    assert git("tag", "-l") == b"0.8.1\n"
+    assert git("cat-file", "tag", version) == body
+    assert git("rev-parse", branch).strip() == tip
+
+    git("repack", "-ad")
+    git("fsck", "--strict", "--no-dangling")
+    assert run("includes", version, repo, start) == b"included\n"
+    assert run("file", version, repo, "VERSION") == files["VERSION"]
+    print("Verified shallow release edits, version and announcement tags")
+
+
 def atomic_tags(directory, git, run, advertise, fetch):
     branch = "refs/heads/main"
     trigger = "refs/tags/release-1"
@@ -906,7 +979,7 @@ def atomic_tags(directory, git, run, advertise, fetch):
     request = run("atomic", *args)
     assert request == shallow_request and b"report-status atomic\n" in request
     body = (b"object " + tip + b"\ntype commit\ntag v1\n"
-            b"tagger CI Bot <ci@example.org> 1700000000 +0000\n\nVersion 1\n")
+            b"tagger CI Bot <ci@example.org> 1700000000 +0000\n\nVersion v1\n")
     expected = git("hash-object", "-t", "tag", "--stdin", data=body).strip()
     assert request[45:85] == expected
     assert git("cat-file", "--batch-check", data=expected + b"\n") == expected + b" missing\n"
