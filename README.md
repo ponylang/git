@@ -499,6 +499,16 @@ On Unix, run the [update example](examples/update/) in a fresh private directory
 
 Each pair after the branch names gives a repository path and a local input file. Use `shallow-branch` with just the branch names to create the branch without edits. Capture the complete binary output in memory. Exit 2 during preparation means the edit leaves the tree unchanged. Send only a complete, nonempty request after exit 0. Save only this POST's reply as `status`. Keep all inputs unchanged. Repeat the command with `check-` before the operation name. Require exit 0 from the check.
 
+### Setting the executable bit
+
+Use `git.Put.with_executable("bin/run", data, true)` to set mode 100755. Pass `false` to set mode 100644. Supply the complete file contents even when only the mode changes. Mark only trusted files executable.
+
+The ordinary `git.Put(path, data)` preserves the executable bit on existing files during edits and replay. New files and complete replacements default to mode 100644. An explicit choice applies to both edits and complete trees. Replay still checks for concurrent changes to the mode and object ID.
+
+On Unix, use the [update example](examples/update/) in a fresh private directory. Set `UPDATE` to the absolute path of the executable. Reject arguments starting with `-pony` or `--pony` before launch. Save the new contents as `value`. Keep the [saved messages](#using-another-http-client) from one repository. Save the upload advertisement as `upload.refs`, the reply to `want refs/heads/main` as `response` and the receive advertisement as `receive.refs`.
+
+Run `"$UPDATE" edit-mode refs/heads/main bin/run 100755`. For a depth-one fetch, use `shallow-want` and `shallow-edit-mode` together. Capture the complete binary output in memory. Exit 2 during preparation means the tree is unchanged. Send only a complete, nonempty request after exit 0. Save only this POST's reply as `status`. Keep the inputs unchanged. Repeat the command with `check-edit-mode` or `check-shallow-edit-mode` to match the request. Require exit 0 from the check.
+
 ### Publishing a generated site
 
 Use a dedicated branch. On the first deployment, call `CreateBranch`. On later deployments, fetch the branch at depth one and call `Snapshot.replace_all_files` with the complete array of `Put` operations, a signature and a message. The new commit has the previous tip as its only parent. The method returns `NoChanges` for an identical tree.
@@ -513,7 +523,7 @@ Give `create`, `replace` or `shallow-replace` a full branch name and the complet
 
 Keep the original arguments, advertisements, fetch response and source files for the check. Save only the reply to this POST as `status`. A previous reply for the same branch can also pass the check. Run the same command with the `check-` prefix and the same arguments. Exit 0 means the server confirmed the change. If the reply is missing or malformed, skip the check and inspect the remote before you retry.
 
-**Replacement removes every omitted path.** An empty array clears the site. All output files have mode 100644. This operation can replace directories with files and files with directories. Use `Snapshot.edit` to keep other files and existing executable bits.
+**Replacement removes every omitted path.** An empty array clears the site. Output files default to mode 100644. Use [`Put.with_executable`](#setting-the-executable-bit) to choose the mode. This operation can replace directories with files and files with directories. Use `Snapshot.edit` to keep other files and existing executable bits.
 
 When the site changes, the writer can omit blobs that the parent commit already uses for regular or executable files. A file can move to a different path and still use the same blob. The writer checks up to 8 MiB of parent trees, 100,000 entries and 64 levels. If the scan reaches a limit or cannot read a tree, the writer includes all blobs it could not confirm. The input limits still apply to all files.
 

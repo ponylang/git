@@ -321,6 +321,21 @@ actor Main
         _send(env, check, root as git.Update)?
         return
       end
+      let executable =
+        if op == "edit-mode" then
+          if (args.size() != 5) or not name.at("refs/heads/") then
+            _fail(env, git.InvalidRequest)
+            return
+          end
+          match args(4)?
+          | "100644" => false
+          | "100755" => true
+          else
+            env.err.print("Use mode 100644 or 100755.")
+            env.exitcode(1)
+            return
+          end
+        end
       let ad = ReadInput(env, "upload.refs", 8_388_608)?
       let remote =
         match \exhaustive\ git.Discover.upload(ad)
@@ -521,9 +536,22 @@ actor Main
         | let update: git.Update => _send(env, check, update)?
         | let err: git.GitError => _fail(env, err)
         end
-      | "edit" | "replay" =>
-        let edits: Array[git.Edit] =
-          [git.Put(args(3)?, ReadInput(env, "value")?)]
+      | "edit-mode" | "edit" | "replay" =>
+        let data =
+          try ReadInput(env, "value", 67_108_864)?
+          else
+            env.err.print("Cannot read value. Check the file and 64 MiB limit.")
+            env.exitcode(1)
+            return
+          end
+        match executable
+        | let mode: Bool =>
+          let file = git.Put.with_executable(args(3)?, data, mode)
+          let proposal = snapshot.edit([file], who, "Update file\n")
+          _replacement(env, check, proposal)?
+          return
+        end
+        let edits: Array[git.Edit] = [git.Put(args(3)?, data)]
         if (args.size() > 4) and (args(4)? != "") then
           edits.push(git.Remove(args(4)?))
         end
