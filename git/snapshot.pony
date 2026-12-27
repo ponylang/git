@@ -418,8 +418,28 @@ class val Snapshot
     Update.push returns StaleRef for an advertised tag.
     """
     if not _Names.tag_name(ref_name) then return InvalidRequest end
+    _lightweight(ref_name, None)
+
+  fun replace_tag_with_commit(observed: TagRef): (Update | GitError) =>
+    """
+    Replace an existing tag with a lightweight tag on this commit.
+    This can discard an annotation or move a tag backwards. Use only
+    ordinary, nonsymbolic tags. Observe the tag and push to the same
+    trusted repository as the snapshot. It must have this commit.
+
+    Return NoChanges when the observed direct ID already names this
+    commit. This does not check the current state of the server. For a
+    proposal, Update.push checks the observed ID again. A move away and
+    back to the same ID passes that check.
+    """
+    if observed.id == commit then return NoChanges end
+    _lightweight(observed.name, observed.id)
+
+  fun _lightweight(ref_name: String, old: (ObjectId | None))
+    : (Update | GitError)
+  =>
     try
-      Update._create(ref_name, None, commit, _WritePack(recover val [] end)?)
+      Update._create(ref_name, old, commit, _WritePack(recover val [] end)?)
     else
       InvalidData
     end

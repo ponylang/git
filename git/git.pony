@@ -39,6 +39,7 @@ directory on Linux. Use Snapshot.export_directory to write just one
 directory's contents. A snapshot from a branch also supports Snapshot.edit.
 For a new branch use CreateBranch with the complete set of files. For
 later deployments Snapshot.replace_all_files replaces the entire tree.
+Use Snapshot.replace_tag_with_commit to move a tag to the snapshot's commit.
 Use Snapshot.annotate_and_delete_tag to create a version tag and delete
 a trigger tag in one transaction. Pass a fresh receive advertisement to
 Update.push or AtomicTags.push and verify the response with Push.finish.

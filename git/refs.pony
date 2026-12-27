@@ -388,8 +388,8 @@ class val Remote
   fun tag_ref(name: String): (TagRef | InvalidRequest | MissingRef) =>
     """
     Keep the full name and direct ID of an advertised tag. Use this
-    observation to check the trigger before deletion. See delete_tag
-    for the server requirements.
+    observation for conditional replacement or deletion. See
+    Snapshot.replace_tag_with_commit and delete_tag for the requirements.
     """
     if not _Names.tag_name(name) then return InvalidRequest end
     try TagRef._create(name, refs(name)?) else MissingRef end

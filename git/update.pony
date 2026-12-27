@@ -104,13 +104,13 @@ class val Push
       let unpack = input.read()? as String
       if not unpack.at("unpack ") or (unpack.size() <= 7) then error end
       let first = input.read()? as String
+      _line(unpack)?
+      _line(first)?
       let ok =
         match \exhaustive\ _deleted
         | None => _status(first, _name)?
         | let other: String =>
           let second = input.read()? as String
-          _line(unpack)?
-          _line(first)?
           _line(second)?
           // A server can report either ref first. Require one report
           // per name and one outcome for the whole transaction.
