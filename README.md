@@ -655,6 +655,31 @@ The result is a binary `String` or `InvalidData`. Equal inputs within the limits
 
 Run `update diff-hunks` with the same `before` and `after` files. Redirect the output to a file. It can include secrets, terminal control codes and other raw bytes. Check the exit status and use the library when you need complete output.
 
+#### Applying unified diff hunks
+
+Use `git.ApplyHunks` to apply [unified diff hunks](#rendering-unified-diff-hunks) to one file in memory. Supply the original bytes first. The second argument contains only the hunks. Omit file headers and function names.
+
+```pony
+match \exhaustive\ git.ApplyHunks(before where hunks = patch)
+| let after: String => env.out.write(after)
+| git.InvalidData => env.err.print("Check the hunks, original file and limits.")
+end
+```
+
+Before each hunk, skip the same number of unchanged lines on each side. The two start numbers can differ after an insertion or deletion. Context and deleted lines must match the original bytes at those positions, including line endings. Each hunk must contain an addition or deletion. The parser accepts adjacent hunks and explicit counts of one. Use decimal numbers without leading zeros. Preserve LF after each record, including the marker for a missing final newline.
+
+The result contains all unchanged lines outside the hunks. The operation does not verify those lines. An empty patch gives the original file. Dropping a complete hunk or a final newline marker can leave valid input with a different result. Check both object IDs against trusted values when you need to verify the original and the result.
+
+Allow 16 MiB and 100,000 lines each for the original file and the result. Allow 40 MiB for the hunks. The operation returns `InvalidData` if a limit, a format check or a comparison fails.
+
+On Unix, set `UPDATE` to the absolute path of the update example. In a fresh private directory, prepare stable regular files named `before` and `after`. Use new output files. The commands write raw bytes that can include sensitive data and terminal controls.
+
+```sh
+"$UPDATE" diff-hunks >hunks && "$UPDATE" apply-hunks >result && cmp after result
+```
+
+Check the exit status. The example exits with 1 on bad arguments, a read error or invalid data. A write failure can truncate the output even at exit 0.
+
 #### Merging file contents
 
 Use `git.MergeLines` for two edits of the same file. Supply the original body as `base`. Put the edited bodies in either order. The file must exist in all three revisions. Handle deletion, creation and mode changes separately. An empty file is a valid input. This example writes raw bytes. Redirect standard output to a new file in a private directory.

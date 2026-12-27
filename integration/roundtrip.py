@@ -1916,6 +1916,29 @@ def merge_lines(directory, run, env):
 def line_changes(directory, run, env):
     before = directory / "before"
     after = directory / "after"
+    patch = directory / "hunks"
+    command = "apply-hunks"
+    usage = b"Use apply-hunks with no arguments.\n"
+    unreadable = b"Cannot read before or hunks. Limits are 16 and 40 MiB.\n"
+    invalid = b"Cannot apply hunks. Check format, base and limits.\n"
+    for args in (("check-" + command,), ("shallow-" + command,), (command, "extra")):
+        assert not run(*args, status=1, stderr=usage)
+    for path, limit in ((before, 16), (patch, 40)):
+        before.write_bytes(b"")
+        patch.write_bytes(b"")
+        path.unlink()
+        assert not run(command, status=1, stderr=unreadable)
+        with path.open("wb") as stream:
+            stream.truncate(limit * 1024 * 1024 + 1)
+        assert not run(command, status=1, stderr=unreadable)
+    before.write_bytes(b"a\n")
+    patch.write_bytes(b"@@ -1 +1 @@\n-a\n+private\n@@ -2 +2 @@\n")
+    assert not run(command, status=1, stderr=invalid)
+    long = b"x" * (16_777_216 - 1) + b"\n"
+    before.write_bytes(long)
+    patch.write_bytes(b"@@ -1 +1 @@\n-" + long + b"+short\n")
+    assert run(command, stderr=b"", timeout=60) == b"short\n"
+    before.unlink()
     failed = b"Cannot read before or after"
     for command in ("diff-lines", "diff-hunks"):
         usage = b"Use " + command.encode()
@@ -1961,7 +1984,20 @@ def line_changes(directory, run, env):
             elif not hunks:
                 continue
             hunks.append(row)
-        assert run("diff-hunks") == b"\n".join(hunks), (a, b)
+        rendered = run("diff-hunks")
+        normalized = b"\n".join(hunks)
+        assert rendered == normalized, (a, b)
+        patch.write_bytes(normalized)
+        assert run("apply-hunks", stderr=b"") == b
+        if rendered:
+            target = directory / "replay"
+            target.write_bytes(a)
+            subprocess.run(
+                ["git", "apply", "--unidiff-zero", "--whitespace=nowarn", "-"],
+                input=b"--- a/replay\n+++ b/replay\n" + rendered,
+                cwd=directory, env=env, check=True, timeout=15)
+            assert target.read_bytes() == b
+            target.unlink()
 
     for n in (6, 7):
         gap = b"".join(b"item%d\n" % i for i in range(n))
@@ -1982,7 +2018,8 @@ def line_changes(directory, run, env):
     assert not run("diff-hunks", failure=failed)
     before.unlink()
     after.unlink()
-    print("Verified line changes against git diff")
+    patch.unlink()
+    print("Verified line changes against git diff and git apply")
 
 
 def diff_fields(raw):

@@ -225,3 +225,4 @@ class \nodoc\ iso _TestUnified is UnitTest
     ?
   =>
     h.assert_eq[String](expected, DiffLines.unified(a, b, context) as String)
+    h.assert_eq[String](b, ApplyHunks(a, expected) as String)
