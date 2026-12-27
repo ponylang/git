@@ -87,8 +87,9 @@ actor Main
         (op == "indexed-export-dir") or (op == "indexed-export-dir-pin")
       let dates = (op == "local-times") or (op == "local-times-pin")
       let reading_tag = (op == "local-tag") or (op == "local-tag-pin")
+      let building = (op == "build-index") or (op == "build-index-pin")
       let inspecting =
-        dates or reading_tag or (op == "object-pin") or
+        building or dates or reading_tag or (op == "object-pin") or
         (op == "local-info") or (op == "local-info-pin")
       let history = (op == "first-parent") or (op == "first-parent-pin")
       if inspecting or exporting or history or
@@ -107,6 +108,7 @@ actor Main
           match op
           | "local-tag-pin" | "local-times-pin" | "local-info-pin" | "file-pin"
           | "added-pin" | "includes-pin" | "first-parent-pin" | "ancestor-pin"
+          | "build-index-pin"
           | "entries-pin" | "object-pin" | "indexed-export-dir-pin" =>
             try git.ObjectId.from_hex(name)?
             else
@@ -115,6 +117,13 @@ actor Main
             end
           else name
           end
+        if building then
+          match \exhaustive\ git.OpenRepository.index_bytes(dir, tip)
+          | let data: String => env.out.write(data)
+          | let err: git.GitError => _fail(env, err)
+          end
+          return
+        end
         if op == "object-pin" then
           let obj = git.OpenRepository.read_object(dir, tip as git.ObjectId)
           _object_body(env, obj)

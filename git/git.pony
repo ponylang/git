@@ -1,6 +1,8 @@
 """
 Use OpenRepository for a stable local Git directory.
 Use OpenRepository.entries to list one local directory.
+Build a new index with Snapshot.index_bytes or OpenRepository.index_bytes.
+The local method uses pack indexes and skips the whole-pack checksum.
 Use OpenRepository.index to read the staging index without opening objects.
 Use OpenRepository.diff_staged to compare the index with a commit.
 With a base ID, it uses pack indexes and skips the whole-pack checksum.

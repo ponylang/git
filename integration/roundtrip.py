@@ -812,7 +812,7 @@ def exercise(directory, program):
     repo = directory / "index-repo"
     repo.mkdir()
     git("init", "-q", "--initial-branch=main", "--object-format=sha1")
-    staging_index(git, run, repo)
+    staging_index(git, run, repo, env)
 
     repo = directory / "bases.git"
     repo.mkdir()
@@ -955,7 +955,44 @@ def diff_fields(raw):
     return expected
 
 
-def staging_index(git, run, repo):
+def build_index(git, run, repo, env, tip, tag, tree):
+    dot = repo / ".git"
+    prior = (dot / "index").read_bytes()
+    data = run("build-index-pin", tip, dot)
+    assert data[:8] == b"DIRC\0\0\0\2"
+    assert data[-20:] == hashlib.sha1(data[:-20]).digest()
+    assert run("build-index", "refs/tags/base", dot) == data
+    assert run("build-index-pin", tag, dot) == data
+    assert not run("build-index-pin", tree, dot, failure=b"Unsupported")
+    assert not run("build-index-pin", "HEAD", dot, failure=b"40 lowercase")
+    assert not run("build-index", "refs/heads/absent", dot, failure=b"ref is missing")
+    assert not run("check-build-index", "refs/tags/base", dot, failure=b"Check")
+    assert not run("shallow-build-index-pin", tip, dot, failure=b"Check")
+    assert not run("build-index-pin", tip, dot, "extra", failure=b"Check")
+    assert (dot / "index").read_bytes() == prior
+    with as_link(dot / "index"):
+        assert run("build-index-pin", tip, dot) == data
+    (dot / "index").write_bytes(b"bad")
+    assert run("build-index", "refs/tags/base", dot) == data
+    assert run("build-index-pin", tip, dot) == data
+    (dot / "index").write_bytes(prior)
+    expected = bytearray()
+    for line in git("ls-tree", "-rz", tip).split(b"\0")[:-1]:
+        info, path = line.split(b"\t", 1)
+        mode, _, oid = info.split()
+        expected.extend(mode + b" " + oid + b" 0\t" + path + b"\0")
+    with tempfile.TemporaryDirectory(dir=repo.parent) as tmp:
+        path = Path(tmp) / "index"
+        path.write_bytes(data)
+        assert run("index", tmp) == expected
+        def scratch(*args):
+            return subprocess.check_output(["git", *args], cwd=repo, timeout=15,
+                                           env=dict(env, GIT_INDEX_FILE=str(path)))
+        assert scratch("ls-files", "--stage", "-z") == expected
+        assert scratch("write-tree", "--missing-ok").strip() == tree
+
+
+def staging_index(git, run, repo, env):
     dot = repo / ".git"
     index = dot / "index"
 
@@ -998,6 +1035,7 @@ def staging_index(git, run, repo):
     tag = git("rev-parse", "refs/tags/base").strip()
     compare(tip, tag)
     verify(4)
+    build_index(git, run, repo, env, tip, tag, original)
     index.unlink()
     assert run("diff-staged", tip, dot) == run("diff-pins", tip, parent, dot)
     other = git("hash-object", "-w", "--stdin", data=b"changed").strip()
@@ -1021,6 +1059,7 @@ def staging_index(git, run, repo):
     compare(tip, tag)
     verify(4)
     git("repack", "-adq")
+    build_index(git, run, repo, env, tip, tag, original)
     compare(tip, tag)
     missing = git("hash-object", "--stdin", data=b"absent").strip()
     git("update-index", "--add", "--cacheinfo", "100644", missing, "missing")
@@ -1152,6 +1191,20 @@ def selection_limit(directory, git, run, repo):
 
     def tree(entries, child):
         return git("mktree", data=entries + b"040000 tree " + child + b"\tz\n").strip()
+
+    shared = git("mktree", data=files).strip()
+    repeated = b"".join(b"040000 tree " + shared + b"\t" + name + b"\n"
+                        for name in (b"x", b"y"))
+    for extra in (b"", line + b"b\n"):
+        root = git("mktree", data=repeated + extra).strip()
+        pin = git("commit-tree", root, data=b"Index limit").strip()
+        if extra:
+            assert not run("build-index-pin", pin, repo, failure=b"malformed")
+        else:
+            data = run("build-index-pin", pin, repo)
+            assert data[8:12] == (99_998).to_bytes(4, "big")
+            assert data[74:].startswith(b"x/a00000\0")
+            assert data[:-20].rstrip(b"\0").endswith(b"y/a49998")
 
     selected = git("mktree", data=line + b"marker\n").strip()
     nested = tree(files, selected)

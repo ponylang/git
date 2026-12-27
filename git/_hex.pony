@@ -17,10 +17,15 @@ primitive _Hex
     end
 
   fun decode(data: String): String ? =>
-    let out = recover iso String(data.size() / 2) end
+    recover val
+      let out: String ref = String(data.size() / 2)
+      decode_into(data, out)?
+      out
+    end
+
+  fun decode_into(data: String, out: String ref) ? =>
     var i: USize = 0
     while i < data.size() do
       out.push((nibble(data(i)?)? << 4) or nibble(data(i + 1)?)?)
       i = i + 2
     end
-    consume out

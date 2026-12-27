@@ -360,6 +360,20 @@ class val Snapshot
     _root = root
     _objects = objects
 
+  fun index_bytes(): (String | GitError) =>
+    """
+    Build a version 2 SHA-1 staging index from this snapshot. Return the
+    bytes without writing files. Use stage zero and omit empty directories.
+    Preserve leaf modes and IDs. Set the other stat fields to zero.
+    A missing tree gives MissingObject. Leaf objects can be absent.
+
+    Allow 128 MiB and 100,000 entries across tree visits. Allow 16 MiB
+    of paths including prefixes, 4,096 bytes and 64 components per path.
+    Limit the resulting index to 16 MiB. Exceeding a limit or finding
+    a zero leaf ID gives InvalidData.
+    """
+    recover val _WriteIndex()(_objects, _root) end
+
   fun entries(path: String = ""): (Array[Entry] val | GitError) =>
     """
     List a directory in Git order. Omit the path for the root.

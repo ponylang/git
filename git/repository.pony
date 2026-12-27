@@ -20,6 +20,17 @@ primitive OpenRepository
     | let err: GitError => err
     end
 
+  fun index_bytes(dir: FilePath, target: (String | ObjectId))
+    : (String | GitError)
+  =>
+    """
+    Build a staging index as in Snapshot.index_bytes. Skip the saved index
+    and working tree. Use the same rights and indexed read limits as file.
+    A String selects HEAD or a full ref name. For a pin, pass an ObjectId.
+    Follow annotated tags to a commit. A raw tree ID gives Unsupported.
+    """
+    recover val _Local(dir).index_bytes(target) end
+
   fun index(dir: FilePath): (Array[IndexEntry] val | GitError) =>
     """
     Read the staging index of a stable, trusted SHA-1 Git directory.
@@ -555,6 +566,12 @@ class _Local
     match \exhaustive\ _indexed(target)
     | (let tip: ObjectId, let store: _IndexedStore) =>
       store.includes(tip, ancestor)
+    | let err: GitError => err
+    end
+
+  fun ref index_bytes(target: (String | ObjectId)): (String ref | GitError) =>
+    match \exhaustive\ _indexed(target)
+    | (let tip: ObjectId, let store: _IndexedStore) => store.index_bytes(tip)
     | let err: GitError => err
     end
 
