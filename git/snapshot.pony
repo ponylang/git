@@ -339,6 +339,26 @@ class val Snapshot
     """
     recover val _Additions(_objects, commit, _root)(directory) end
 
+  fun first_parent_log(limit: USize, id: (ObjectId | None) = None)
+    : (Array[CommitInfo] val | GitError)
+  =>
+    """
+    Read up to limit commits starting at this snapshot's commit or the
+    supplied commit ID. Follow only the first parent at each merge.
+    Resume at the first parent of the last result. Stop at a root or
+    the limit without reading further. An explicit tag ID gives Unsupported.
+
+    Use a limit from 1 to 1,000. Other limits give InvalidRequest.
+    Each page allows 500,000 parent IDs across all returned commits,
+    including side parents. More gives InvalidData. The checks from info
+    apply to each commit. A missing commit within the page gives
+    MissingObject instead of a partial result.
+    """
+    match id
+    | let start: ObjectId => _FirstParent(_objects, start, false, limit)
+    else _FirstParent(_objects, commit, false, limit)
+    end
+
   fun info(id: (ObjectId | None) = None): (CommitInfo | GitError) =>
     """
     Inspect this snapshot's commit or a specific commit in its store.

@@ -118,6 +118,18 @@ The reader expects a space after the first `>`, an unsigned decimal `U64` withou
 
 On Unix, run the [update example](examples/update/) with `local-times HEAD .git` or `local-times-pin ID .git`. It prints seconds and offset minutes on one line for the author, then one for the committer. It checks both dates before printing. Reject arguments that start with `-pony` or `--pony` before launch. Require exit 0 and exactly two newline-terminated lines. Each line must contain two decimal integers separated by one space.
 
+#### Following the first parent
+
+Use `snapshot.first_parent_log(limit)` to read the snapshot's commit and follow the first parent of each commit. A merge contributes one record with all its parent IDs. The walk skips the histories of the other parents. Commit dates do not affect the order.
+
+On Unix, call `git.OpenRepository.first_parent_log(dir, target, limit)` to share the pack indexes across a page. Use a stable Git directory with the same [rights and indexed read limits](#reading-one-local-snapshot) as for other indexed reads. The walk follows stored parent links and ignores shallow markers, grafts and replacement refs. A full ref name or `HEAD` can lead through annotated tags. An explicit `ObjectId` must name a commit in both APIs. A tag ID gives `Unsupported`. To start from a tag ID, use `git.OpenRepository.info(dir, id)` and pass the resulting commit ID.
+
+Both methods return an immutable array of `CommitInfo` or a `GitError`. Choose a limit from 1 to 1,000. Other limits give `InvalidRequest`. A page with more than 500,000 parent IDs gives `InvalidData`. Each page stops at the root or the limit. If a required commit is absent, the entire call returns `MissingObject`. A page that ends before the absent commit can still succeed.
+
+To continue, check the last record's parents. An empty array means you reached the root. Otherwise, pass the first parent ID to `snapshot.first_parent_log(limit, id)` or use it as the local target. Keep that ID instead of reading a branch name again. The branch can move between calls.
+
+The [update example](examples/update/) accepts `first-parent HEAD .git 10` or `first-parent-pin ID .git 10`. It prints one commit ID per line. Reject arguments starting with `-pony` or `--pony` before launch. Require exit 0 and one to ten complete lines for these commands. Each line must contain 40 lowercase hexadecimal digits and a newline. A failed write can truncate the output on a line boundary even at exit 0. Use the library when you need the complete page or the parent IDs for the next page.
+
 #### Comparing two commits
 
 Use `git.DiffTrees(base, tip)` to compare two snapshots. They can come from different repositories. To compare two object IDs in one stable Git directory, use `git.OpenRepository.diff(dir, base_id, tip_id)`. Both IDs can name commits or annotated tags that lead to commits. Use `OpenRepository.refs` to look up IDs by name.

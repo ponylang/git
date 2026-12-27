@@ -136,6 +136,7 @@ def check_index(repo, env):
     repo.check(failure=BAD)
     idx.unlink()
     repo.check(failure=BAD)
+    assert not repo.run("first-parent", "HEAD", repo.path, "1", failure=BAD)
 
     ids = index[1032:1072]
     offsets = 1080
@@ -525,6 +526,26 @@ def check_history(repo, env):
     assert not repo.run("local-info-pin", tip.hex(), repo.path, failure=BAD)
     no_tree = commit(missing, root)
     assert repo.run("includes-pin", no_tree.hex(), repo.path, root.hex()) == b"included\n"
+    def page(start, count, **kwargs):
+        return repo.run("first-parent-pin", start.hex(), repo.path, count, **kwargs)
+
+    def child(parent):
+        return repo.loose(b"commit", b"tree " + absent + b"\nparent " +
+                          parent.hex().encode() + b"\nauthor A\ncommitter C\n\n")
+
+    orphan = child(missing)
+    assert page(orphan, "1") == orphan.hex().encode() + b"\n"
+    assert not page(orphan, "2", failure=MISSING)
+    assert not page(tip, "1", failure=BAD)
+    tag = repo.loose(b"tag", b"object " + oid.encode() + b"\ntype commit\n")
+    malformed = child(tag)
+    assert page(malformed, "1") == malformed.hex().encode() + b"\n"
+    assert not page(malformed, "2", failure=UNSUPPORTED)
+    assert not page(tag, "1", failure=UNSUPPORTED)
+    head.write_text(malformed.hex() + "\n")
+    assert repo.run("first-parent", "HEAD", repo.path, "1") == malformed.hex().encode() + b"\n"
+    assert not repo.run("first-parent", "HEAD", repo.path, "2", failure=UNSUPPORTED)
+    head.write_bytes(b"bad\n")
     invalid = repo.loose(b"commit", b"tree bad\n\n")
     def diff(a, b, **kwargs):
         return repo.run("diff-pins", a.hex(), b.hex(), repo.path, **kwargs)
