@@ -938,7 +938,7 @@ def exercise(directory, program):
         assert not run(op, failure=b"Check")
     assert not run("remote-head", "extra", failure=b"Check")
     make_tree(directory, git, run)
-    make_trees(directory, git, run)
+    make_trees(directory, git, run, repo)
     make_index(directory, git, run)
     object_ids = entries(git, run, repo)
     hash_object(directory, git, run, object_ids)
@@ -1172,7 +1172,7 @@ def check_tree_pack(git, pack, root):
     assert sorted(row[0] for row in rows) == sorted(expected)
 
 
-def make_trees(directory, git, run):
+def make_trees(directory, git, run, local):
     command = "make-trees"
     path = directory / "tree.paths"
     unreadable = b"Cannot read tree.paths. The limit is 24 MiB.\n"
@@ -1206,7 +1206,23 @@ def make_trees(directory, git, run):
     path.write_bytes(b"".join(head + b"d/" + name for name in names))
     child = git("mktree", "--missing", "-z", data=b"".join(item + name for name in names)).strip()
     root = git("mktree", "-z", data=b"040000 tree " + child + b"\td\0").strip()
-    check_tree_pack(git, run(command, timeout=60), root)
+    pack = run(command, timeout=60)
+    check_tree_pack(git, pack, root)
+    with tempfile.TemporaryDirectory() as tmp:
+        (Path(tmp) / "objects.pack").write_bytes(pack)
+        expected = b"".join(head + name for name in reversed(names))
+        assert run("pack-tree-entries", root, "dir=d", cwd=tmp, timeout=60) == expected
+        assert run("tree-entries", child, local, "dir=", timeout=60) == expected
+        assert not run("tree-entries", root, local, "dir=d", failure=b"malformed", timeout=60)
+        arg = "path=d/000000"
+        for cmd in ("tree-entry", "tree-file"):
+            assert not run(cmd, root, local, arg, failure=b"malformed", timeout=60)
+        assert run("pack-tree-entry", root, arg, cwd=tmp, timeout=60) == head[:-1] + b"\n"
+        assert not run("pack-tree-file", root, arg, cwd=tmp, failure=b"object is missing",
+                       timeout=60)
+        for prefix, args in (("", [local]), ("pack-", [])):
+            assert not run(prefix + "tree-leaves", root, *args, cwd=tmp,
+                           failure=b"malformed", timeout=60)
     with path.open("ab") as stream:
         stream.write(valid)
     assert not run(command, status=1, stderr=b"Supply at most 100,000 leaves.\n", timeout=60)
@@ -1233,6 +1249,7 @@ def entries(git, run, repo):
     empty = git("mktree").strip()
     previous = git("commit-tree", empty, data=b"initial").strip()
     blob = git("hash-object", "-w", "--stdin", data=b"run").strip()
+    regular = git("hash-object", "-w", "--stdin", data=b"left\0right\xff").strip()
     child = git("mktree", "-z", data=(
         b"100755 blob " + blob + b"\trun\n\t\xff\0" +
         b"120000 blob " + blob + b"\tlink\0" +
@@ -1240,7 +1257,7 @@ def entries(git, run, repo):
     tree = git("mktree", "-z", data=(
         b"040000 tree " + child + b"\tdir\0" +
         b"040000 tree " + empty + b"\tempty\0" +
-        b"100644 blob " + blob + b"\tdir.txt\0")).strip()
+        b"100644 blob " + regular + b"\tdir.txt\0")).strip()
     tip = git("commit-tree", tree, "-p", previous, data=b"files").strip()
     git("update-ref", "refs/heads/main", tip)
     git("tag", "-a", "-m", "Listing", "saved", tip)
@@ -1307,6 +1324,49 @@ def entries(git, run, repo):
             expected.extend(mode + b" " + oid + b"\t" + path + b"\0")
         return expected
 
+    def literal(prefix, extra, cwd):
+        def read(cmd, root, *args, **kw):
+            return run(prefix + "tree-" + cmd, root, *extra, *args, cwd=cwd, **kw)
+
+        for root in (tree, child, empty):
+            assert read("leaves", root) == listing(git("ls-tree", "-rz", root))
+            assert read("entries", root, "dir=") == listing(git("ls-tree", "-z", root))
+            for row in git("ls-tree", "-rtz", root).split(b"\0")[:-1]:
+                meta, path = row.split(b"\t", 1)
+                mode, kind, oid = meta.split()
+                arg = b"path=" + path
+                assert read("entry", root, arg) == mode + b" " + oid + b"\n"
+                if kind == b"tree":
+                    expected = listing(git("ls-tree", "-z", oid))
+                    assert read("entries", root, b"dir=" + path) == expected
+                if mode in (b"100644", b"100755"):
+                    assert read("file", root, arg) == git("cat-file", "blob", oid)
+                else:
+                    assert not read("file", root, arg, failure=b"regular or executable")
+        for cmd, suffix in (("leaves", []), ("entries", ["dir="]),
+                            ("entry", ["path=dir"]), ("file", ["path=dir.txt"])):
+            op = prefix + "tree-" + cmd
+            args = [tree, *extra, *suffix]
+            for case in ((op, *args[:-1]), (op, *args, "extra"),
+                         ("check-" + op, *args), ("shallow-" + op, *args)):
+                assert not run(*case, cwd=cwd, failure=b"Check the operation")
+            assert not read(cmd, "HEAD", *suffix, failure=b"40 lowercase")
+            assert not read(cmd, folder, *suffix, failure=b"Unsupported")
+        assert not read("file", tree, "dir=dir", failure=b"path=PATH")
+        assert not read("entry", tree, "path=../a", failure=b"path=PATH")
+        assert not read("entries", tree, "path=dir", failure=b"dir=PATH")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        assert not run("pack-tree-leaves", "HEAD", cwd=tmp, failure=b"40 lowercase")
+        assert not run("pack-tree-entries", tree, "path=dir", cwd=tmp, failure=b"dir=PATH")
+        assert not run("pack-tree-leaves", tree, cwd=tmp, failure=b"Cannot read objects.pack")
+        pack = Path(tmp) / "objects.pack"
+        pack.write_bytes(b"bad")
+        assert not run("pack-tree-leaves", tree, cwd=tmp, failure=b"malformed")
+        ids = (tree, child, empty, regular, blob, folder)
+        pack.write_bytes(git("pack-objects", "--stdout", data=b"\n".join(ids) + b"\n"))
+        literal("pack-", [], tmp)
+
     def verify():
         assert run("parse-pin", tip, repo) == git("rev-parse", tip + b"^{tree}")
         target = git("cat-file", "tag", tag).split(b"\n", 1)[0]
@@ -1343,7 +1403,12 @@ def entries(git, run, repo):
         expected_tip = git("rev-parse", "--short=4", tip)
         head = repo / "HEAD"
         saved = head.read_bytes()
+        direct = listing(git("ls-tree", "-z", tree))
         head.write_bytes(b"invalid")
+        assert run("tree-leaves", tree, repo) == recursive
+        assert run("tree-entries", tree, repo, "dir=") == direct
+        assert run("tree-entry", tree, repo, "path=dir") == b"040000 " + child + b"\n"
+        assert run("tree-file", tree, repo, "path=dir.txt") == b"left\0right\xff"
         assert abbreviation(tip, 4) == expected_tip
         assert not run("entries", "HEAD", repo, "dir=", failure=b"malformed")
         assert run("parse-pin", tip, repo) == tree + b"\n"
@@ -1369,7 +1434,7 @@ def entries(git, run, repo):
     # Rebuilding from leaves drops the empty subdirectory.
     rebuilt = git("mktree", "-z", data=(
         b"040000 tree " + child + b"\tdir\0" +
-        b"100644 blob " + blob + b"\tdir.txt\0")).strip()
+        b"100644 blob " + regular + b"\tdir.txt\0")).strip()
     assert rebuilt != tree
     leaves = run("leaves", "HEAD", repo)
     assert leaves == listing(git("ls-tree", "-rz", tip))
@@ -1378,10 +1443,12 @@ def entries(git, run, repo):
         (repo.parent / "tree.paths").write_bytes(manifest)
         check_tree_pack(git, run("make-trees"), rebuilt)
 
+    literal("", [repo], repo.parent)
     verify()
     git("repack", "-ad")
     git("prune-packed")
     verify()
+    literal("", [repo], repo.parent)
     assert not loose.exists()
     loose.parent.mkdir(exist_ok=True)
     # A stale loose name can extend the abbreviation of a packed object.
@@ -1998,6 +2065,10 @@ def staging_index(git, run, repo, env):
     original_index = index.read_bytes()
     inventory = git("cat-file", "--batch-all-objects", "--batch-check")
     pack = run("staged-tree-pack", dot)
+    with tempfile.TemporaryDirectory() as tmp:
+        (Path(tmp) / "objects.pack").write_bytes(pack)
+        assert run("pack-tree-entry", staged, "path=a", cwd=tmp) == b"100644 " + other + b"\n"
+        assert not run("pack-tree-file", staged, "path=a", cwd=tmp, failure=b"object is missing")
     assert index.read_bytes() == original_index
     assert git("cat-file", "--batch-all-objects", "--batch-check") == inventory
     assert not run("diff-trees", "empty", staged, dot, failure=b"object is missing")

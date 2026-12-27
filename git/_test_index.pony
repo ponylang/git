@@ -160,6 +160,11 @@ class \nodoc\ iso _TestIndexedAccess is UnitTest
         h.assert_true(OpenRepository.diff_trees(dir, id, id) is ReadFailed)
         h.assert_true(OpenRepository.peel_object(dir, id) is ReadFailed)
         h.assert_true(OpenRepository.leaves(dir, id) is ReadFailed)
+        h.assert_true(OpenRepository.tree_leaves(dir, id) is ReadFailed)
+        h.assert_true(OpenRepository.tree_entries(dir, id) is ReadFailed)
+        h.assert_true(
+          OpenRepository.lookup_tree_entry(dir, id, "a") is ReadFailed)
+        h.assert_true(OpenRepository.tree_file(dir, id, "a") is ReadFailed)
         let denied = OpenRepository.lookup_entry(dir, id, "a")
         h.assert_true(denied is ReadFailed)
         h.assert_true(OpenRepository.includes(dir, id, id) is ReadFailed)
@@ -420,6 +425,7 @@ class \nodoc\ iso _TestIndexedTree is UnitTest
 
     let sub = ObjectId._create(child.id)
     let top = ObjectId._create(tree.id)
+    _tree_reads(h, dir, top)?
     for pair in [(sub, top); (top, sub)].values() do
       (let src, let dst) = pair
       let both_trees = _store(dir, _Budget(where count = 2))?
@@ -505,6 +511,11 @@ class \nodoc\ iso _TestIndexedTree is UnitTest
     h.assert_true(OpenRepository.merge_bases(dir, old, id) is InvalidData)
     h.assert_true(OpenRepository.additions(dir, id) is InvalidData)
     h.assert_true(OpenRepository.leaves(dir, id) is InvalidData)
+    h.assert_true(OpenRepository.tree_leaves(dir, top) is InvalidData)
+    h.assert_true(OpenRepository.tree_entries(dir, top) is InvalidData)
+    h.assert_true(
+      OpenRepository.lookup_tree_entry(dir, top, "a") is InvalidData)
+    h.assert_true(OpenRepository.tree_file(dir, top, "a/run") is InvalidData)
     let page = OpenRepository.path_history(dir, id, "a/run", 1)
     h.assert_true(page is InvalidData)
     ifdef linux then
@@ -524,6 +535,48 @@ class \nodoc\ iso _TestIndexedTree is UnitTest
       h.assert_true(named.export_to(dir.join("all")?) is Unsupported)
       h.assert_true(named.export_directory("b", dir.join("only")?) is None)
     end
+
+  fun _tree_reads(h: TestHelper, dir: FilePath, root: ObjectId) ? =>
+    let one = _store(dir, _Budget(where count = 1))?
+    let entries = one.tree_entries(root, "") as Array[Entry] val
+    h.assert_eq[USize](5, entries.size())
+    _closed(h, dir)?
+    let none = _store(dir, _Budget(where count = 0))?
+    h.assert_true(none.tree_entries(root, "") is InvalidData)
+    _closed(h, dir)?
+    let two = _store(dir, _Budget(where count = 2))?
+    let nested = two.tree_entries(root, "a") as Array[Entry] val
+    h.assert_eq[String]("run", nested(0)?.name)
+    _closed(h, dir)?
+    let short = _store(dir, _Budget(where count = 1))?
+    h.assert_true(short.tree_entries(root, "a") is InvalidData)
+    _closed(h, dir)?
+    let lookup = _store(dir, _Budget(where count = 2))?
+    let item = lookup.lookup_tree_entry(root, "a/run") as Entry
+    h.assert_eq[String]("run", item.name)
+    _closed(h, dir)?
+    let few = _store(dir, _Budget(where count = 1))?
+    h.assert_true(few.lookup_tree_entry(root, "a/run") is InvalidData)
+    _closed(h, dir)?
+
+    // Two directory visits share one decoded child.
+    let recursive = _store(dir, _Budget(where count = 2))?
+    let leaves = recursive.tree_leaves(root) as Array[TreeLeaf]
+    h.assert_eq[USize](5, leaves.size())
+    h.assert_eq[String]("a/run", leaves(0)?.path)
+    h.assert_eq[String]("b/run", leaves(1)?.path)
+    _closed(h, dir)?
+    let partial = _store(dir, _Budget(where count = 1))?
+    h.assert_true(partial.tree_leaves(root) is InvalidData)
+    _closed(h, dir)?
+
+    // File contents also need the blob and its delta base.
+    let four = _store(dir, _Budget(where count = 4))?
+    h.assert_eq[String]("abcd", four.tree_file(root, "a/run") as String)
+    _closed(h, dir)?
+    let three = _store(dir, _Budget(where count = 3))?
+    h.assert_true(three.tree_file(root, "a/run") is InvalidData)
+    _closed(h, dir)?
 
   fun _export_selected(
     h: TestHelper,

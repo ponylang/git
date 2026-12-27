@@ -353,6 +353,50 @@ class _IndexedStore
     _close()
     result
 
+  fun ref _tree_root(root: ObjectId): (String | GitError) =>
+    match \exhaustive\ _prepare(_Index.limit())
+    | None => _Read.tree_root(this, root)
+    | let err: GitError => err
+    end
+
+  fun ref tree_leaves(root: ObjectId): (Array[TreeLeaf] | GitError) =>
+    let result =
+      match \exhaustive\ _tree_root(root)
+      | let raw: String => _ListLeaves(this, raw)
+      | let err: GitError => err
+      end
+    _close()
+    result
+
+  fun ref tree_entries(root: ObjectId, path: String)
+    : (Array[Entry] val | GitError)
+  =>
+    let result =
+      match \exhaustive\ _tree_root(root)
+      | let raw: String => _Read.list_directory(this, raw, path, _Tree.limit())
+      | let err: GitError => err
+      end
+    _close()
+    result
+
+  fun ref lookup_tree_entry(root: ObjectId, path: String): (Entry | GitError) =>
+    let result =
+      match \exhaustive\ _tree_root(root)
+      | let raw: String => _Read.lookup_entry(this, raw, path, _Tree.limit())
+      | let err: GitError => err
+      end
+    _close()
+    result
+
+  fun ref tree_file(root: ObjectId, path: String): (String | GitError) =>
+    let result =
+      match \exhaustive\ _tree_root(root)
+      | let raw: String => _Read.file(this, raw, path, _Tree.limit())
+      | let err: GitError => err
+      end
+    _close()
+    result
+
   fun ref diff_trees(base: (ObjectId | None), tip: (ObjectId | None))
     : (Array[TreeChange] | GitError)
   =>
