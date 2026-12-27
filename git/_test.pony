@@ -12,6 +12,7 @@ actor \nodoc\ Main is TestList
     test(_TestPack)
     test(_TestReadPackRepository)
     test(_TestFromObjects)
+    test(_TestWithRefs)
     test(_TestIndexPack)
     test(_TestWritePack)
     test(_TestSnapshotPack)

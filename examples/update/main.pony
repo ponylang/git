@@ -69,6 +69,13 @@ actor Main
         _make_tree(env)
         return
       end
+      if op == "pack-nearest-tags" then
+        if (args(1)? != op) or (args.size() < 4) or (args.size() > 100_004) then
+          error
+        end
+        _pack_tags(env, args(2)?)
+        return
+      end
       if (op == "pack-log") or (op == "pack-path-history") then
         let count: USize = if op == "pack-log" then 4 else 5 end
         if (args.size() != count) or (args(1)? != op) then error end
@@ -1159,6 +1166,33 @@ actor Main
       env.err.print("Use a valid repository-relative path.")
       env.exitcode(1)
     | let err: git.GitError => _fail(env, err)
+    end
+
+  fun _pack_tags(env: Env, start: String) =>
+    let names = Map[String, git.ObjectId](env.args.size() - 3)
+    for (i, arg) in env.args.pairs() do
+      if i < 3 then continue end
+      try
+        // A ref name can contain an equals sign.
+        let split = arg.rfind("=")?.usize()
+        let name = arg.trim(0, split)
+        if names.contains(name) then error end
+        names(name) = git.ObjectId.from_hex(arg.trim(split + 1))?
+      else
+        env.err.print("Supply each ref once as NAME=ID.")
+        env.exitcode(1)
+        return
+      end
+    end
+    match \exhaustive\ _pack_repository(env)
+    | let repo: git.Repository =>
+      match \exhaustive\ repo.with_refs(names)
+      | let named: git.Repository =>
+        _tags(env, named.nearest_first_parent_tags(start))
+      | git.InvalidRequest => _fail(env, git.InvalidRequest)
+      end
+    | let err: git.GitError => _fail(env, err)
+    | None => None
     end
 
   fun _tags(env: Env, result: (git.TaggedCommit | None | git.GitError)) =>
