@@ -152,3 +152,27 @@ class \nodoc\ iso _TestPush is UnitTest
     do
       h.assert_true(push.finish(bad) is UnknownOutcome)
     end
+
+class \nodoc\ iso _TestHeadTarget is UnitTest
+  fun name(): String => "git/head-target"
+
+  fun apply(h: TestHelper) ? =>
+    let key = "symref=HEAD:"
+    let tagname = "refs/tags/saved"
+    let mapping: String = key + tagname
+    let other = "symref=HEAD2:refs/heads/main"
+    h.assert_true(_remote(other)?.head_target() is None)
+    let one = _remote(other + " " + mapping + " " + mapping)?
+    h.assert_eq[String](tagname, one.head_target() as String)
+    h.assert_eq[USize](0, one.refs.size())
+    for bad in
+      [ as String: "symref=HEAD"; key; key + "main"; key + "refs/a..b"
+        mapping + " " + key + "refs/heads/b"
+        mapping + " " + key + "HEAD" ].values()
+    do
+      h.assert_true(_remote(bad)?.head_target() is InvalidData, bad)
+    end
+
+  fun _remote(caps: String): Remote ? =>
+    let ad = _Packet(_Names.zero() + " capabilities^{}\x00" + caps)
+    Discover.upload(ad + "0000") as Remote

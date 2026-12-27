@@ -326,6 +326,14 @@ Choose an explicit branch such as `refs/heads/main` to update that branch. The d
 
 Call `Snapshot.edit` with an array of `Put` and `Remove` operations, a `Signature` and a message. For tags use [`Snapshot.replace_tag_with_commit`](#moving-a-release-tag), `Snapshot.tag_commit`, `Snapshot.annotate` or `Remote.delete_tag`. To [branch from a snapshot](#creating-a-branch-from-a-snapshot), call `Snapshot.create_branch` or `Snapshot.edit_new_branch`. To start an independent history, call `CreateBranch` with the full branch name, a complete array of `Put` operations, a signature and a message. This proposes a commit with no parents. The push requires the branch to be absent. Send the resulting `Update` to the same repository. Only the callback receiving `None` confirms success.
 
+### Reading the remote HEAD target
+
+Use `Server.discover` over HTTPS or pass the upload-pack advertisement to `Discover.upload`. On success, call `remote.head_target()` to read the full name the server advertises for symbolic HEAD. Two branches can point to the same commit. Use the advertised name to distinguish them.
+
+A missing mapping gives `None`. The server can omit the mapping even when HEAD names a branch. A malformed target or conflicting HEAD mappings give `InvalidData`. Treat the name as untrusted. The server can hide the target ref. If you need a branch, require the `refs/heads/` prefix. Check `remote.refs` and your access rules before selecting it. A later `Server.fetch` requests a new listing. The refs can change between calls.
+
+Run the [update example](examples/update/) with `remote-head` in a private directory that contains the upload-pack advertisement in `upload.refs`. The command prints the name and a newline for a mapping. It prints nothing for `None`. Check the exit status first. A failed write can also give empty output at exit 0. Use the library when you need to distinguish these cases.
+
 ### Fetching an exact commit
 
 For a CI event or a locked dependency, call `server.fetch_commit(hex, done)`. Give it the full 40-character lowercase commit ID. With an annotated tag, use `snapshot.commit.hex`. If you request the tag object's own ID and the server sends it, `Fetch.finish` returns `Unsupported`. The [fetch example](examples/fetch/) takes `--commit HEX VERSION` after the host and repository path.
