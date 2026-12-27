@@ -5,6 +5,7 @@ Use OpenRepository.entries to list one local directory.
 Build a new index with Snapshot.index_bytes or OpenRepository.index_bytes.
 The local method uses pack indexes and skips the whole-pack checksum.
 Use OpenRepository.index to read the staging index without opening objects.
+Use OpenRepository.staged_tree_id to compute the staged tree ID.
 Use OpenRepository.diff_staged to compare the index with a commit.
 With a base ID, it uses pack indexes and skips the whole-pack checksum.
 Use OpenRepository.refs for names and IDs alone. Use OpenRepository.file to

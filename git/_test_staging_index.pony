@@ -124,12 +124,17 @@ class \nodoc\ iso _TestStagingIndex is UnitTest
           FileCaps .> set(FileRead) .> set(FileStat) .> set(FileLookup)
         end
       let dir = FilePath(auth, temp.path, caps)
+      let tree = OpenRepository.staged_tree_id(dir) as ObjectId
+      let raw = "01234567890123456789"
+      let body: String = "100644 a\x00" + raw + "100644 b\x00" + raw
+      h.assert_eq[String](_Hex(_Object(2, body)?.id), tree.hex)
       let entries = OpenRepository.index(dir) as Array[IndexEntry] val
       h.assert_eq[USize](3, entries.size())
       for missing in [FileRead; FileStat; FileLookup].values() do
         let rights = recover val FileCaps .> all() .> unset(missing) end
         let denied = FilePath(auth, temp.path, rights)
         h.assert_true(OpenRepository.index(denied) is ReadFailed)
+        h.assert_true(OpenRepository.staged_tree_id(denied) is ReadFailed)
       end
     else
       error

@@ -27,6 +27,15 @@ actor Main
         end
         return
       end
+      if op == "staged-tree-id" then
+        if (args(1)? != op) or (args.size() != 3) then error end
+        let source = _indexed_dir(env, name where seek = false)
+        match \exhaustive\ git.OpenRepository.staged_tree_id(source)
+        | let tree: git.ObjectId => env.out.print(tree.hex)
+        | let err: git.GitError => _fail(env, err)
+        end
+        return
+      end
       if op == "index" then
         if (args(1)? != op) or (args.size() != 3) then error end
         let source = _indexed_dir(env, name where seek = false)
