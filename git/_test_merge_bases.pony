@@ -27,11 +27,11 @@ class \nodoc\ iso _TestMergeBases is UnitTest
     _check(h, MergeBases(x, separate), [])?
 
     let initial = _Fixture.snapshot(root, recover val [tree; root] end)?
-    let zero = _MergeBases(initial._store(), separate._store(), 0, 0)
+    let zero = _HistoryWalk(initial._store(), separate._store(), 0, 0)
     h.assert_true(zero(initial.commit, separate.commit) is InvalidData)
-    let one = _MergeBases(initial._store(), separate._store(), 1, 0)
-    let empty = one(initial.commit, separate.commit) as Array[ObjectId]
-    h.assert_eq[USize](0, empty.size())
+    let one = _HistoryWalk(initial._store(), separate._store(), 1, 0)
+    let empty = one(initial.commit, separate.commit) as HistoryComparison
+    h.assert_eq[USize](0, empty.bases.size())
 
     let shallow = _Fixture.snapshot(a, recover val [tree; a] end)?
     _check(h, MergeBases(shallow, first), [a])?
@@ -42,13 +42,16 @@ class \nodoc\ iso _TestMergeBases is UnitTest
     let z =
       _Fixture.snapshot(repeated, recover val [tree; root; a; repeated] end)?
     _check(h, MergeBases(x, z), [a])?
-    let exact = _MergeBases(z._store(), first._store(), 3, 3)
-    let ids = exact(z.commit, first.commit) as Array[ObjectId]
+    let exact = _HistoryWalk(z._store(), first._store(), 3, 3)
+    let counts = exact(z.commit, first.commit) as HistoryComparison
+    let ids = counts.bases
+    h.assert_eq[USize](1, counts.ahead)
+    h.assert_eq[USize](0, counts.behind)
     h.assert_eq[USize](1, ids.size())
     h.assert_true(first.commit == ids(0)?)
-    let few = _MergeBases(first._store(), z._store(), 2, 3)
+    let few = _HistoryWalk(first._store(), z._store(), 2, 3)
     h.assert_true(few(first.commit, z.commit) is InvalidData)
-    let links = _MergeBases(z._store(), first._store(), 3, 2)
+    let links = _HistoryWalk(z._store(), first._store(), 3, 2)
     h.assert_true(links(z.commit, first.commit) is InvalidData)
 
   fun _check(

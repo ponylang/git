@@ -1,4 +1,5 @@
 """
+Count commits ahead and behind with OpenRepository.compare_history.
 Find all best common ancestors with OpenRepository.merge_bases.
 Compare two IDs with OpenRepository.diff.
 Read commit metadata and parent IDs with OpenRepository.info.

@@ -551,6 +551,8 @@ def check_history(repo, env):
                         (commit(tree, tree), BAD), (commit(tree, bytes(20)), BAD)):
         assert not bases(root, bad, failure=reason)
         assert not bases(bad, root, failure=reason)
+        assert not repo.run("ahead-behind", bad.hex(), root.hex(), repo.path,
+                            failure=reason)
     with as_link(repo.path):
         assert not bases(root, no_tree, failure=IO)
     for oid, failure in ((no_tree, MISSING), (commit(tree, no_tree), MISSING),

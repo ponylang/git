@@ -20,7 +20,9 @@ actor Main
         _open_bundle(env, op, name)?
         return
       end
-      if (op == "diff-pins") or (op == "merge-bases") then
+      if (op == "diff-pins") or (op == "merge-bases") or
+        (op == "ahead-behind")
+      then
         if (args(1)? != op) or (args.size() != 5) then error end
         let dir = _indexed_dir(env, args(4)?)
         try
@@ -28,6 +30,12 @@ actor Main
           let tip = git.ObjectId.from_hex(args(3)?)?
           if op == "diff-pins" then
             _diff(env, git.OpenRepository.diff(dir, base, tip))
+          elseif op == "ahead-behind" then
+            match \exhaustive\ git.OpenRepository.compare_history(dir, base, tip)
+            | let result: git.HistoryComparison =>
+              env.out.print(result.ahead.string() + " " + result.behind.string())
+            | let err: git.GitError => _fail(env, err)
+            end
           else
             match \exhaustive\ git.OpenRepository.merge_bases(dir, base, tip)
             | let ids: Array[git.ObjectId] val =>
