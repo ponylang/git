@@ -30,12 +30,13 @@ all names in that store that start with a given ID prefix.
 Use Repository.read_object to read objects without opening a snapshot.
 Use Snapshot.read_object or OpenRepository.read_object to read raw objects.
 Use GitObject.parse to inspect one body without reading linked objects.
+Use peel_object to follow annotated tags to a commit, tree or blob.
 Use Snapshot.resolve_ancestor or OpenRepository.resolve_ancestor to
 select a commit by parent number.
 Use OpenRepository.head to read HEAD without resolving symbolic refs.
 Use OpenRepository.info to inspect a local commit and find its parents.
-The OpenRepository methods read_object, entries, file, snapshot, at_id,
-export_directory, resolve_ancestor, path_history, matching_ids,
+The OpenRepository methods read_object, peel_object, entries, file, snapshot,
+at_id, export_directory, resolve_ancestor, path_history, matching_ids,
 info, tag_info, first_parent_log, diff, merge_bases, compare_history,
 commit_range, includes and additions use pack indexes.
 They skip the whole-pack checksum.

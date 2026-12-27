@@ -204,6 +204,16 @@ Parsing leaves the raw body available. The result can retain the entire body. Tr
 
 On Unix, use `"$UPDATE" parse-pin "$ID" "$GIT_DIR"` with the same precautions as `object-pin`. Keep raw names out of logs. The output omits the object kind. Check `GitObject.kind` or use `object-pin` if you need it.
 
+#### Following annotated tags
+
+Use `git.OpenRepository.peel_object(dir, id)`, `repo.peel_object(id)` or `snapshot.peel_object(id)` to get the first commit, tree or blob. For example, a tag can point to another tag that names a release file. Check for `BlobKind` before using the result as file contents. For a non-tag ID the result is the same as [read_object](#reading-an-object-by-id).
+
+Authorize access to the entire chain. Each tag can name an object outside the history you selected. The local reader skips refs and shares one indexed read budget across the chain. A missing target gives `MissingObject`.
+
+The reader checks each tag as in [tag_info](#inspecting-an-annotated-tag). It also checks the declared type against the next object. A mismatch, an invalid tag or more than 32 tags gives `InvalidData`. The reader does not verify signatures or parse the final body.
+
+On Unix, use `"$UPDATE" peel-pin "$ID" "$GIT_DIR"` with the same precautions as `object-pin`. Check for exit 0 and a full lowercase ID followed by a newline.
+
 #### Inspecting a commit
 
 Use `OpenRepository.info(dir, "HEAD")` to read a commit from a stable local repository. Supply the same rights as for `OpenRepository.file`. A string selects HEAD or a full ref name. An `ObjectId` skips ref discovery. Both forms follow annotated tags. The reader uses pack indexes and skips tree and parent traversal. It can still need other objects as delta bases.

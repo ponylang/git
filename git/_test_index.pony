@@ -150,6 +150,7 @@ class \nodoc\ iso _TestIndexedAccess is UnitTest
         h.assert_true(OpenRepository.file(dir, "HEAD", "a") is ReadFailed)
         let id = ObjectId._from_hex(hex)?
         h.assert_true(OpenRepository.file(dir, id, "a") is ReadFailed)
+        h.assert_true(OpenRepository.peel_object(dir, id) is ReadFailed)
         h.assert_true(OpenRepository.includes(dir, id, id) is ReadFailed)
         h.assert_true(OpenRepository.diff(dir, id, id) is ReadFailed)
         h.assert_true(OpenRepository.merge_bases(dir, id, id) is ReadFailed)
@@ -205,7 +206,7 @@ class \nodoc\ iso _TestIndexedTree is UnitTest
         1,
         "tree " + _Hex(tree.id) + "\nparent " + _Hex(parent.id) + "\n\nnew")?
     let annotation =
-      _Object(4, "object " + _Hex(tip.id) + "\ntype commit\ntag v\n")?
+      _Object(4, "object " + _Hex(tip.id) + "\ntype commit\ntag v\n\n")?
     let hex = _Hex(tip.id)
     let id = ObjectId._create(tip.id)
     let branch = "refs/heads/main"
@@ -302,6 +303,15 @@ class \nodoc\ iso _TestIndexedTree is UnitTest
     h.assert_eq[String](key_base, present(0)?.hex)
 
     let annotation_id = ObjectId._create(annotation.id)
+    // One loose tag, the packed commit and its delta base.
+    let chain = _store(dir, _Budget(where count = 3))?
+    let peeled = chain.peel_object(annotation_id) as GitObject
+    h.assert_true(id == peeled.id)
+    _closed(h, dir)?
+    let short_chain = _store(dir, _Budget(where count = 2))?
+    h.assert_true(short_chain.peel_object(annotation_id) is InvalidData)
+    _closed(h, dir)?
+
     // The packed tip uses its parent as a delta base. Count it once.
     let two = _store(dir, _Budget(where count = 2))?
     h.assert_true(two.includes(id, old) as Bool)
@@ -403,6 +413,7 @@ class \nodoc\ iso _TestIndexedTree is UnitTest
     end
     _IndexFixture.write(packs, last, "bad")?
     h.assert_true(OpenRepository.at_id(dir, hex) is InvalidData)
+    h.assert_true(OpenRepository.peel_object(dir, annotation_id) is InvalidData)
     h.assert_true(OpenRepository.matching_ids(dir, hex) is InvalidData)
     h.assert_true(OpenRepository.file(dir, id, "a/run") is InvalidData)
     h.assert_true(OpenRepository.includes(dir, id, old) is InvalidData)
