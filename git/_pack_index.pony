@@ -96,22 +96,37 @@ class _PackIndex
   fun _offset(i: USize): USize ? =>
     if i == _order.size() then _end else (_order(i)? >> 32).usize() end
 
-  fun find(id: String): (USize | None) ? =>
-    if id.size() != 20 then error end
+  fun _lower_bound(id: String): USize =>
     var lo: USize = 0
     var hi = _order.size()
     while lo < hi do
       let row = lo + ((hi - lo) / 2)
-      match \exhaustive\ _data.compare_sub(id, 20, _id(row).isize())
-      | Less => lo = row + 1
-      | Greater => hi = row
-      | Equal =>
-        let cursor = _Cursor(_data)
-        cursor.pos = _id(_order.size()) + (4 * (_order.size() + row))
-        return cursor.word()?
+      if _data.compare_sub(id, 20, _id(row).isize()) is Less then
+        lo = row + 1
+      else
+        hi = row
       end
     end
-    None
+    lo
+
+  fun find(id: String): (USize | None) ? =>
+    if id.size() != 20 then error end
+    let row = _lower_bound(id)
+    if (row == _order.size()) or
+      (_data.compare_sub(id, 20, _id(row).isize()) isnt Equal)
+    then
+      return None
+    end
+    let cursor = _Cursor(_data)
+    cursor.pos = _id(_order.size()) + (4 * (_order.size() + row))
+    cursor.word()?
+
+  fun matching_ids(found: _Matches) ? =>
+    var row = _lower_bound(found.first)
+    while row < _order.size() do
+      if not found.add(_data.trim(_id(row), _id(row + 1)))? then break end
+      row = row + 1
+    end
 
   fun record(offset: USize): (USize, String, U32) ? =>
     var lo: USize = 0

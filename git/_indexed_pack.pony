@@ -22,6 +22,8 @@ class _IndexedPack
     _file = file
     _index = index
 
+  fun matching_ids(found: _Matches) ? => _index.matching_ids(found)?
+
   fun ref dispose() => _file.dispose()
 
   fun ref find(id: String, budget: _Budget, crc: _Crc32 box)

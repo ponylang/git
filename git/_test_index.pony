@@ -145,6 +145,8 @@ class \nodoc\ iso _TestIndexedAccess is UnitTest
         let dir = FilePath(auth, temp.path, rights)
         h.assert_true(OpenRepository.snapshot(dir, "HEAD") is ReadFailed)
         h.assert_true(OpenRepository.at_id(dir, hex) is ReadFailed)
+        h.assert_true(OpenRepository.matching_ids(dir, "ffff") is ReadFailed)
+        h.assert_true(OpenRepository.matching_ids(dir, "abc") is InvalidRequest)
         h.assert_true(OpenRepository.file(dir, "HEAD", "a") is ReadFailed)
         let id = ObjectId._from_hex(hex)?
         h.assert_true(OpenRepository.file(dir, id, "a") is ReadFailed)
@@ -292,6 +294,12 @@ class \nodoc\ iso _TestIndexedTree is UnitTest
     let entry = Entry._create("old", "100644", base.id)
     h.assert_eq[String]("abc", full.blob(entry) as String)
     h.assert_true(current.blob(entry) is MissingObject)
+    let key_base = _Hex(base.id)
+    let present = full.matching_ids(key_base) as Array[ObjectId] val
+    let absent = current.matching_ids(key_base) as Array[ObjectId] val
+    h.assert_eq[USize](0, absent.size())
+    h.assert_eq[USize](1, present.size())
+    h.assert_eq[String](key_base, present(0)?.hex)
 
     let annotation_id = ObjectId._create(annotation.id)
     // The packed tip uses its parent as a delta base. Count it once.
@@ -373,6 +381,20 @@ class \nodoc\ iso _TestIndexedTree is UnitTest
       _export_selected(h, dir, id, annotation_id, old)?
     end
 
+    let names = _store(dir, _Budget)?.matching_ids(_Matches(hex, 1)?)
+    let ids = names as Array[ObjectId] val
+    h.assert_eq[USize](1, ids.size())
+    h.assert_eq[String](hex, ids(0)?.hex)
+    _closed(h, dir)?
+    let overflow = _store(dir, _Budget)?.matching_ids(_Matches(hex, 0)?)
+    h.assert_true(overflow is InvalidData)
+    _closed(h, dir)?
+
+    _IndexFixture.write(dir, "objects/ff", "bad")?
+    h.assert_true(OpenRepository.matching_ids(dir, "ff00") is ReadFailed)
+    _closed(h, dir)?
+    h.assert_true(dir.join("objects/ff")?.remove())
+
     // Fail on the second index while the first pack is still open.
     let packs = dir.join("objects/pack")?
     var last = ""
@@ -381,6 +403,7 @@ class \nodoc\ iso _TestIndexedTree is UnitTest
     end
     _IndexFixture.write(packs, last, "bad")?
     h.assert_true(OpenRepository.at_id(dir, hex) is InvalidData)
+    h.assert_true(OpenRepository.matching_ids(dir, hex) is InvalidData)
     h.assert_true(OpenRepository.file(dir, id, "a/run") is InvalidData)
     h.assert_true(OpenRepository.includes(dir, id, old) is InvalidData)
     h.assert_true(OpenRepository.diff(dir, old, id) is InvalidData)

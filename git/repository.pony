@@ -164,6 +164,24 @@ primitive OpenRepository
     if not _FirstParent.valid(limit) then return InvalidRequest end
     _Local(dir).read_log(target, limit)
 
+  fun matching_ids(dir: FilePath, prefix: String)
+    : (Array[ObjectId] val | GitError)
+  =>
+    """
+    List matching object names in a trusted, stable SHA-1 Git directory.
+    Use the rights and indexed read limits of read_object. Inspect only
+    pack indexes, pack metadata and loose names in one object directory.
+    Use reliable directory listings. The result can include unreachable
+    objects or names with no readable object. Check access separately.
+
+    Supply 4 to 40 lowercase hexadecimal digits. Other input gives
+    InvalidRequest. Return distinct IDs in ascending order, including
+    an empty array for no match. More than 100,000 gives InvalidData.
+    Accept all-zero prefixes but exclude the all-zero ID.
+    """
+    let found = try _Matches(prefix)? else return InvalidRequest end
+    _Local(dir).matching_ids(found)
+
   fun read_object(dir: FilePath, id: ObjectId): (GitObject | GitError) =>
     """
     Read an object by ID from a stable, trusted SHA-1 Git directory.
@@ -402,6 +420,17 @@ class val Repository
   new val _create(names: Map[String, ObjectId] val, objects: _Objects) =>
     refs = names
     _objects = objects
+
+  fun matching_ids(prefix: String): (Array[ObjectId] val | GitError) =>
+    """
+    List matching IDs in this store, including unrelated objects.
+    The store can omit other matches from the original repository.
+    Share a Repository only with callers who can read the entire store.
+    For narrower access, pass selected bytes or entries.
+    See OpenRepository.matching_ids for input rules, order and limits.
+    """
+    let found = try _Matches(prefix)? else return InvalidRequest end
+    found.scan(_objects)
 
   fun read_object(id: ObjectId): (GitObject | GitError) =>
     """
@@ -668,23 +697,44 @@ class _Local
     | let err: GitError => err
     end
 
-  fun ref _indexed(target: (String | ObjectId))
-    : ((ObjectId, _IndexedStore) | GitError)
-  =>
+  fun ref matching_ids(found: _Matches): (Array[ObjectId] val | GitError) =>
+    match _index_access()
+    | let err: GitError => return err
+    end
+    match \exhaustive\ _store()
+    | let store: _IndexedStore => store.matching_ids(found)
+    | let err: GitError => err
+    end
+
+  fun _index_access(): (None | InvalidRequest | ReadFailed) =>
     match _access()
     | let err: (InvalidRequest | ReadFailed) => return err
     end
     if not _dir.caps(FileSeek) then return ReadFailed end
+    try
+      if FileInfo(_dir)?.symlink then return ReadFailed end
+    else
+      return ReadFailed
+    end
+
+  fun ref _store(): (_IndexedStore | GitError) =>
+    try
+      let dir = _dir.join("objects")?
+      let items = _list(dir)?
+      _IndexedStore(this, dir, items)
+    else
+      _failure
+    end
+
+  fun ref _indexed(target: (String | ObjectId))
+    : ((ObjectId, _IndexedStore) | GitError)
+  =>
+    match _index_access()
+    | let err: GitError => return err
+    end
     let tip =
       match \exhaustive\ target
-      | let id: ObjectId =>
-        // Pins skip the root listing that rejects symlinks.
-        try
-          if FileInfo(_dir)?.symlink then return ReadFailed end
-        else
-          return ReadFailed
-        end
-        id
+      | let id: ObjectId => id
       | let name: String =>
         match \exhaustive\ _read_refs()
         | let names: Map[String, ObjectId] val =>
@@ -692,12 +742,9 @@ class _Local
         | let err: GitError => return err
         end
       end
-    try
-      let dir = _dir.join("objects")?
-      let items = _list(dir)?
-      (tip, _IndexedStore(this, dir, items))
-    else
-      _failure
+    match \exhaustive\ _store()
+    | let store: _IndexedStore => (tip, store)
+    | let err: GitError => err
     end
 
   fun failure(): (ReadFailed | InvalidData) => _failure

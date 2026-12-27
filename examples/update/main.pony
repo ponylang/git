@@ -36,6 +36,21 @@ actor Main
         end
         return
       end
+      if op == "matching-ids" then
+        if (args(1)? != op) or (args.size() != 4) then error end
+        let dir = _indexed_dir(env, args(3)?)
+        match \exhaustive\ git.OpenRepository.matching_ids(dir, name)
+        | let ids: Array[git.ObjectId] val =>
+          let lines = recover iso String(ids.size() * 41) end
+          for id in ids.values() do lines .> append(id.hex) .> push(10) end
+          env.out.write(consume lines)
+        | git.InvalidRequest =>
+          env.err.print("Supply 4 to 40 lowercase hexadecimal digits.")
+          env.exitcode(1)
+        | let err: git.GitError => _fail(env, err)
+        end
+        return
+      end
       if op == "index" then
         if (args(1)? != op) or (args.size() != 3) then error end
         let source = _indexed_dir(env, name where seek = false)

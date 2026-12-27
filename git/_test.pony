@@ -17,6 +17,7 @@ actor \nodoc\ Main is TestList
     test(_TestStagingIndex)
     test(_TestStagedTree)
     test(_TestIndexedAccess)
+    test(_TestMatches)
     test(_TestIndexedTree)
     test(_TestPinRequest)
     test(_TestPinFinish)

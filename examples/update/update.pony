@@ -1,4 +1,5 @@
 """
+List matching names with OpenRepository.matching_ids.
 Compute a tree ID with OpenRepository.staged_tree_id.
 Find commits that change a path with OpenRepository.path_history.
 Prepare a temporary branch deletion with Remote.delete_branch.
