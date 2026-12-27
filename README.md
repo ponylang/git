@@ -132,6 +132,18 @@ Supply that private directory and a known commit ID to `git.OpenRepository.at_id
 
 Run `update index-pack` in a directory with `objects.pack`. Redirect standard output to a new file. On success, the example writes the binary index to standard output and the basename with a newline to standard error. Check for exit 0 and verify the bytes before use. Output can be incomplete even at exit 0.
 
+#### Building one tree
+
+Use `git.Entry(name, id, mode)?` to name one child. Supply a single component and a nonzero object ID. Use `100644` for a file, `100755` for an executable, `40000` for a directory, `120000` for a symbolic link or `160000` for a submodule. The constructor rejects empty names, slash, NUL, `.`, `..` and any ASCII case of `.git`.
+
+Call `git.WriteTree(entries)` with an array of entries. You can reuse entries from [a directory listing](#listing-one-local-directory). The result is a [GitObject](#reading-an-object-by-id) of kind `TreeKind` in Git order. The writer leaves the input order unchanged. Use the ID of a child tree to build its parent. An empty array gives the empty tree.
+
+The writer returns `InvalidRequest` for duplicate names, zero IDs, more than 100,000 entries or a tree body over 64 MiB. Neither operation checks that the child exists or that its kind matches the mode. A caller can construct an entry for any nonzero ID. A successful `snapshot.blob(entry)` lookup does not prove that the entry belongs to the snapshot.
+
+On Unix, put a single directory listing in a stable regular file named `tree.entries` in a fresh private directory. Run `"$UPDATE" make-tree >object.body`. Each record contains a six-digit mode, a space, the full lowercase ID, a tab, the raw name and a NUL byte. Use `040000` for a directory in this format. The example limits the input file to 64 MiB including the longer text IDs.
+
+The command writes the raw tree body. It adds no header or newline. A failed write can truncate the input listing between records or truncate the output. After exit 0, run `"$UPDATE" hash-object tree` and compare the [object ID](#computing-an-object-id) with the expected tree ID.
+
 #### Listing one local directory
 
 Call `git.OpenRepository.entries(dir, "HEAD", "docs")` to list the immediate children of `docs`. Omit the path to list the root. The [local file rules](#reading-one-local-file) apply to targets, permissions, path syntax and indexed reads. The limit of 100,000 entries includes the selected listing and all its ancestor listings.
