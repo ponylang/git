@@ -304,23 +304,12 @@ class _IndexedStore
     match _prepare(_Index.limit())
     | let err: GitError => return err
     end
-    match \exhaustive\ _Read.commit_target(left, this, true)
-    | (let a: ObjectId, _) =>
-      match \exhaustive\ _Read.commit_target(right, this, true)
-      | (let b: ObjectId, _) => (a, b)
-      | let err: GitError => err
-      end
-    | let err: GitError => err
-    end
+    _Read.history_pair(this, left, right)
 
   fun ref includes(id: ObjectId, ancestor: ObjectId): (Bool | GitError) =>
     let result =
       match \exhaustive\ _prepare(_Index.limit())
-      | None =>
-        match \exhaustive\ _Read.commit_target(id, this, true)
-        | (let commit: ObjectId, _) => _Read.includes(this, commit, ancestor)
-        | let err: GitError => err
-        end
+      | None => _Read.includes_target(this, id, ancestor)
       | let err: GitError => err
       end
     _close()

@@ -45,6 +45,9 @@ Use ReadPack.repository to decode a pack once for repeated queries.
 Use Repository.read_object to read objects without opening a snapshot.
 Read history without trees with Repository.info, Repository.tag_info,
 Repository.first_parent_log and Repository.resolve_ancestor.
+Check ancestry with Repository.includes. Compare two histories in
+the same store with Repository.compare_history, Repository.merge_bases
+or Repository.commit_range.
 Use Snapshot.read_object or OpenRepository.read_object to read raw objects.
 Use GitObject.parse to inspect one body without reading linked objects.
 Use peel_object to follow annotated tags to a commit, tree or blob.

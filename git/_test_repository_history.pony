@@ -142,3 +142,119 @@ class \nodoc\ iso _TestRepositoryHistory is UnitTest
     h.assert_true(repo.info(invalid) is InvalidData)
     h.assert_true(repo.first_parent_log(invalid, 1) is InvalidData)
     h.assert_true(repo.resolve_ancestor(invalid, "^0") is InvalidData)
+
+class \nodoc\ iso _TestRepositoryHistoryPairs is UnitTest
+  fun name(): String => "git/repository-history-pairs"
+
+  fun apply(h: TestHelper) ? =>
+    let tree = _Object(2, "")?
+    let root = _Fixture.commit(tree, [], "root")?
+    let main = _Fixture.commit(tree, [root], "main")?
+    let side = _Fixture.commit(tree, [root], "side")?
+    let merge = _Fixture.commit(tree, [main; side], "merge")?
+    let parallel = _Fixture.commit(tree, [side; main], "parallel")?
+    let orphan = _Fixture.commit(tree, [], "orphan")?
+    let before =
+      _Object(4, "object " + _Hex(main.id) + "\ntype commit\ntag v1\n\n")?
+    let after =
+      _Object(4, "object " + _Hex(merge.id) + "\ntype commit\ntag v2\n\n")?
+    let refname = "refs/tags/v2"
+    let remote = Discover.upload(_Fixture.ad(_Hex(after.id), refname)) as Remote
+    let all = remote.fetch_all() as FetchAll
+    let items: Array[_Object] val =
+      recover val [root; main; side; merge; parallel; orphan; before; after] end
+    let repo = all.finish("0008NAK\n" + _WritePack(items)?) as Repository
+    let base = ObjectId._create(main.id)
+    let tip = ObjectId._create(merge.id)
+    let other = ObjectId._create(side.id)
+    let unrelated = ObjectId._create(orphan.id)
+    let old = ObjectId._create(before.id)
+    let latest = ObjectId._create(after.id)
+
+    h.assert_true(repo.includes(refname, other) as Bool)
+    h.assert_true(repo.includes(latest, base) as Bool)
+    h.assert_true(repo.includes(tip, tip) as Bool)
+    h.assert_false(repo.includes(base, tip) as Bool)
+    h.assert_false(repo.includes(tip, old) as Bool)
+    h.assert_true(repo.includes("v2", other) is MissingRef)
+    h.assert_true(repo.includes(latest.hex, base) is MissingRef)
+
+    let cmp = repo.compare_history(latest, old) as HistoryComparison
+    h.assert_eq[USize](2, cmp.ahead)
+    h.assert_eq[USize](0, cmp.behind)
+    h.assert_eq[USize](1, cmp.bases.size())
+    h.assert_true(cmp.bases(0)? == base)
+    let bases = repo.merge_bases(old, latest) as Array[ObjectId] val
+    h.assert_eq[USize](1, bases.size())
+    h.assert_true(bases(0)? == base)
+    let delta = repo.commit_range(old, latest) as Array[ObjectId] val
+    h.assert_eq[USize](2, delta.size())
+    h.assert_true(delta(0)? == tip)
+    h.assert_true(delta(1)? == other)
+    let reverse = repo.commit_range(latest, base) as Array[ObjectId] val
+    h.assert_eq[USize](0, reverse.size())
+
+    let peer = ObjectId._create(parallel.id)
+    let shared = repo.merge_bases(latest, peer) as Array[ObjectId] val
+    let compared = repo.compare_history(peer, latest) as HistoryComparison
+    for best in [shared; compared.bases].values() do
+      h.assert_eq[USize](2, best.size())
+      h.assert_true(
+        ((best(0)? == base) and (best(1)? == other)) or
+        ((best(0)? == other) and (best(1)? == base)))
+    end
+
+    let split = repo.compare_history(unrelated, latest) as HistoryComparison
+    h.assert_eq[USize](1, split.ahead)
+    h.assert_eq[USize](4, split.behind)
+    h.assert_eq[USize](0, split.bases.size())
+    let none = repo.merge_bases(latest, unrelated) as Array[ObjectId] val
+    h.assert_eq[USize](0, none.size())
+
+    let broken = _Object(1, "bad")?
+    let blob = _Object(3, "raw")?
+    let zero = _Object(1, "tree " + _Names.zero() + "\n\n")?
+    let partial: Array[_Object] val =
+      recover val [root; main; merge; after; blob; broken; zero] end
+    let saved = ReadPack.repository(_WritePack(partial)?) as Repository
+    h.assert_true(saved.includes(tip, base) as Bool)
+    h.assert_true(saved.includes(tip, other) is MissingObject)
+    h.assert_true(saved.includes(other, base) is MissingObject)
+    let same = saved.compare_history(latest, tip) as HistoryComparison
+    h.assert_eq[USize](0, same.ahead)
+    h.assert_eq[USize](0, same.behind)
+    h.assert_eq[USize](1, same.bases.size())
+    h.assert_true(same.bases(0)? == tip)
+    let equal = saved.commit_range(tip, latest) as Array[ObjectId] val
+    h.assert_eq[USize](0, equal.size())
+    for missing in [tip; other].values() do
+      h.assert_true(saved.compare_history(missing, base) is MissingObject)
+      h.assert_true(saved.compare_history(base, missing) is MissingObject)
+      h.assert_true(saved.merge_bases(missing, base) is MissingObject)
+      h.assert_true(saved.merge_bases(base, missing) is MissingObject)
+      h.assert_true(saved.commit_range(missing, base) is MissingObject)
+      h.assert_true(saved.commit_range(base, missing) is MissingObject)
+    end
+    let malformed = ObjectId._create(zero.id)
+    h.assert_true(saved.includes(malformed, malformed) as Bool)
+    h.assert_true(saved.compare_history(malformed, malformed) is InvalidData)
+    h.assert_true(saved.merge_bases(malformed, malformed) is InvalidData)
+    h.assert_true(saved.commit_range(malformed, malformed) is InvalidData)
+    let wrong = ObjectId._create(blob.id)
+    let invalid = ObjectId._create(broken.id)
+    h.assert_true(saved.includes(other, other) is MissingObject)
+    h.assert_true(saved.compare_history(other, other) is MissingObject)
+    h.assert_true(saved.merge_bases(other, other) is MissingObject)
+    h.assert_true(saved.commit_range(other, other) is MissingObject)
+    h.assert_true(saved.includes(wrong, wrong) is Unsupported)
+    h.assert_true(saved.compare_history(wrong, wrong) is Unsupported)
+    h.assert_true(saved.merge_bases(wrong, wrong) is Unsupported)
+    h.assert_true(saved.commit_range(wrong, wrong) is Unsupported)
+    h.assert_true(saved.includes(wrong, base) is Unsupported)
+    h.assert_true(saved.includes(invalid, base) is InvalidData)
+    h.assert_true(saved.compare_history(wrong, other) is Unsupported)
+    h.assert_true(saved.merge_bases(other, wrong) is MissingObject)
+    h.assert_true(saved.commit_range(invalid, other) is InvalidData)
+    h.assert_true(saved.compare_history(base, invalid) is InvalidData)
+    h.assert_true(saved.merge_bases(base, wrong) is Unsupported)
+    h.assert_true(saved.commit_range(base, wrong) is Unsupported)
