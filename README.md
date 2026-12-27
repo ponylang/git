@@ -8,13 +8,16 @@ Unreleased. The API can change. The library supports SHA-1 repositories only.
 
 ## Installation
 
-* Clone [ponylang/git](https://github.com/ponylang/git).
-* Add `use git = "git"` to your Pony source.
-* Run `ponyc -p /path/to/git` in your application directory. Replace `/path/to/git` with the root of the clone.
+* Install [corral](https://github.com/ponylang/corral)
+* `corral add github.com/ponylang/git.git --version 0.0.0`
+* `corral fetch` to fetch your dependencies
+* `use git = "git"` to include this package
+  * `use https = "git/https"` for the optional HTTPS client
+* `corral run -- ponyc` to compile your application
 
 ## Dependencies
 
-The core package uses only the Pony standard library. For HTTPS, add `use https = "git/https"` and use a compiler that includes [the TLS hostname check](https://github.com/ponylang/ponyc/pull/6528). Install OpenSSL 3 or LibreSSL and pass `-Dopenssl_3.0.x` or `-Dlibressl` respectively.
+The core package uses only the Pony standard library. For HTTPS, use a compiler that includes [the TLS hostname check](https://github.com/ponylang/ponyc/pull/6528). Install OpenSSL 3 or LibreSSL and pass `-Dopenssl_3.0.x` or `-Dlibressl` respectively.
 
 ## Usage
 
@@ -35,4 +38,4 @@ See the [examples](examples/) for local repositories and HTTPS.
 
 ## API Documentation
 
-Run `make docs` in the clone to generate the API documentation and [guides](guides/). Start at `build/git-docs/docs/index.md`.
+Run `make docs` from the repository root to generate the API documentation and [guides](guides/). Start at `build/git-docs/docs/index.md`.
