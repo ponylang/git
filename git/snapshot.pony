@@ -359,6 +359,18 @@ class val Snapshot
     else _FirstParent(_objects, commit, false, limit)
     end
 
+  fun tag_info(id: (ObjectId | None) = None): (TagInfo | None | GitError) =>
+    """
+    Inspect the direct tip or another object in this snapshot's store.
+    Return None for an object other than an annotated tag, including
+    the commit at a lightweight tag. A missing object gives MissingObject.
+    See OpenRepository.tag_info for the expected headers.
+    """
+    match id
+    | let selected: ObjectId => _TagInfo(_objects, selected)
+    else _TagInfo(_objects, tip)
+    end
+
   fun info(id: (ObjectId | None) = None): (CommitInfo | GitError) =>
     """
     Inspect this snapshot's commit or a specific commit in its store.

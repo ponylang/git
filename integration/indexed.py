@@ -167,6 +167,7 @@ def check_index(repo, env):
     commit = repo.loose(b"commit", b"tree " + oid.hex().encode() +
                         b"\nauthor A\ncommitter B\n\n")
     assert not repo.run("local-info-pin", commit.hex(), repo.path, failure=UNSUPPORTED)
+    assert not repo.run("local-tag-pin", commit.hex(), repo.path, failure=UNSUPPORTED)
     assert not repo.run("diff-pins", commit.hex(), commit.hex(), repo.path,
                         failure=UNSUPPORTED)
     assert not repo.run("merge-bases", commit.hex(), commit.hex(), repo.path,
@@ -506,6 +507,12 @@ def check_history(repo, env):
     assert repo.run("includes-pin", tip.hex(), repo.path, root.hex()) == b"included\n"
 
     absent = missing.hex().encode()
+    legacy = b"object " + absent + b"\ntype blob\ntag old\n\n\xffbody\x00"
+    old = repo.loose(b"tag", legacy)
+    assert repo.run("local-tag-pin", old.hex(), repo.path) == legacy
+    assert not repo.run("local-tag-pin", absent, repo.path, failure=MISSING)
+    malformed_tag = repo.loose(b"tag", b"object " + absent + b"\n")
+    assert not repo.run("local-tag-pin", malformed_tag.hex(), repo.path, failure=BAD)
     header = b"tree " + absent + b"\nparent " + absent + b"\n"
     author = b"A\xff <a@example.org> 1 +0530"
     committer = b"B <b@example.org> 2 -0400  "

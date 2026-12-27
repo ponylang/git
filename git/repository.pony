@@ -78,6 +78,24 @@ primitive OpenRepository
     if not _FirstParent.valid(limit) then return InvalidRequest end
     _Local(dir).read_log(target, limit)
 
+  fun tag_info(dir: FilePath, target: (String | ObjectId))
+    : (TagInfo | None | GitError)
+  =>
+    """
+    Pass HEAD or a full ref name as a String. For a direct ID, pass an
+    ObjectId. Use ObjectId.from_hex for hexadecimal text. Use the same
+    stable directory and rights as for info. Read one object without
+    peeling tags. A pack can require other objects as delta bases.
+    Return None for a non-tag object, MissingRef for an absent ref and
+    MissingObject for an absent object.
+
+    Expect object, type and tag headers, an optional tagger header and
+    a blank line. Reject empty values, NUL bytes in headers, invalid
+    IDs and unknown kinds with InvalidData. The reader does not check
+    name, identity or date syntax.
+    """
+    _Local(dir).read_tag(target)
+
   fun info(dir: FilePath, target: (String | ObjectId))
     : (CommitInfo | GitError)
   =>
@@ -338,6 +356,12 @@ class _Local
         else false
         end
       store.first_parent_log(tip, peel, limit)
+    | let err: GitError => err
+    end
+
+  fun ref read_tag(target: (String | ObjectId)): (TagInfo | None | GitError) =>
+    match \exhaustive\ _indexed(target)
+    | (let tip: ObjectId, let store: _IndexedStore) => store.tag_info(tip)
     | let err: GitError => err
     end
 
