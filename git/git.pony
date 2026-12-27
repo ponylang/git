@@ -18,6 +18,7 @@ Use MergeBases to find all best common ancestors of two snapshots.
 Use OpenRepository.merge_bases for two local object IDs.
 Use DiffTrees to compare two snapshots. Use OpenRepository.diff to
 compare two local IDs.
+Use Repository.read_object to read objects without opening a snapshot.
 Use Snapshot.read_object or OpenRepository.read_object to read raw objects.
 Use OpenRepository.info to inspect a local commit and find its parents.
 The OpenRepository methods read_object, entries, file, snapshot, at_id,

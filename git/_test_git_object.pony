@@ -24,6 +24,24 @@ class \nodoc\ iso _TestGitObject is UnitTest
     let missing = ObjectId._create(absent.id)
     h.assert_true(view.read_object(missing) is MissingObject)
 
+    let ref_name = "refs/tags/asset"
+    let header: String =
+      "# v2 git bundle\n" + _Hex(blob.id) + " " + ref_name + "\n\n"
+    let pack = _WritePack(recover val [blob; extra] end)?
+    let repo = ReadBundle(header + pack) as Repository
+    h.assert_true(repo.snapshot(ref_name) is Unsupported)
+    let pin = repo.refs(ref_name)?
+    let item = repo.read_object(pin) as GitObject
+    h.assert_true(item.kind is BlobKind)
+    h.assert_true(item.id == pin)
+    h.assert_eq[String](blob.body, item.body)
+    let other = ObjectId._create(extra.id)
+    let empty = repo.read_object(other) as GitObject
+    h.assert_true(empty.id == other)
+    h.assert_true(empty.kind is BlobKind)
+    h.assert_eq[String]("", empty.body)
+    h.assert_true(repo.read_object(missing) is MissingObject)
+
   fun _check(h: TestHelper, view: Snapshot, obj: _Object, kind: ObjectKind) ? =>
     let id = ObjectId._create(obj.id)
     let found = view.read_object(id) as GitObject

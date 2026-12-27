@@ -607,6 +607,7 @@ def exercise(directory, program):
     git("fsck", "--strict", "--no-dangling")
     repo = source
 
+    bundle_objects(directory, git, run)
     external = directory / "from-git"
     external.mkdir()
     mirror = "refs/remotes/example/main"
@@ -842,6 +843,44 @@ def exercise(directory, program):
     repo.mkdir()
     git("init", "-q", "--bare", "--object-format=sha1", "--initial-branch=main")
     atomic_tags(directory, git, run, advertise, fetch)
+
+
+def bundle_objects(directory, git, run):
+    cache = directory / "assets"
+    cache.mkdir()
+    path = cache / "repo.bundle"
+    command = "bundle-object"
+    raw = "refs/tags/asset"
+    annotated = "refs/tags/asset-info"
+    blob = git("hash-object", "-w", "--stdin", data=b"\xffasset\0").strip()
+    git("update-ref", raw, blob)
+    git("tag", "-a", "asset-info", "-m", "asset", blob)
+    tag = git("rev-parse", annotated).strip()
+    commit = git("rev-parse", "refs/heads/main").strip()
+
+    def check(ref, oid):
+        git("bundle", "create", "--version=2", path, ref)
+        assert git("bundle", "list-heads", path) == oid + b" " + ref.encode() + b"\n"
+        compare(oid)
+
+    def compare(oid):
+        expected = git("cat-file", "--batch=%(objecttype) %(objectsize)", data=oid + b"\n")
+        assert run(command, oid, cwd=cache) + b"\n" == expected
+
+    assert not run(command, "HEAD", cwd=cache, failure=b"40 lowercase")
+    check(raw, blob)
+    for cmd in ("check-bundle-object", "shallow-bundle-object"):
+        assert not run(cmd, blob, cwd=cache, failure=b"Check")
+    assert not run(command, blob, "extra", cwd=cache, failure=b"Check")
+    assert not run(command, commit, cwd=cache, failure=b"object is missing")
+    check(annotated, tag)
+    check("refs/heads/main", commit)
+    compare(git("rev-parse", commit + b"^{tree}").strip())
+    path.write_bytes(b"bad")
+    assert not run(command, commit, cwd=cache, failure=b"malformed")
+    git("update-ref", "-d", raw)
+    git("update-ref", "-d", annotated)
+    print("Verified bundle objects against Git")
 
 
 def entries(git, run, repo):

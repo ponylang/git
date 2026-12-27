@@ -335,6 +335,14 @@ class val Repository
     refs = names
     _objects = objects
 
+  fun read_object(id: ObjectId): (GitObject | GitError) =>
+    """
+    Read an exact object without opening a snapshot or peeling tags.
+    A missing object gives MissingObject. Authorize the ID first.
+    The store can include objects unreachable from the listed refs.
+    """
+    _Read.read_object(_objects, id)
+
   fun snapshot(name: String): (Snapshot | GitError) =>
     """
     Resolve HEAD or a full ref name. To edit files on an existing branch,
