@@ -56,6 +56,22 @@ primitive OpenRepository
     """
     try _select(dir, _Read.pin(hex)?) else InvalidRequest end
 
+  fun info(dir: FilePath, target: (String | ObjectId))
+    : (CommitInfo | GitError)
+  =>
+    """
+    Inspect HEAD, a full ref name or an object ID. Use the same stable
+    Git directory, rights and target rules as for file. Peel annotated
+    tags. Read the commit without following tree or parent links. The
+    pack can require other objects as delta bases.
+
+    Return InvalidData for missing or misplaced required headers,
+    empty required header values, invalid tree or parent IDs or more
+    than 100,000 parents. The reader does not check identity or date syntax.
+    Return MissingObject for a missing commit.
+    """
+    _Local(dir).read_info(target)
+
   fun file(dir: FilePath, target: (String | ObjectId), path: String)
     : (String | GitError)
   =>
@@ -249,6 +265,12 @@ class _Local
         (tip, commit, root, objects)
       | let err: GitError => err
       end
+    | let err: GitError => err
+    end
+
+  fun ref read_info(target: (String | ObjectId)): (CommitInfo | GitError) =>
+    match \exhaustive\ _indexed(target)
+    | (let tip: ObjectId, let store: _IndexedStore) => store.info(tip)
     | let err: GitError => err
     end
 

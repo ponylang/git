@@ -333,6 +333,21 @@ class val Snapshot
     """
     recover val _Additions(_objects, commit, _root)(directory) end
 
+  fun info(id: (ObjectId | None) = None): (CommitInfo | GitError) =>
+    """
+    Inspect this snapshot's commit or a specific commit in its store.
+    Pass a parent ID from CommitInfo.parents to follow history. A missing
+    commit returns MissingObject. Indexed and shallow snapshots can lack
+    parents. An explicit ID must name a commit. Tags return Unsupported.
+    This method checks more headers than opening a snapshot does. It
+    returns InvalidData for missing author or committer lines, a missing
+    blank line before the message or more than 100,000 parents.
+    """
+    match id
+    | let target: ObjectId => _Info(_objects, target, false)
+    else _Info(_objects, commit, false)
+    end
+
   fun includes(ancestor: ObjectId): (Bool | GitError) =>
     """
     Check whether this commit equals or descends from ancestor. After a lost
