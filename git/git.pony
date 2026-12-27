@@ -43,6 +43,8 @@ List all nonzero object IDs in a decoded store with Repository.object_ids.
 Write a pack of selected objects with WritePack.
 Use ReadPack.repository to decode a pack once for repeated queries.
 Use Repository.read_object to read objects without opening a snapshot.
+Read history without trees with Repository.info, Repository.tag_info,
+Repository.first_parent_log and Repository.resolve_ancestor.
 Use Snapshot.read_object or OpenRepository.read_object to read raw objects.
 Use GitObject.parse to inspect one body without reading linked objects.
 Use peel_object to follow annotated tags to a commit, tree or blob.
