@@ -415,6 +415,18 @@ fetch github.com /ponylang/msgpack.git --select tag=0.8.0 tag=0.7.0
 
 The example selects the first listed match in argument order. It does no version comparison. If the fetch fails, the command stops without requesting another tag. The example prints only the commit ID. For the selected name and direct ID, use `result.snapshot.name` and `result.snapshot.tip.hex`. Use the same argument, file and output checks as for `--pack` below.
 
+### Selecting the default branch
+
+Call `listing.head_target()` on the result of `Server.discover_for_fetch` to read the [advertised HEAD target](#reading-the-remote-head-target). The method reads the same listing as `listing.refs`. It makes no network requests. Anyone with the listing can fetch repeatedly from that repository with the server’s credentials. Share only the name and IDs with code that needs no network access.
+
+In a fresh private directory, run the [fetch example](examples/fetch/) with a single `default-branch` argument after `--select`.
+
+```sh
+fetch github.com /ponylang/msgpack.git --select default-branch
+```
+
+The example requires a target under `refs/heads/` and matching IDs for HEAD and that branch. It stops before the fetch if either ref is missing, the mapping is absent or invalid, or the IDs differ. It calls `listing.fetch_pack` with the branch name to request the listed ID at depth one. The server can refuse that ID if the branch moves. On success the example saves `saved/objects.pack` and prints the commit ID. Use the same file and output checks as for [a pinned snapshot](#saving-one-pinned-snapshot).
+
 ### Saving one pinned snapshot
 
 Use a single pack when you need one revision offline. To keep all the branch and tag names as well, [save a bundle](#saving-a-dependency-for-offline-use).

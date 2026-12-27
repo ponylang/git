@@ -20,6 +20,17 @@ class val AdvertisedRefs
     _remote = remote
     refs = remote.refs
 
+  fun head_target(): (String | None | git.InvalidData) =>
+    """
+    Read the full symbolic HEAD target from this listing. The server
+    can omit the mapping or hide a ref. See Remote.head_target for
+    missing and invalid mappings. This method makes no requests.
+
+    Treat the name as untrusted. Before selecting a default branch,
+    check for refs/heads/ and compare the IDs of HEAD and the target.
+    """
+    _remote.head_target()
+
   fun fetch_pack(
     name: String,
     done: {((git.PackedSnapshot | Failure))} val,

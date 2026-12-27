@@ -85,17 +85,22 @@ actor SavePack
 
   new select(env: Env, server: https.Server, index: USize) =>
     """
-    Choose the first available tag in caller order. Supply the index
-    of the first tag=NAME argument.
+    Choose the default branch or the first available tag in caller
+    order. Supply the index of default-branch or the first tag=NAME.
     """
     try
-      if index >= env.args.size() then error end
-      let tags = recover iso Array[String](env.args.size() - index) end
-      for arg in env.args.trim(index).values() do
-        if not arg.at("tag=") or (arg.size() == 4) then error end
-        tags.push("refs/tags/" + arg.trim(4))
-      end
-      let names: Array[String] val = consume tags
+      let names: (Array[String] val | None) =
+        if env.args(index)? == "default-branch" then
+          if env.args.size() != (index + 1) then error end
+          None
+        else
+          let tags = recover iso Array[String](env.args.size() - index) end
+          for arg in env.args.trim(index).values() do
+            if not arg.at("tag=") or (arg.size() == 4) then error end
+            tags.push("refs/tags/" + arg.trim(4))
+          end
+          consume tags
+        end
       server.discover_for_fetch(
         {(result: (https.AdvertisedRefs | https.Failure))
           (client: SavePack tag = this)
@@ -103,26 +108,55 @@ actor SavePack
           client._choose(env, names, result)
         } val)
     else
-      env.err.print("Supply one or more tag=NAME arguments after --select.")
+      env.err.print(
+        "Use --select with default-branch or one or more tag=NAME values.")
       env.exitcode(1)
     end
 
   be _choose(
     env: Env,
-    names: Array[String] val,
+    names: (Array[String] val | None),
     result: (https.AdvertisedRefs | https.Failure))
   =>
     match \exhaustive\ result
     | let listing: https.AdvertisedRefs =>
-      for name in names.values() do
-        if listing.refs.contains(name) then
-          listing.fetch_pack(name, _completion(env))
-          return
+      match \exhaustive\ names
+      | None => _default_branch(env, listing)
+      | let tags: Array[String] val =>
+        for name in tags.values() do
+          if listing.refs.contains(name) then
+            listing.fetch_pack(name, _completion(env))
+            return
+          end
         end
+        _finish(env, git.MissingRef)
       end
-      _finish(env, git.MissingRef)
     | let err: https.Failure => _finish(env, err)
     end
+
+  fun tag _default_branch(env: Env, listing: https.AdvertisedRefs) =>
+    match \exhaustive\ listing.head_target()
+    | git.InvalidData => _finish(env, git.InvalidData)
+    | None => _no_branch(env)
+    | let name: String =>
+      if not name.at("refs/heads/") then
+        _no_branch(env)
+        return
+      end
+      try
+        if listing.refs("HEAD")? != listing.refs(name)? then
+          _finish(env, git.InvalidData)
+          return
+        end
+        listing.fetch_pack(name, _completion(env))
+      else
+        _finish(env, git.MissingRef)
+      end
+    end
+
+  fun tag _no_branch(env: Env) =>
+    env.err.print("HEAD does not identify an advertised branch.")
+    env.exitcode(1)
 
   fun tag _completion(env: Env): {((git.PackedSnapshot | https.Failure))} val =>
     {(result: (git.PackedSnapshot | https.Failure))
