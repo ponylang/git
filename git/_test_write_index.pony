@@ -73,6 +73,57 @@ class \nodoc\ iso _TestWriteIndex is UnitTest
     _edits(h, single, id, snap.commit)?
     _conflicts(h, id, snap.commit)?
     _count(h, id)?
+    _version_four(h, id)?
+
+  fun _version_four(h: TestHelper, id: ObjectId) ? =>
+    let blank = WriteIndex.from_paths_v4([]) as String
+    h.assert_eq[USize](32, blank.size())
+    h.assert_eq[U8](4, blank(7)?)
+    h.assert_eq[USize](0, (ReadIndex(blank) as Array[IndexEntry] val).size())
+    let a = TreeLeaf("a", id, "100644")?
+    let ab = TreeLeaf("ab", id, "100755")?
+    let ac = TreeLeaf("ac", id, "120000")?
+    let nested = TreeLeaf("a/file", id, "160000")?
+    h.assert_true(WriteIndex.from_paths_v4([a; a]) is InvalidRequest)
+    h.assert_true(WriteIndex.from_paths_v4([nested; a]) is InvalidRequest)
+    let input = [ac; a; ab]
+    let bytes = WriteIndex.from_paths_v4(input) as String
+    h.assert_true(input(0)? is ac)
+    h.assert_eq[USize](227, bytes.size())
+    h.assert_eq[String]("\x00a\x00", bytes.trim(74, 77))
+    h.assert_eq[String]("\x02\x00b\x00", bytes.trim(138, 142))
+    h.assert_eq[String]("\x02\x01c\x00", bytes.trim(203, 207))
+    let rows = _SortedLeaves(input, 3, 5)?
+    let exact = _WriteIndex(227, true).from_rows(rows)?
+    h.assert_true(bytes == exact)
+    h.assert_error({()? => _WriteIndex(226, true).from_rows(rows)? })
+    for n in [as USize: 127; 128; 255; 256; 4096].values() do
+      let path: String = "b".mul(n)
+      let first = TreeLeaf(path, id, "100644")?
+      let last = TreeLeaf("z", id, "160000")?
+      let single = WriteIndex.from_paths_v4([first]) as String
+      h.assert_eq[USize](96 + n, single.size())
+      let data = WriteIndex.from_paths_v4([last; first]) as String
+      let entries = ReadIndex(data) as Array[IndexEntry] val
+      h.assert_eq[String](path, entries(0)?.path)
+      h.assert_eq[String]("z", entries(1)?.path)
+      h.assert_eq[USize](
+        single.size() + if n < 128 then 65 else 66 end,
+        data.size())
+      let pair = _SortedLeaves([last; first], 2, n + 1)?
+      let limit = data.size()
+      h.assert_true(data == _WriteIndex(limit, true).from_rows(pair)?)
+      h.assert_error({()? => _WriteIndex(limit - 1, true).from_rows(pair)? })
+    end
+    // The full paths total 16 MiB. The compressed index is smaller.
+    let leaves = Array[TreeLeaf]
+    let prefix: String = "x".mul(4092)
+    for i in Range[USize].till(1000, 5096) do
+      leaves.push(TreeLeaf(prefix + i.string(), id, "100644")?)
+    end
+    h.assert_true(WriteIndex.from_paths_v4(leaves) isnt InvalidRequest)
+    leaves.push(a)
+    h.assert_true(WriteIndex.from_paths_v4(leaves) is InvalidRequest)
 
   fun _edits(
     h: TestHelper,

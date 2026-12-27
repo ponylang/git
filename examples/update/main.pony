@@ -91,9 +91,11 @@ actor Main
         _make_tag(env)
         return
       end
-      if (op == "make-trees") or (op == "make-index") then
+      if (op == "make-trees") or (op == "make-index") or
+        (op == "make-index-v4")
+      then
         if (args(1)? != op) or (args.size() != 2) then error end
-        _from_paths(env, op == "make-index")
+        _from_paths(env, op)
         return
       end
       if op == "make-tree" then
@@ -1605,7 +1607,7 @@ actor Main
       env.exitcode(1)
     end
 
-  fun _from_paths(env: Env, index: Bool) =>
+  fun _from_paths(env: Env, op: String) =>
     let data =
       try ReadInput(env, "tree.paths", 25_165_824)?
       else
@@ -1622,7 +1624,9 @@ actor Main
           env.exitcode(1)
           return
         end
-      if index then
+      if op == "make-index-v4" then
+        env.out.write(git.WriteIndex.from_paths_v4(leaves) as String)
+      elseif op == "make-index" then
         env.out.write(git.WriteIndex.from_paths(leaves) as String)
       else
         let trees = git.WriteTree.from_paths(leaves) as git.StagedTree

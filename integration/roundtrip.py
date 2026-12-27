@@ -997,6 +997,7 @@ def exercise(directory, program):
     origins(git, run, repo)
     similarity(directory, git, run)
     make_index(directory, git, run)
+    make_index_v4(directory, git, run)
     object_ids = entries(git, run, repo)
     hash_object(directory, git, run, object_ids)
     loose_objects(directory, git, run, object_ids)
@@ -2459,6 +2460,36 @@ def git_index(git, scratch, manifest):
     git("update-index", "-z", "--index-info", data=manifest,
         dates={"GIT_INDEX_FILE": str(target), "GIT_INDEX_VERSION": "2"})
     return target.read_bytes()
+
+
+def make_index_v4(directory, git, run):
+    work = directory / "manifest-index-v4"
+    work.mkdir()
+    op = "make-index-v4"
+    path = work / "tree.paths"
+    path.write_bytes(b"")
+    for args in (("check-" + op,), ("shallow-" + op,), (op, "extra")):
+        assert not run(*args, cwd=work, failure=b"Check the operation")
+    header = b"DIRC\0\0\0\4\0\0\0\0"
+    assert run(op, cwd=work) == header + hashlib.sha1(header).digest()
+    modes = [b"100644", b"100755", b"120000", b"160000"]
+    names = [b"a", b"ab", b"ac", b"dir/\xff\t\n", b"dir/\xfe"]
+    names.extend(bytes([97 + i]) * n for i, n in enumerate(
+        (127, 128, 255, 256, 4095, 4096), start=4))
+    names.append(b"z")
+    records = [modes[i % 4] + b" " + b"%040x" % i + b"\t" + name + b"\0"
+               for i, name in enumerate(names, start=1)]
+    manifest = b"".join(reversed(records))
+    path.write_bytes(manifest)
+    target = work / "saved.index"
+    settings = {"GIT_INDEX_FILE": str(target), "GIT_INDEX_VERSION": "4"}
+    git("update-index", "-z", "--index-info", data=manifest, dates=settings)
+    actual = run(op, cwd=work, stderr=b"")
+    assert actual == target.read_bytes()
+    assert run("read-index", cwd=work) == git("ls-files", "--stage", "-z", dates=settings)
+    path.write_bytes(manifest + records[0])
+    assert not run(op, cwd=work, failure=b"Invalid tree paths")
+    print("Verified version 4 index bytes and entries against Git")
 
 
 def make_index(directory, git, run):
