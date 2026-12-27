@@ -1,5 +1,6 @@
 """
 Compare raw file bodies with DiffLines. Render hunks with DiffLines.unified.
+Use similarity to score the file bodies in before and after.
 Use exact-renames to pair unique moves in a local comparison.
 Use apply-hunks to apply hunks to the original file in before.
 Use merge-leaves to combine complete leaf lists relative to a common base.

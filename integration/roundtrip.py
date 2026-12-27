@@ -993,6 +993,7 @@ def exercise(directory, program):
     make_trees(directory, git, run, repo)
     merge_leaves(directory, git, run)
     exact_renames(git, run, repo)
+    similarity(directory, git, run)
     make_index(directory, git, run)
     object_ids = entries(git, run, repo)
     hash_object(directory, git, run, object_ids)
@@ -1279,6 +1280,52 @@ def merge_leaves(directory, git, run):
     files[0].write_bytes(b"".join(row + b"%d\0" % i for i in range(100_001)))
     assert not run(command, status=1, stderr=b"Invalid leaf listing in base.leaves.\n",
                    timeout=60)
+
+
+def similarity(directory, git, run):
+    before = directory / "before"
+    after = directory / "after"
+    op = "similarity"
+    unreadable = b"Cannot read before or after. The limit is 16 MiB each.\n"
+    for args in (("check-" + op,), ("shallow-" + op,), (op, "extra")):
+        assert not run(*args, status=1, stderr=b"Use similarity with no arguments.\n")
+    for path in (before, after):
+        before.write_bytes(b"")
+        after.write_bytes(b"")
+        path.unlink()
+        assert not run(op, status=1, stderr=unreadable)
+        with path.open("wb") as stream:
+            stream.truncate(16_777_217)
+        assert not run(op, status=1, stderr=unreadable)
+    for path in (before, after):
+        with path.open("wb") as stream:
+            stream.truncate(16_777_216)
+    assert run(op, stderr=b"", timeout=60) == b"100\n"
+    before.write_bytes(b"x\n")
+    after.write_bytes(b"y\n")
+    assert run(op, stderr=b"") == b"0\n"
+
+    def tree(name, data):
+        oid = git("hash-object", "-w", "--stdin", data=data).strip()
+        return git("mktree", data=b"100644 blob " + oid + b"\t" + name + b"\n").strip()
+
+    # Use complete lines because Git versions differ on unterminated tails.
+    for a, b in ((b"a\nb\n", b"b\na\n"), (b"a\r\nb\r\n", b"a\nb\n"),
+                 (b"x" * 64 + b"a\n", b"x" * 64 + b"b\n"),
+                 (b"x\n" * 3, b"x\n" * 2 + b"y\n" * 3),
+                 (b"a\r\n\0b\n", b"a\r\n\0c\n"),
+                 (b"example-29018\n", b"example-1444305\n")):
+        old = tree(b"a", a)
+        new = tree(b"b", b)
+        status, source, target, end = git(
+            "diff", "-M1%", "--name-status", "-z", old, new).split(b"\0")
+        assert status.startswith(b"R") and (source, target, end) == (b"a", b"b", b"")
+        before.write_bytes(a)
+        after.write_bytes(b)
+        assert run(op, stderr=b"") == b"%d\n" % int(status[1:]), status
+    before.unlink()
+    after.unlink()
+    print("Verified similarity percentages against git diff -M1%")
 
 
 def exact_renames(git, run, repo):

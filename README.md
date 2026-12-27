@@ -631,6 +631,25 @@ Supply up to 200,000 changes in strictly increasing path byte order with at most
 
 On Unix, run `build/release/update exact-renames "$BASE_ID" "$TIP_ID" .git >changes` with the same inputs as `diff-pins`. Use a new private file and check the exit status. A failed write can truncate the listing even at exit 0. Use the library when you need every change. Each field ends with a NUL byte. A rename has three fields in order, `R100`, old path and new path. Other records contain a status and one path. The status is `A` for addition, `D` for deletion, `M` for modification or `T` for type change. Paths can contain control bytes. Keep the file out of logs.
 
+#### Scoring file similarity
+
+Use `git.BlobSimilarity(before, after)` to rank possible moves after an edit. For a deletion and an addition, read the deleted file from the old snapshot and the added file from the new snapshot. Supply the raw bytes of both files. Handle a missing file or a read error separately. An empty string represents an empty file.
+
+```pony
+match \exhaustive\ git.BlobSimilarity(before, after)
+| let score: git.SimilarityScore => env.out.print(score.percent().string())
+| git.InvalidData => env.err.print("Each file must fit in 16 MiB.")
+end
+```
+
+The result gives `points` from 0 through 60,000. Use points for ranking. The `percent()` method rounds down to a whole percentage. Equal files score 60,000 points. Different files can also score 60,000. For example, reordering complete LF-terminated lines can preserve the score. Compare bytes for equality. Use [exact renames](#identifying-exact-renames) to pair changes by object ID and type.
+
+For different bodies, the estimate follows [Git 2.56.1 span counting](https://github.com/git/git/blob/v2.56.1/diffcore-delta.c) with default file classification. A span ends at LF, 64 counted bytes or the end of the file. The scorer classifies each file separately. If the first 8,000 bytes contain no NUL, the scorer skips CR immediately before LF. The library ignores attributes. Each span contributes its counted length to a bucket. Different spans can share a bucket. The score uses the smaller total in each bucket and divides the sum by the larger original file size.
+
+Each file can contain up to 16 MiB. Larger inputs give `InvalidData`. Each comparison of different nonempty files allocates about 512 KiB for counters. Limit the number of comparisons in one actor behavior.
+
+On Unix, put two stable regular files named `before` and `after` in a private directory. Set `UPDATE` to the absolute path of the update example and run `"$UPDATE" similarity`. Check the exit status and read the whole percentage as a decimal number.
+
 #### Comparing two directories by tree ID
 
 Use `repo.diff_trees(base, tip)` to compare two directories without opening commits. Pass two tree IDs from the same store. For example, compare the `Entry.id` values of two directories with mode `40000`. To list additions in a new directory, use `repo.diff_trees(None, tip)`. For deletions, pass `None` as the tip. Authorize access to the whole store.

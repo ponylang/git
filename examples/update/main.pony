@@ -73,8 +73,10 @@ actor Main
         _merge_lines(env)
         return
       end
-      if (op == "diff-lines") or (op == "diff-hunks") then
-        _diff_lines(env, op)
+      if (op == "diff-lines") or (op == "diff-hunks") or
+        (op == "similarity")
+      then
+        _compare_files(env, op)
         return
       end
       if op == "make-tag" then
@@ -1165,7 +1167,7 @@ actor Main
       env.exitcode(1)
     end
 
-  fun _diff_lines(env: Env, op: String) =>
+  fun _compare_files(env: Env, op: String) =>
     try
       if (env.args(1)? != op) or (env.args.size() != 2) then
         env.err.print("Use " + op + " with no arguments.")
@@ -1174,6 +1176,16 @@ actor Main
       end
       let before = ReadInput(env, "before", 16_777_216)?
       let after = ReadInput(env, "after", 16_777_216)?
+      if op == "similarity" then
+        match \exhaustive\ git.BlobSimilarity(before, after)
+        | let score: git.SimilarityScore =>
+          env.out.print(score.percent().string())
+        | git.InvalidData =>
+          env.err.print("Cannot compare file contents.")
+          env.exitcode(1)
+        end
+        return
+      end
       let result =
         if op == "diff-hunks" then git.DiffLines.unified(before, after)
         else git.DiffLines(before, after)
