@@ -4,6 +4,12 @@ class \nodoc\ iso _TestGitObject is UnitTest
   fun name(): String => "git/read-object"
 
   fun apply(h: TestHelper) ? =>
+    h.assert_eq[String](
+      "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391",
+      ObjectId.from_body(BlobKind, "")?.hex)
+    h.assert_eq[String](
+      "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+      ObjectId.from_body(TreeKind, "")?.hex)
     let blob = _Object(3, "a\x00b\n")?
     let tree = _Object(2, "100644 a\x00" + blob.id)?
     let commit = _Fixture.commit(tree, [], "message\n")?
@@ -47,4 +53,5 @@ class \nodoc\ iso _TestGitObject is UnitTest
     let found = view.read_object(id) as GitObject
     h.assert_true(found.id == id)
     h.assert_true(found.kind is kind)
+    h.assert_true(ObjectId.from_body(found.kind, found.body)? == id)
     h.assert_eq[String](obj.body, found.body)

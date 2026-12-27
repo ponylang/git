@@ -13,6 +13,25 @@ class val ObjectId is Equatable[ObjectId]
     hex = text.lower()
     for c in hex.values() do _Hex.nibble(c)? end
 
+  new val from_body(kind: ObjectKind, body: String) ? =>
+    """
+    Compute the Git SHA-1 ID of the raw body without a repository.
+    Supply only the bytes after the Git object header. This constructor
+    adds the header and applies no filters. The constructor fails if
+    the combined size of the header and body exceeds USize.max_value().
+
+    The ID does not establish that the object is well formed or that
+    any repository contains it.
+    """
+    let code: U8 =
+      match \exhaustive\ kind
+      | CommitKind => 1
+      | TreeKind => 2
+      | BlobKind => 3
+      | TagKind => 4
+      end
+    hex = _Hex(_Object(code, body)?.id)
+
   new val from_hex(text: String) ? =>
     """
     Parse exactly 40 lowercase hexadecimal digits. Reject the all-zero

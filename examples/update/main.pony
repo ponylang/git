@@ -11,6 +11,10 @@ actor Main
       let command = if check then args(1)?.trim(6) else args(1)? end
       let shallow = command.at("shallow-")
       let op = if shallow then command.trim(8) else command end
+      if op == "hash-object" then
+        _hash_object(env)?
+        return
+      end
       let name =
         match op
         | "want-all" | "bundle" | "want-refresh" | "remote-head" => ""
@@ -655,6 +659,32 @@ actor Main
       env.err.print("Check the operation, ref, path and input files.")
       env.exitcode(1)
     end
+
+  fun _hash_object(env: Env) ? =>
+    let kind: git.ObjectKind =
+      try
+        let args = env.args
+        if (args(1)? != "hash-object") or (args.size() != 3) then error end
+        match args(2)?
+        | "commit" => git.CommitKind
+        | "tree" => git.TreeKind
+        | "blob" => git.BlobKind
+        | "tag" => git.TagKind
+        else error
+        end
+      else
+        env.err.print("Run hash-object with blob, tree, commit or tag.")
+        env.exitcode(1)
+        return
+      end
+    let body =
+      try ReadInput(env, "object.body", 67_108_864)?
+      else
+        env.err.print("Cannot read object.body. The limit is 64 MiB.")
+        env.exitcode(1)
+        return
+      end
+    env.out.print(git.ObjectId.from_body(kind, body)?.hex)
 
   fun _invalid_limit(env: Env) =>
     env.err.print("Use a limit from 1 to 1000 in decimal without leading zeros.")
