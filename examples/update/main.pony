@@ -85,6 +85,10 @@ actor Main
         end
         return
       end
+      if (op == "pack-object") or (op == "bundle-object") then
+        _saved_object(env, op, name)?
+        return
+      end
       if op.at("bundle-") then
         _open_bundle(env, op, name)?
         return
@@ -905,27 +909,37 @@ actor Main
       end
     end
 
-  fun _open_bundle(env: Env, op: String, name: String) ? =>
+  fun _saved_object(env: Env, op: String, name: String) ? =>
+    if (env.args.size() != 3) or (env.args(1)? != op) then error end
     let id =
-      if op == "bundle-object" then
-        if (env.args.size() != 3) or (env.args(1)? != op) then error end
-        try git.ObjectId.from_hex(name)?
+      try git.ObjectId.from_hex(name)?
+      else
+        _invalid_id(env, "The object ID")
+        return
+      end
+    let result =
+      if op == "pack-object" then
+        try git.ReadPack.repository(ReadInput.pack(env)?)
         else
-          _invalid_id(env, "The object ID")
+          env.err.print("Cannot read objects.pack. Check the path and size.")
+          env.exitcode(1)
           return
         end
+      else
+        git.ReadBundle(ReadInput.bundle(env)?)
       end
+    match \exhaustive\ result
+    | let repo: git.Repository => _object_body(env, repo.read_object(id))
+    | let err: git.GitError => _fail(env, err)
+    end
+
+  fun _open_bundle(env: Env, op: String, name: String) ? =>
     let data = ReadInput.bundle(env)?
     let saved =
       match \exhaustive\ git.ReadBundle(data)
       | let repo: git.Repository => repo
       | let err: git.GitError => _fail(env, err); return
       end
-    match id
-    | let pin: git.ObjectId =>
-      _object_body(env, saved.read_object(pin))
-      return
-    end
     let result =
       match op
       | "bundle-id" | "bundle-export" | "bundle-export-dir" | "bundle-added" =>

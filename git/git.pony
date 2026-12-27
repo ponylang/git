@@ -31,6 +31,7 @@ Use DiffTrees to compare two snapshots. Use OpenRepository.diff to
 compare two local IDs.
 Use matching_ids on Repository, Snapshot or OpenRepository to list
 all names in that store that start with a given ID prefix.
+Use ReadPack.repository to decode a pack once for repeated queries.
 Use Repository.read_object to read objects without opening a snapshot.
 Use Snapshot.read_object or OpenRepository.read_object to read raw objects.
 Use GitObject.parse to inspect one body without reading linked objects.

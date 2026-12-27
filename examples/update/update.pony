@@ -19,6 +19,7 @@ Read exact object bytes with OpenRepository.read_object.
 Inspect one object with GitObject.parse.
 Follow annotated tags with OpenRepository.peel_object.
 Compare staged changes with OpenRepository.diff_staged.
+Read an object from a saved pack with ReadPack.repository.
 Read a bundled object with Repository.read_object.
 Count commits ahead and behind with OpenRepository.compare_history.
 Find all best common ancestors with OpenRepository.merge_bases.
