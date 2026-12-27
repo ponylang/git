@@ -136,6 +136,18 @@ primitive OpenRepository
     """
     _Local(dir).includes(target, ancestor)
 
+  fun diff(dir: FilePath, base: ObjectId, tip: ObjectId)
+    : (Array[TreeChange] val | GitError)
+  =>
+    """
+    Compare two IDs in a stable Git directory. Use the same rights as
+    for file. Skip ref discovery and peel annotated tags. Both sides
+    share one indexed read budget. Equal trees can be missing unless
+    the reader needs them as delta bases. See DiffTrees for the result
+    order and traversal limits.
+    """
+    recover val _Local(dir).diff(base, tip) end
+
   fun additions(
     dir: FilePath,
     target: (String | ObjectId),
@@ -301,6 +313,12 @@ class _Local
     match \exhaustive\ _indexed(target)
     | (let tip: ObjectId, let store: _IndexedStore) =>
       store.includes(tip, ancestor)
+    | let err: GitError => err
+    end
+
+  fun ref diff(base: ObjectId, tip: ObjectId): (Array[TreeChange] | GitError) =>
+    match \exhaustive\ _indexed(base)
+    | (_, let store: _IndexedStore) => store.diff(base, tip)
     | let err: GitError => err
     end
 

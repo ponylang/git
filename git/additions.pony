@@ -13,12 +13,33 @@ class val Addition
     entry = e
 
 class _ListingBudget
-  var bytes: USize
-  var entries: USize
+  var _bytes: USize
+  var _entries: USize
 
   new create(max_bytes: USize, max_entries: USize) =>
-    bytes = max_bytes
-    entries = max_entries
+    _bytes = max_bytes
+    _entries = max_entries
+
+  fun ref apply(obj: _Object): Array[Entry] val ? =>
+    _bytes = _bytes -? obj.body.size()
+    let items = _Tree(obj, _entries)?
+    _entries = _entries - items.size()
+    items
+
+class _PathBudget
+  var _paths: USize
+
+  new create(paths: USize) => _paths = paths
+
+  fun ref apply(prefix: String, name: String, depth: USize): String ? =>
+    if depth >= _Path.max_depth() then error end
+    let sep = if prefix == "" then "" else "/" end
+    let size = prefix.size() + sep.size() + name.size()
+    if size > _Path.max_bytes() then error end
+    _paths = _paths -? size
+    recover val
+      String(size) .> append(prefix) .> append(sep) .> append(name)
+    end
 
 class _Additions
   let _commit: ObjectId
@@ -27,7 +48,7 @@ class _Additions
   embed _before: _ListingBudget
   embed _after: _ListingBudget
   let _added: Array[Addition] = Array[Addition]
-  var _paths: USize
+  embed _path: _PathBudget
   var _failure: GitError = InvalidData
 
   new create(
@@ -43,7 +64,7 @@ class _Additions
     _store = store
     _before = _ListingBudget(bytes, entries)
     _after = _ListingBudget(bytes, entries)
-    _paths = paths
+    _path = _PathBudget(paths)
 
   fun ref apply(directory: String): (Array[Addition] | GitError) =>
     let parts: Array[String] val =
@@ -90,11 +111,7 @@ class _Additions
     end
 
   fun ref _list(id: String, budget: _ListingBudget): Array[Entry] val ? =>
-    let obj = _object(id)?
-    budget.bytes = budget.bytes -? obj.body.size()
-    let items = _Tree(obj, budget.entries)?
-    budget.entries = budget.entries - items.size()
-    items
+    budget(_object(id)?)?
 
   fun ref _child(id: String, name: String, budget: _ListingBudget): String ? =>
     if id != "" then
@@ -105,16 +122,6 @@ class _Additions
       end
     end
     ""
-
-  fun ref _path(prefix: String, name: String, depth: USize): String ? =>
-    if depth >= _Path.max_depth() then error end
-    let sep = if prefix == "" then "" else "/" end
-    let size = prefix.size() + sep.size() + name.size()
-    if size > _Path.max_bytes() then error end
-    _paths = _paths -? size
-    recover val
-      String(size) .> append(prefix) .> append(sep) .> append(name)
-    end
 
   fun ref _walk(old: String, fresh: String, prefix: String, depth: USize) ? =>
     // Git sorts directories with a trailing slash. A change of kind can

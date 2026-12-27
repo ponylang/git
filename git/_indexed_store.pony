@@ -171,6 +171,27 @@ class _IndexedStore
     _close()
     result
 
+  fun ref diff(base: ObjectId, tip: ObjectId): (Array[TreeChange] | GitError) =>
+    let result =
+      match \exhaustive\ _prepare(_Index.limit())
+      | None => _compare(base, tip)
+      | let err: GitError => err
+      end
+    _close()
+    result
+
+  fun ref _compare(base: ObjectId, tip: ObjectId)
+    : (Array[TreeChange] | GitError)
+  =>
+    match \exhaustive\ _Read.commit_target(base, this, true)
+    | (_, let old: String) =>
+      match \exhaustive\ _Read.commit_target(tip, this, true)
+      | (_, let fresh: String) => _TreeDiff(this, this)(old, fresh)
+      | let err: GitError => err
+      end
+    | let err: GitError => err
+    end
+
   fun ref additions(id: ObjectId, directory: String)
     : (Array[Addition] | GitError)
   =>

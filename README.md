@@ -108,6 +108,18 @@ primitive FirstParent
 
 On Unix, the [update example](examples/update/) accepts `local-info HEAD .git` or `local-info-pin ID .git`. It prints the commit, tree and parent IDs on one line, then the author and committer on separate lines, then the message. Treat the output as untrusted bytes. Keep it out of CI logs. Reject arguments that start with `-pony` or `--pony` before launch. Check the exit status. A failed write can truncate the message even at exit 0. Use the library directly when you need the complete message.
 
+#### Comparing two commits
+
+Use `git.DiffTrees(base, tip)` to compare two snapshots. They can come from different repositories. To compare two object IDs in one stable Git directory, use `git.OpenRepository.diff(dir, base_id, tip_id)`. Both IDs can name commits or annotated tags that lead to commits. Use `OpenRepository.refs` to look up IDs by name.
+
+Both calls return an immutable array of `TreeChange` or a `GitError`. Each change gives a repository-relative path and the entries before and after the change. For an addition, `before` is `None`. For a deletion, `after` is `None`. When both entries exist, compare their modes and IDs to see what changed. The comparison does not detect renames. Moving a file to a previously absent path gives a deletion and an addition. Replacing a file with a directory deletes the file and adds each leaf under the directory. Links and submodules count as leaves.
+
+Changes come in path byte order. The comparison skips equal trees. It needs no file contents. A missing tree on a changed path gives `MissingObject`. The [indexed reader](#reading-one-local-snapshot) uses the same rights and shares one read budget across both commits and any required delta bases.
+
+Each side can visit up to 100,000 entries and 128 MiB of tree data. Each visit counts, even when several paths share one tree. Constructed paths, including directory prefixes, can total up to 16 MiB across both sides. Each path can have up to 64 components and 4096 bytes. Exceeding a limit gives `InvalidData`.
+
+On Unix, run `build/release/update diff-pins "$BASE_ID" "$TIP_ID" .git` with full lowercase IDs. Reject arguments starting with `-pony` or `--pony` before launch. The example writes three NUL-terminated fields per change. The first two give the old and new entries. Each contains the mode, a space and the ID, or an empty field for an absent entry. The third contains the raw path. Keep these bytes out of CI logs. Check the exit status and verify the output. A failed write can truncate the output even at exit 0. Use the library when you need every change.
+
 #### Checking local history
 
 Use `OpenRepository.includes(dir, "HEAD", proposal)` to check a saved commit ID against a local tip. Pass a commit `ObjectId` for `proposal`. The search follows every parent until it finds the commit or exhausts the available history. It checks the matching commit itself. A parent ID alone does not establish a match. The search can succeed without the trees. It returns `false` only after a complete search. If the search finishes without a match and any parent is missing, it returns `MissingObject`. Other read errors stop the search.

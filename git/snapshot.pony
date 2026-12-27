@@ -15,6 +15,12 @@ class val Entry
     mode = m
     id = ObjectId._create(raw)
 
+  new val _at_path(entry: Entry, path: String) =>
+    // Retaining the original name or mode would keep the tree body alive.
+    name = path.trim(path.size() - entry.name.size())
+    mode = entry.mode.clone()
+    id = entry.id
+
   fun _key(): String =>
     if mode == "40000" then name + "/" else name end
 

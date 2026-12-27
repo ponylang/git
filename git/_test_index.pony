@@ -149,6 +149,7 @@ class \nodoc\ iso _TestIndexedAccess is UnitTest
         let id = ObjectId._from_hex(hex)?
         h.assert_true(OpenRepository.file(dir, id, "a") is ReadFailed)
         h.assert_true(OpenRepository.includes(dir, id, id) is ReadFailed)
+        h.assert_true(OpenRepository.diff(dir, id, id) is ReadFailed)
         h.assert_true(OpenRepository.additions(dir, "HEAD") is ReadFailed)
         let out = temp.join("never")?
         let result = OpenRepository.export_directory(dir, id, "a", out)
@@ -298,6 +299,17 @@ class \nodoc\ iso _TestIndexedTree is UnitTest
     h.assert_true(three.additions(id, "") is InvalidData)
     _closed(h, dir)?
 
+    for pair in [(old, id); (id, old)].values() do
+      (let start_id, let end_id) = pair
+      let exact_diff = _store(dir, _Budget(where count = 4))?
+      let changes = exact_diff.diff(start_id, end_id) as Array[TreeChange]
+      h.assert_eq[USize](6, changes.size())
+      _closed(h, dir)?
+      let short_diff = _store(dir, _Budget(where count = 3))?
+      h.assert_true(short_diff.diff(start_id, end_id) is InvalidData)
+      _closed(h, dir)?
+    end
+
     h.assert_true(OpenRepository.includes(dir, "HEAD", old) as Bool)
     h.assert_true(OpenRepository.includes(dir, annotation_id, id) as Bool)
     h.assert_false(OpenRepository.includes(dir, old, id) as Bool)
@@ -334,6 +346,7 @@ class \nodoc\ iso _TestIndexedTree is UnitTest
     h.assert_true(OpenRepository.at_id(dir, hex) is InvalidData)
     h.assert_true(OpenRepository.file(dir, id, "a/run") is InvalidData)
     h.assert_true(OpenRepository.includes(dir, id, old) is InvalidData)
+    h.assert_true(OpenRepository.diff(dir, old, id) is InvalidData)
     h.assert_true(OpenRepository.additions(dir, id) is InvalidData)
     ifdef linux then
       let out = dir.join("never")?

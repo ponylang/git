@@ -1,4 +1,5 @@
 """
+Compare two IDs with OpenRepository.diff.
 Read commit metadata and parent IDs with OpenRepository.info.
 Read a local file with OpenRepository.file and a ref or an object ID.
 Export a tree or one directory from a saved pack and a commit ID.

@@ -20,6 +20,18 @@ actor Main
         _open_bundle(env, op, name)?
         return
       end
+      if op == "diff-pins" then
+        if (args(1)? != op) or (args.size() != 5) then error end
+        let dir = _indexed_dir(env, args(4)?)
+        try
+          let base = git.ObjectId.from_hex(name)?
+          let tip = git.ObjectId.from_hex(args(3)?)?
+          _diff(env, git.OpenRepository.diff(dir, base, tip))
+        else
+          _invalid_id(env, "Each diff-pins ID")
+        end
+        return
+      end
       let exporting =
         (op == "indexed-export-dir") or (op == "indexed-export-dir-pin")
       let inspecting = (op == "local-info") or (op == "local-info-pin")
@@ -32,15 +44,7 @@ actor Main
         let count: USize =
           if inspecting then 4 elseif exporting then 6 else 5 end
         if (args(1)? != op) or (args.size() != count) then error end
-        let rights =
-          recover val
-            FileCaps
-              .> set(FileRead)
-              .> set(FileStat)
-              .> set(FileLookup)
-              .> set(FileSeek)
-          end
-        let dir = FilePath(FileAuth(env.root), args(3)?, rights)
+        let dir = _indexed_dir(env, args(3)?)
         let tip: (String | git.ObjectId) =
           match op
           | "local-info-pin" | "file-pin" | "added-pin" | "includes-pin"
@@ -492,6 +496,41 @@ actor Main
   fun _invalid_directory(env: Env) =>
     env.err.print("Use dir=PATH with a relative directory or dir= for the root.")
     env.exitcode(1)
+
+  fun _indexed_dir(env: Env, path: String): FilePath =>
+    let rights =
+      recover val
+        FileCaps
+          .> set(FileRead)
+          .> set(FileStat)
+          .> set(FileLookup)
+          .> set(FileSeek)
+      end
+    FilePath(FileAuth(env.root), path, rights)
+
+  fun _diff(env: Env, result: (Array[git.TreeChange] val | git.GitError)) =>
+    match \exhaustive\ result
+    | let changes: Array[git.TreeChange] val =>
+      let output: String =
+        recover val
+          let out = String
+          for change in changes.values() do
+            _field(out, change.before)
+            _field(out, change.after)
+            out .> append(change.path) .> push(0)
+          end
+          out
+        end
+      env.out.write(output)
+    | let err: git.GitError => _fail(env, err)
+    end
+
+  fun tag _field(out: String ref, item: (git.Entry | None)) =>
+    match item
+    | let entry: git.Entry =>
+      out .> append(entry.mode) .> push(' ') .> append(entry.id.hex)
+    end
+    out.push(0)
 
   fun _added(env: Env, result: (Array[git.Addition] val | git.GitError)) =>
     match \exhaustive\ result

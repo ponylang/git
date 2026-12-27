@@ -166,6 +166,8 @@ def check_index(repo, env):
     commit = repo.loose(b"commit", b"tree " + oid.hex().encode() +
                         b"\nauthor A\ncommitter B\n\n")
     assert not repo.run("local-info-pin", commit.hex(), repo.path, failure=UNSUPPORTED)
+    assert not repo.run("diff-pins", commit.hex(), commit.hex(), repo.path,
+                        failure=UNSUPPORTED)
     large = change(index, offsets, word(1 << 31))
     idx.write_bytes(signed(large[:-40] + struct.pack(">Q", 1 << 31) + large[-40:]))
     repo.check(failure=UNSUPPORTED)
@@ -516,6 +518,24 @@ def check_history(repo, env):
     no_tree = commit(missing, root)
     assert repo.run("includes-pin", no_tree.hex(), repo.path, root.hex()) == b"included\n"
     invalid = repo.loose(b"commit", b"tree bad\n\n")
+    def diff(a, b, **kwargs):
+        return repo.run("diff-pins", a.hex(), b.hex(), repo.path, **kwargs)
+
+    assert diff(root, tip) == b"\x00100644 " + absent + b"\x00x\x00"
+    assert diff(no_tree, commit(missing)) == b""
+    with as_link(repo.path):
+        assert not diff(root, tip, failure=IO)
+    for bad, reason in ((missing, MISSING), (no_tree, MISSING), (invalid, BAD),
+                        (commit(tip), BAD)):
+        assert not diff(root, bad, failure=reason)
+        assert not diff(bad, root, failure=reason)
+    for op in ("check-diff-pins", "shallow-diff-pins"):
+        assert not repo.run(op, root.hex(), tip.hex(), repo.path, failure=b"Check")
+    assert not repo.run("diff-pins", root.hex(), tip.hex(), repo.path, "extra",
+                        failure=b"Check")
+    for a, b in ((root, bytes(20)), (bytes(20), tip)):
+        assert not diff(a, b, failure=b"40 lowercase")
+
     for oid, failure in ((no_tree, MISSING), (commit(tree, no_tree), MISSING),
                          (commit(tree, missing, root), MISSING), (invalid, BAD),
                          (commit(tree, tree), BAD)):
@@ -526,6 +546,8 @@ def check_history(repo, env):
         assert not repo.run("includes-pin", oid.hex(), repo.path, root.hex(), failure=BAD)
 
     with as_link(repo.loose_path(root)):
+        assert not diff(root, tip, failure=IO)
+        assert not diff(tip, root, failure=IO)
         assert not repo.run("includes-pin", tip.hex(), repo.path, root.hex(), failure=IO)
         assert not repo.run("added-pin", tip.hex(), repo.path, "dir=", failure=IO)
 
@@ -537,6 +559,8 @@ def check_history(repo, env):
     idx = path.with_suffix(".idx")
     data = idx.read_bytes()
     idx.write_bytes(signed(change(data, 1052, bytes([data[1052] ^ 1]))))
+    assert not diff(root, tip, failure=BAD)
+    assert not diff(tip, root, failure=BAD)
     assert not repo.run("includes-pin", tip.hex(), repo.path, root.hex(), failure=BAD)
     assert not repo.run("added-pin", tip.hex(), repo.path, "dir=", failure=BAD)
 
