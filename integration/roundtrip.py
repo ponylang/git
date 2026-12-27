@@ -2238,7 +2238,7 @@ def line_changes(directory, run, env):
     assert not run("reverse-hunks", status=1, stderr=invalid, timeout=60)
     after.unlink()
     failed = b"Cannot read before or after"
-    for command in ("diff-lines", "diff-hunks", "diff-stat"):
+    for command in ("diff-lines", "diff-hunks", "diff-stat", "diff-check"):
         usage = b"Use " + command.encode()
         for args in ((command, "extra"), ("check-" + command,), ("shallow-" + command,)):
             assert not run(*args, failure=usage)
@@ -2248,6 +2248,54 @@ def line_changes(directory, run, env):
         before.write_bytes(b"")
         assert not run(command, failure=failed)
         before.unlink()
+
+    def check_lines(a, b):
+        before.write_bytes(a)
+        after.write_bytes(b)
+        checked = subprocess.run(
+            ["git", "diff", "--no-index", "--check", "--no-color", "--", "before", "after"],
+            env={**env, "LC_ALL": "C"}, cwd=directory, capture_output=True, timeout=15)
+        assert checked.returncode in (0, 1, 2, 3) and not checked.stderr, checked
+        findings = {}
+        for row in checked.stdout.split(b"\n"):
+            if not row or row.startswith(b"+"):
+                continue
+            path, line, errors = row.split(b":", 2)
+            assert path == b"after", row
+            flags = findings.setdefault(int(line) - 1, set())
+            for message in errors.strip().rstrip(b".").split(b", "):
+                flags.add({b"trailing whitespace": b"trailing",
+                           b"space before tab in indent": b"indent",
+                           b"leftover conflict marker": b"marker",
+                           b"new blank line at EOF": b"blank"}[message])
+        expected = bytearray()
+        for offset, flags in sorted(findings.items()):
+            expected.extend(str(offset).encode())
+            for flag in (b"trailing", b"indent", b"marker", b"blank"):
+                if flag in flags:
+                    expected.extend(b" " + flag)
+            expected.extend(b"\n")
+        actual = run("diff-check", stderr=b"")
+        assert actual == expected, (actual, expected)
+
+    for a, b in ((b"same \n", b"same \n"), (b"gone \n", b""),
+                 (b"", b" \tprivate \n \t\nend\n"),
+                 (b"one\n", b"one\n\n"),
+                 (b"bad \nend\n", b"bad \nx\t\nend\n \tprivate"),
+                 (b"", b"<<<<<<< ours\n||||||| base\n=======\n>>>>>>> theirs\n"),
+                 (b"", b" x \ttext\n<<<<<<<< other\n>>>>>>> label\nend\r\n")):
+        check_lines(a, b)
+    before.write_bytes(b"")
+    after.write_bytes(b"<<<<<<< ours \n \n")
+    assert run("diff-check", stderr=b"") == b"0 trailing marker\n1 trailing blank\n"
+    # Git versions disagree about unlabeled opening and closing markers.
+    after.write_bytes(b"<<<<<<<\n>>>>>>>\n<<<<<<<\tname\n>>>>>>>\tname\n")
+    assert not run("diff-check", stderr=b"")
+    after.write_bytes(b"secret\x00 \n")
+    assert run("diff-check", stderr=b"") == b"0 trailing\n"
+    after.write_bytes(b"\n\n")
+    assert run("diff-check", stderr=b"") == b"0 blank\n"
+    print("Verified line diagnostics against git diff --check")
 
     def coordinates(field):
         start, _, count = field[1:].partition(b",")
@@ -2332,13 +2380,14 @@ def line_changes(directory, run, env):
         compare(b, a)
     compare(b"a\n" * 1024, b"b\n" * 1024)
     before.write_bytes(b"a\n" * 1025)
-    for command in ("diff-lines", "diff-hunks", "diff-stat"):
+    for command in ("diff-lines", "diff-hunks", "diff-stat", "diff-check"):
         assert not run(command, failure=b"Line comparison exceeded a limit")
     with after.open("wb") as out:
         out.truncate(16_777_217)
     assert not run("diff-lines", failure=failed)
     assert not run("diff-hunks", failure=failed)
     assert not run("diff-stat", failure=failed)
+    assert not run("diff-check", failure=failed)
     before.unlink()
     after.unlink()
     patch.unlink()

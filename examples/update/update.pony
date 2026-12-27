@@ -1,4 +1,5 @@
 """
+Use diff-check with DiffLines.check to check whitespace and conflict markers.
 Compare raw file bodies with DiffLines. Render hunks with DiffLines.unified.
 Use diff-stat to count insertions and deletions in before and after.
 Use similarity to score the file bodies in before and after.

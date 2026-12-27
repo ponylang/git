@@ -1,4 +1,5 @@
 """
+Check whitespace and conflict markers with DiffLines.check.
 Compare raw file bodies with DiffLines. Render hunks with DiffLines.unified.
 Count insertions and deletions with DiffLines.stats.
 Score two file bodies for possible moves with BlobSimilarity.
