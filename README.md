@@ -110,6 +110,14 @@ build/release/update indexed HEAD .git README.md
 build/release/update indexed-pin "$COMMIT_ID" .git README.md
 ```
 
+#### Looking up one entry
+
+Call `snapshot.lookup_entry("VERSION")` or `git.OpenRepository.lookup_entry(dir, "HEAD", "VERSION")` to check one literal path. The result is an `Entry` or a `GitError`. The entry gives the basename, mode and ID. The basename can retain the supplied path. The ID can be all zeros or name a missing object. The local reader uses the [local file rules](#reading-one-local-file) for targets, rights and indexed reads.
+
+Supply a nonempty path relative to the repository root. The last component can name a file, directory, link or submodule. The lookup stops at the entry. An absent component gives `MissingPath`. A missing tree on the way gives `MissingObject`. An invalid path or traversal through a file, link or submodule gives `InvalidRequest`. The snapshot reader allows up to 100,000 entries per directory. The local reader shares that limit across the path.
+
+On Unix, run `build/release/update entry HEAD .git path=VERSION` or use `entry-pin` with a full lowercase ID. Reject arguments starting with `-pony` or `--pony` before launch. Check for exit 0 and a six-digit octal mode, one space, the full ID and a newline.
+
 #### Listing one local directory
 
 Call `git.OpenRepository.entries(dir, "HEAD", "docs")` to list the immediate children of `docs`. Omit the path to list the root. The [local file rules](#reading-one-local-file) apply to targets, permissions, path syntax and indexed reads. The limit of 100,000 entries includes the selected listing and all its ancestor listings.

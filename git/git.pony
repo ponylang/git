@@ -7,6 +7,8 @@ Use OpenRepository for a stable local Git directory.
 Use OpenRepository.entries to list one local directory.
 Use Snapshot.leaves or OpenRepository.leaves to list files, links and
 submodules recursively.
+Use Snapshot.lookup_entry or OpenRepository.lookup_entry for the mode
+and ID at one path.
 Build a new index with Snapshot.index_bytes or OpenRepository.index_bytes.
 The local method uses pack indexes and skips the whole-pack checksum.
 Use OpenRepository.index to read the staging index without opening objects.
@@ -37,10 +39,11 @@ Use Snapshot.resolve_ancestor or OpenRepository.resolve_ancestor to
 select a commit by parent number.
 Use OpenRepository.head to read HEAD without resolving symbolic refs.
 Use OpenRepository.info to inspect a local commit and find its parents.
-The OpenRepository methods read_object, peel_object, entries, leaves, file,
-snapshot, at_id, export_directory, resolve_ancestor, path_history, matching_ids,
-info, tag_info, first_parent_log, diff, merge_bases, compare_history,
-commit_range, includes and additions use pack indexes.
+The OpenRepository methods read_object, peel_object, entries, leaves,
+lookup_entry, file, snapshot, at_id, export_directory, resolve_ancestor,
+path_history, matching_ids, info, tag_info, first_parent_log, diff,
+merge_bases, compare_history, commit_range, includes and additions use
+pack indexes.
 They skip the whole-pack checksum.
 Use OpenRepository.tag_info or Snapshot.tag_info to inspect an annotated tag.
 Use Snapshot.info to inspect commits in memory.

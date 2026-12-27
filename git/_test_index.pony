@@ -152,6 +152,8 @@ class \nodoc\ iso _TestIndexedAccess is UnitTest
         h.assert_true(OpenRepository.file(dir, id, "a") is ReadFailed)
         h.assert_true(OpenRepository.peel_object(dir, id) is ReadFailed)
         h.assert_true(OpenRepository.leaves(dir, id) is ReadFailed)
+        let denied = OpenRepository.lookup_entry(dir, id, "a")
+        h.assert_true(denied is ReadFailed)
         h.assert_true(OpenRepository.includes(dir, id, id) is ReadFailed)
         h.assert_true(OpenRepository.diff(dir, id, id) is ReadFailed)
         h.assert_true(OpenRepository.merge_bases(dir, id, id) is ReadFailed)
@@ -356,6 +358,15 @@ class \nodoc\ iso _TestIndexedTree is UnitTest
     let short_listing = _store(dir, _Budget(where count = 3))?
     h.assert_true(short_listing.leaves(id) is InvalidData)
     _closed(h, dir)?
+    // The commit, its delta base and the two trees on the path.
+    let exact_entry = _store(dir, _Budget(where count = 4))?
+    let item = exact_entry.read_entry(id, "a/run") as Entry
+    h.assert_eq[String]("run", item.name)
+    h.assert_eq[String](_Hex(file.id), item.id.hex)
+    _closed(h, dir)?
+    let short_entry = _store(dir, _Budget(where count = 3))?
+    h.assert_true(short_entry.read_entry(id, "a/run") is InvalidData)
+    _closed(h, dir)?
     // The comparison also needs both loose trees.
     let four = _store(dir, _Budget(where count = 4))?
     h.assert_eq[USize](5, (four.additions(id, "") as Array[Addition]).size())
@@ -423,6 +434,7 @@ class \nodoc\ iso _TestIndexedTree is UnitTest
     _IndexFixture.write(packs, last, "bad")?
     h.assert_true(OpenRepository.at_id(dir, hex) is InvalidData)
     h.assert_true(OpenRepository.peel_object(dir, annotation_id) is InvalidData)
+    h.assert_true(OpenRepository.lookup_entry(dir, id, "a") is InvalidData)
     h.assert_true(OpenRepository.matching_ids(dir, hex) is InvalidData)
     h.assert_true(OpenRepository.file(dir, id, "a/run") is InvalidData)
     h.assert_true(OpenRepository.includes(dir, id, old) is InvalidData)

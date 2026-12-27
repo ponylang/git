@@ -346,6 +346,18 @@ primitive _Read
     end
     MissingPath
 
+  fun lookup_entry(
+    objects: (_Objects | _IndexedStore),
+    root: String,
+    path: String,
+    budget: USize)
+    : (Entry | GitError)
+  =>
+    match \exhaustive\ lookup(objects, root, path, budget)
+    | (let item: Entry, _) => Entry._at_path(item, path)
+    | let err: GitError => err
+    end
+
   fun file(
     objects: (_Objects | _IndexedStore),
     root: String,
@@ -435,6 +447,20 @@ class val Snapshot
     : (String | GitError)
   =>
     _Read.directory(_objects, _root, path, budget)
+
+  fun lookup_entry(path: String): (Entry | GitError) =>
+    """
+    Return the basename, mode and ID at a nonempty literal path.
+    Read the containing directories, up to 100,000 entries each.
+    The last component can name a directory, file, link or submodule.
+    The ID can be all zeros or name a missing object.
+    The basename can retain the supplied path.
+
+    An absent component gives MissingPath. A missing tree on the way
+    gives MissingObject. An invalid path or a path through a file,
+    link or submodule gives InvalidRequest.
+    """
+    _Read.lookup_entry(_objects, _root, path, USize.max_value())
 
   fun file(path: String): (String | GitError) =>
     """
