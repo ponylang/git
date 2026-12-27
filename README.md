@@ -359,6 +359,19 @@ The [update example](examples/update/) reads saved messages. Save the initial up
 
 Save only that POST's reply as `status`. Keep the inputs and run `update check-shallow-atomic` with the same three arguments. Exit 0 from the check confirms success. If the reply is missing, unreadable or larger than 8 MiB, the check reports an unknown outcome. Inspect both refs. For a full fetch use `want`, `atomic` and `check-atomic` instead.
 
+#### Checking the tag from a CI event
+
+A tag can move before your job starts. The upload and receive listings can then agree on a replacement. Keep the full tag name and its direct object ID from a trusted event for the same repository. For an annotated tag, a peeled commit ID cannot identify the annotation. If the event only supplies a commit ID, obtain the original tag ID from a trusted record before deleting the tag.
+
+Use the same server conditions and Unix push procedure as above. Reject arguments starting with `-pony` or `--pony` before launch. The Pony runtime can consume them or exit before the program runs. Pass `id=HEX` as the last argument. Use exactly 40 lowercase hexadecimal digits and a nonzero ID.
+
+- To delete an announcement tag, save the upload listing as `upload.refs` and the receive listing as `receive.refs`. Run `update delete-if refs/tags/announce-0.8.1 "id=$ANNOUNCEMENT_ID"`. The example compares the ID with the tag in `upload.refs`. It needs no pack.
+- To publish a version and delete the release trigger, prepare the same files as for `shallow-atomic`. Run `update shallow-atomic-if refs/heads/main refs/tags/0.8.1 refs/tags/release-0.8.1 "id=$TRIGGER_ID"`. The example compares the ID with the trigger in `old.refs`. For a full fetch use `atomic-if`.
+
+Both commands also check the receive listing. A mismatch gives `StaleRef` before the example writes a request. After sending the request, save the reply as `status`. Run the same command with `check-` before the operation name and exactly the same arguments and input files. For a deletion with an unknown outcome, inspect the tag before taking further action. A pending push can still complete.
+
+The original `delete` and `atomic` commands check the saved listings alone. Use the commands ending in `-if` to check the direct tag ID from a CI event. Older versions of `delete` ignore extra arguments.
+
 ### Retrying a push
 
 A lost reply can follow a successful push. Fetch the branch again and check `Snapshot.includes` with the proposed commit ID. For a tag, compare the advertised object ID with the proposed ID. For deletion, check that the tag is absent. This check requires continued access to the same refs. A server can hide an existing tag. Two annotated tags can point to the same commit and still differ.

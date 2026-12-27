@@ -190,8 +190,25 @@ actor Main
         env.out.write(selected.file(args(3)?) as String)
         return
       end
-      if op == "delete" then
-        _send(env, check, remote.delete_tag(name) as git.Update)?
+      if (op == "delete") or (op == "delete-if") then
+        if ((op == "delete") and (args.size() != 3)) or
+          ((op == "delete-if") and shallow)
+        then
+          _fail(env, git.InvalidRequest)
+          return
+        end
+        match \exhaustive\ remote.delete_tag(name)
+        | let deletion: git.Update =>
+          if op == "delete-if" then
+            match \exhaustive\ deletion.old_id
+            | let id: git.ObjectId =>
+              if not _matches_event(env, 3, id) then return end
+            | None => _fail(env, git.InvalidData); return
+            end
+          end
+          _send(env, check, deletion)?
+        | let err: git.GitError => _fail(env, err)
+        end
         return
       end
       let selection =
@@ -234,8 +251,10 @@ actor Main
         let tag_name = args(3)?
         let annotation = snapshot.annotate(tag_name, who, _tag_message(tag_name))
         _send(env, check, annotation as git.Update)?
-      | "atomic" =>
-        if (args.size() != 5) or not name.at("refs/heads/") then
+      | "atomic" | "atomic-if" =>
+        if ((op == "atomic") and (args.size() != 5)) or
+          not name.at("refs/heads/")
+        then
           _fail(env, git.InvalidRequest)
           return
         end
@@ -250,6 +269,9 @@ actor Main
           | let seen: git.TagRef => seen
           | let err: git.GitError => _fail(env, err); return
           end
+        if op == "atomic-if" then
+          if not _matches_event(env, 5, trigger.id) then return end
+        end
         let tag_name = args(3)?
         match \exhaustive\ snapshot.annotate_and_delete_tag(
           tag_name, who, _tag_message(tag_name), trigger)
@@ -308,6 +330,25 @@ actor Main
       env.err.print("Check the operation, ref, path and input files.")
       env.exitcode(1)
     end
+
+  fun _matches_event(env: Env, index: USize, observed: git.ObjectId): Bool =>
+    if env.args.size() != (index + 1) then
+      env.err.print("Supply id=HEX as the last argument.")
+      env.exitcode(1)
+      return false
+    end
+    let expected =
+      try
+        let arg = env.args(index)?
+        if not arg.at("id=") then error end
+        git.ObjectId.from_hex(arg.trim(3))?
+      else
+        _invalid_id(env, "The direct tag ID (id=HEX)")
+        return false
+      end
+    if expected == observed then return true end
+    _fail(env, git.StaleRef)
+    false
 
   fun _tag_message(tag_name: String): String =>
     "Version " + tag_name.trim("refs/tags/".size()) + "\n"
