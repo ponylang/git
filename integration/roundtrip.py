@@ -2899,12 +2899,16 @@ def additions(directory, git, run, repo, env):
 
     git("update-ref", "refs/heads/root", root)
 
-    def check_nearest(source):
+    git("tag", "a=b", main)
+
+    def check_nearest(source=None):
         tags = {}
+        named = [b"HEAD=" + merge, b"refs/heads/root=" + root]
         for row in git("for-each-ref", "--format=%(refname) %(objectname)",
                        "refs/tags/").splitlines():
             name, direct = row.split()
             target = git("rev-parse", "--verify", direct + b"^{}").strip()
+            named.append(name + b"=" + direct)
             tags.setdefault(target, []).append(name)
         for start, ref in ((merge, "HEAD"), (main, "refs/tags/light"),
                            (side, "refs/tags/outer"), (root, "refs/heads/root")):
@@ -2914,8 +2918,13 @@ def additions(directory, git, run, repo, env):
                     expected = oid + b" " + str(distance).encode() + b"\n"
                     expected += b"".join(name + b"\n" for name in sorted(tags[oid]))
                     break
-            assert run("nearest-tags-pin", start, source) == expected
-            assert run("nearest-tags", ref, source) == expected
+            if source is None:
+                assert pack_tags(ref, *named) == expected
+            else:
+                assert run("nearest-tags-pin", start, source) == expected
+                assert run("nearest-tags", ref, source) == expected
+        if source is None:
+            return
         assert not run("nearest-tags-pin", annotation, source, failure=b"Unsupported")
         assert not run("nearest-tags-pin", "0" * 40, source, failure=b"40 lowercase")
         assert not run("nearest-tags", "absent", source, failure=b"ref is missing")
@@ -2924,6 +2933,40 @@ def additions(directory, git, run, repo, env):
     history = directory / "commits"
     history.mkdir()
     objects = history / "objects.pack"
+
+    def pack_tags(*args, **kwargs):
+        return run("pack-nearest-tags", *args, cwd=history, **kwargs)
+
+    head = b"HEAD=" + merge
+    for op in ("pack-nearest-tags", "check-pack-nearest-tags", "shallow-pack-nearest-tags"):
+        args = [] if op == "pack-nearest-tags" else [head]
+        assert not run(op, "HEAD", *args, cwd=history, failure=b"Check the operation")
+    assert not pack_tags("HEAD", head, failure=b"Cannot read objects.pack")
+    objects.write_bytes(b"bad")
+    assert not pack_tags("HEAD", head, failure=b"malformed")
+    objects.write_bytes(git("pack-objects", "--stdout", data=merge + b"\n"))
+    assert not pack_tags("HEAD", head, stderr=b"")
+    exact = b"refs/tags/hit=" + merge
+    assert pack_tags("HEAD", head, exact, b"refs/heads/missing=" + side) == (
+        merge + b" 0\nrefs/tags/hit\n")
+    assert not pack_tags("HEAD", head, exact, b"refs/tags/missing=" + side, status=1,
+                         stderr=b"A required Git object is missing.\n")
+    assert not pack_tags("HEAD", exact, status=1,
+                         stderr=b"The ref is missing from the available refs.\n")
+    for arg in (head, b"HEAD=" + main, b"no-separator", b"refs/tags/v=",
+                b"refs/tags/v=" + (b"A" * 40), b"refs/tags/v=" + (b"0" * 40)):
+        assert not pack_tags("HEAD", head, arg, status=1,
+                             stderr=b"Supply each ref once as NAME=ID.\n")
+    for key in (b"", b"refs/private..name"):
+        assert not pack_tags("HEAD", head, key + b"=" + side, status=1,
+                             stderr=b"The name, ID, count, limit, suffix, metadata "
+                                    b"or file edit is invalid.\n")
+    selected = (merge, main, side, root, annotation, outer, tree_tag,
+                git("rev-parse", side + b"^{tree}").strip())
+    objects.write_bytes(git("pack-objects", "--stdout", data=b"\n".join(selected) + b"\n"))
+    check_nearest()
+    print("Verified first-parent tags from a pack with supplied refs")
+    objects.unlink()
 
     def page(*args, **kwargs):
         return run("pack-log", *args, cwd=history, **kwargs)

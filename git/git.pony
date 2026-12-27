@@ -2,6 +2,7 @@
 Compare raw file bodies with DiffLines. Render hunks with DiffLines.unified.
 Compute an ID from raw bytes with ObjectId.from_body.
 Assemble a repository with OpenRepository.from_objects.
+Use Repository.with_refs to replace the names in a new view of the store.
 Build a tree from immediate entries with WriteTree.
 Build all directories from a list of leaves with WriteTree.from_paths.
 Build a commit from a tree and ordered parents with CommitTree.
@@ -106,7 +107,8 @@ Use Snapshot.tar_bytes to archive the raw tree, including files that
 export-ignore would hide.
 Use Snapshot.file to read one file or Snapshot.export_to to write a new
 directory on Linux. Use Snapshot.export_directory to write just one
-directory's contents. A snapshot from a branch also supports Snapshot.edit.
+directory's contents. Use Snapshot.edit when the branch points
+directly to a commit.
 Use Snapshot.fast_forward to advance a branch to the snapshot's commit.
 Use Remote.delete_branch to propose deletion at a known branch tip.
 Use Snapshot.create_branch to branch from a commit. To include edits,

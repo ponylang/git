@@ -622,7 +622,8 @@ class val Repository
   """
   Refs and objects from a local directory, a fetch, a bundle, a pack or
   an explicit selection. A repository from ReadPack.repository or
-  OpenRepository.from_objects has no refs.
+  OpenRepository.from_objects starts without refs. Use with_refs to
+  supply a set of names and direct IDs.
   A symbolic ref has the ID of its target. The local reader omits symbolic
   refs with missing targets, such as an unborn HEAD. It rejects cycles and
   chains longer than 16 links.
@@ -633,6 +634,40 @@ class val Repository
   new val _create(names: Map[String, ObjectId] val, objects: _Objects) =>
     refs = names
     _objects = objects
+
+  fun with_refs(names: Map[String, ObjectId] box)
+    : (Repository | InvalidRequest)
+  =>
+    """
+    Return a repository with the same objects and only the supplied
+    refs. An empty map clears all names in the result. This call copies
+    the keys and map. It leaves the original repository unchanged.
+
+    Supply up to 100,000 full names under refs/, each at most 1,024
+    bytes, plus an optional HEAD. Use direct, nonzero IDs. Invalid
+    names, zero IDs and excess entries give InvalidRequest. This call
+    does not read or peel objects. A lookup can give MissingObject
+    later.
+
+    Names do not restrict access to objects. Verify branch and tag
+    observations independently before you use them for updates.
+    Matching refs cannot establish that a bundle is complete.
+    """
+    let count = names.size()
+    let limit = _Names.limit()
+    if (count > (limit + 1)) or ((count > limit) and not names.contains("HEAD"))
+    then
+      return InvalidRequest
+    end
+    let copied = recover iso Map[String, ObjectId](count) end
+    for (name, id) in names.pairs() do
+      if (name != "HEAD") and not _Names.valid(name) then
+        return InvalidRequest
+      end
+      if id.hex == _Names.zero() then return InvalidRequest end
+      copied(name.clone()) = id
+    end
+    Repository._create(consume copied, _objects)
 
   fun info(target: (String | ObjectId)): (CommitInfo | GitError) =>
     """

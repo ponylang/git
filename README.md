@@ -344,6 +344,33 @@ On Unix, save each loose object in a stable regular file named with its full low
 
 Use this example for small selections. It decodes all files in one actor message, so temporary storage can accumulate. The example accepts up to 1,024 objects including the tip and 64 MiB of compressed input in total. The [loose object limits](#converting-loose-objects) apply to each file. The example checks the total body size after each decode. It can inflate another 128 MiB before rejecting a selection over the limit.
 
+#### Supplying names for stored objects
+
+Use `repo.with_refs(names)` to pair a saved pack or object selection with a set of direct IDs. For example, if you saved the names from an advertisement along with the objects, you can [find the nearest tags](#finding-the-nearest-tags) offline.
+
+```pony
+match repo.with_refs(names)
+| let named: git.Repository => named.nearest_first_parent_tags("HEAD")
+| git.InvalidRequest => git.InvalidRequest
+end
+```
+
+Supply a mutable or immutable `Map[String, git.ObjectId]` from `collections`. The result has only the supplied names. An empty map clears them all. The original repository keeps its refs. The call copies the map and keys and shares the objects. You can reuse the result after changing the input map.
+
+Use up to 100,000 full ref names of at most 1,024 bytes each, plus an optional `HEAD`. The keys alone can take 102,400,004 bytes before allocation overhead. Invalid names, zero IDs or too many entries give `InvalidRequest`. Reject duplicates before inserting them into your map. The names are independent. For example, `refs/x` and `refs/x/y` can coexist in memory. There is no symbolic resolution.
+
+Use the tag object ID for an annotated tag. Any object kind is valid. The call does not look up objects or check their contents. A later query can return `MissingRef` for an omitted name or `MissingObject` for an absent object.
+
+**Verify the names and direct IDs independently before any update.** A supplied branch can enable `Snapshot.edit`. A supplied tag can produce a `TagRef` for replacement or deletion. Neither proves what a server advertised. Matching names and IDs can give `RefsUnchanged` from `refresh_bundle` even when objects are missing. Use a verified complete bundle for refresh. Removing names leaves every stored object accessible by ID.
+
+For the [update example](examples/update/), put `objects.pack` in a private directory on Unix. Include the annotation and its target. Supply the commit ID as `TIP` and the direct tag object ID as `TAG`. Reject arguments starting with `-pony` or `--pony` before launch.
+
+```sh
+"$UPDATE" pack-nearest-tags HEAD "HEAD=$TIP" "refs/tags/v1=$TAG"
+```
+
+Pass the starting name and one or more `NAME=ID` assignments. The final equals sign separates the name from its full lowercase ID. The operating system can limit the argument list. Use the [nearest tag output rules](#finding-the-nearest-tags).
+
 #### Reading several objects from a saved pack
 
 Use `git.ReadPack.repository(pack)` to decode a self-contained pack once. The result is a `Repository` with no refs or `InvalidData`. Empty packs and packs without commits are valid. The [pack limits](#limits) apply. Only share the repository with callers who can read every object in the pack.
@@ -363,7 +390,7 @@ Use a `Repository` to read history even when the store contains no trees. Grant 
 - `repo.resolve_ancestor(target, "^2")` follows tags at the start and selects the second parent. It uses the same [suffix rules](#selecting-an-ancestor) as a snapshot.
 - `repo.first_parent_log(target, 10)` returns [one page of history](#following-the-first-parent). To resume, use the first parent ID of the last record. Stop at a record with no parents.
 
-A named tag can start a log. A saved pack has no refs. If you saved the tag ID, call `repo.info(tag_id)` and pass the resulting `CommitInfo.id` to `repo.first_parent_log`. A tag ID passed directly to the log gives `Unsupported`. This rule keeps the log from following a tag in place of a parent commit.
+A named tag can start a log. A saved pack has no refs unless you [supply names](#supplying-names-for-stored-objects). If you saved the tag ID, call `repo.info(tag_id)` and pass the resulting `CommitInfo.id` to `repo.first_parent_log`. A tag ID passed directly to the log gives `Unsupported`. This rule keeps the log from following a tag in place of a parent commit.
 
 When `info`, `resolve_ancestor` and `first_parent_log` follow tags, they use only the `object` header of each tag. They can follow up to 32 tags. A history read can succeed when `tag_info` rejects the same tag. To check the tag headers and declared target types, call [`repo.peel_object(tag_id)`](#following-annotated-tags) and check for `CommitKind`.
 
