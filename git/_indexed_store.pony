@@ -127,6 +127,17 @@ class _IndexedStore
       _close()
     end
 
+  fun ref resolve_ancestor(id: ObjectId, steps: Array[USize] val)
+    : (ObjectId | None | GitError)
+  =>
+    let result =
+      match \exhaustive\ _prepare(_Index.limit())
+      | None => _Ancestor(this, id, true, steps)
+      | let err: GitError => err
+      end
+    _close()
+    result
+
   fun ref first_parent_log(id: ObjectId, peel: Bool, limit: USize)
     : (Array[CommitInfo] val | GitError)
   =>

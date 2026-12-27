@@ -403,6 +403,34 @@ class val Snapshot
     """
     recover val _Additions(_objects, commit, _root)(directory) end
 
+  fun resolve_ancestor(suffix: String, id: (ObjectId | None) = None)
+    : (ObjectId | None | GitError)
+  =>
+    """
+    Follow a nonempty chain of ^N and ~N steps from the snapshot commit
+    or a supplied commit ID. Use ^N for parent N in commit order, starting
+    at 1. Use ~N for N first-parent steps. Omit N for 1. Zero leaves the
+    commit unchanged. Accept decimal digits including leading zeros.
+
+    Return None for a parent number beyond the parent list. A selected
+    parent with no object gives MissingObject. Check each commit as in
+    info, including the final commit. An explicit tag ID gives Unsupported.
+
+    Allow 4,096 suffix bytes, numbers up to 100,000 and 1,000 parent
+    steps in total. Invalid suffixes give InvalidRequest. More than
+    500,000 parent IDs across visited commits gives InvalidData.
+    """
+    match \exhaustive\ _Ancestor.parse(suffix)
+    | let steps: Array[USize] val =>
+      let start =
+        match id
+        | let pin: ObjectId => pin
+        else commit
+        end
+      _Ancestor(_objects, start, false, steps)
+    | InvalidRequest => InvalidRequest
+    end
+
   fun first_parent_log(limit: USize, id: (ObjectId | None) = None)
     : (Array[CommitInfo] val | GitError)
   =>

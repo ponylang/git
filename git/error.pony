@@ -29,13 +29,13 @@ primitive InvalidData
 
 primitive InvalidRequest
   """
-  The name, object ID, ID count, limit, metadata or file edit is invalid.
+  The name, ID, count, limit, suffix, metadata or file edit is invalid.
   """
   fun string(): String =>
     """
     A diagnostic without server data.
     """
-    "The name, object ID, ID count, limit, metadata or file edit is invalid."
+    "The name, ID, count, limit, suffix, metadata or file edit is invalid."
 
 primitive MissingObject
   """

@@ -137,6 +137,7 @@ def check_index(repo, env):
     idx.unlink()
     repo.check(failure=BAD)
     assert not repo.run("first-parent", "HEAD", repo.path, "1", failure=BAD)
+    assert not repo.run("ancestor", "HEAD", repo.path, "suffix=^0", failure=BAD)
 
     ids = index[1032:1072]
     offsets = 1080
@@ -589,6 +590,7 @@ def check_history(repo, env):
     head.write_text(malformed.hex() + "\n")
     assert repo.run("first-parent", "HEAD", repo.path, "1") == malformed.hex().encode() + b"\n"
     assert not repo.run("first-parent", "HEAD", repo.path, "2", failure=UNSUPPORTED)
+    assert not repo.run("ancestor", "HEAD", repo.path, "suffix=^", failure=UNSUPPORTED)
     head.write_bytes(b"bad\n")
     invalid = repo.loose(b"commit", b"tree bad\n\n")
     def diff(a, b, **kwargs):

@@ -20,9 +20,11 @@ Use DiffTrees to compare two snapshots. Use OpenRepository.diff to
 compare two local IDs.
 Use Repository.read_object to read objects without opening a snapshot.
 Use Snapshot.read_object or OpenRepository.read_object to read raw objects.
+Use Snapshot.resolve_ancestor or OpenRepository.resolve_ancestor to
+select a commit by parent number.
 Use OpenRepository.info to inspect a local commit and find its parents.
 The OpenRepository methods read_object, entries, file, snapshot, at_id,
-export_directory,
+export_directory, resolve_ancestor,
 info, tag_info, first_parent_log, diff, merge_bases, compare_history,
 commit_range, includes and additions use pack indexes.
 They skip the whole-pack checksum.

@@ -1671,6 +1671,18 @@ def additions(directory, git, run, repo, env):
         assert run("local-info", "refs/tags/event", source) == expected_info(side)
         assert run("local-info-pin", annotation, source) == expected_info(side)
 
+        for start, suffix in (
+                (merge, b"^"), (merge, b"^02"), (merge, b"^2~1"),
+                (merge, b"~~"), (merge, b"^0^~"), (outer, b"^0"),
+                (annotation, b"~0"), (annotation, b"^"), (root, b"~0")):
+            expected = git("rev-parse", "--verify", start + suffix)
+            assert run("ancestor-pin", start, source, b"suffix=" + suffix) == expected
+        assert run("ancestor", "HEAD", source, "suffix=^2") == side + b"\n"
+        assert run("ancestor", "refs/tags/event", source, "suffix=~") == root + b"\n"
+        assert run("ancestor-pin", root, source, "suffix=^") == b"\n"
+        assert run("ancestor", "HEAD", source, "suffix=^3") == b"\n"
+        assert not run("ancestor-pin", tree_tag, source, "suffix=^0", failure=b"Unsupported")
+
         for start, count in ((merge, "1"), (merge, "2"), (merge, "1000"),
                              (main, "3"), (root, "1")):
             expected = git("rev-list", "--first-parent", "--max-count=" + count, start)
@@ -1707,6 +1719,16 @@ def additions(directory, git, run, repo, env):
     assert not run("first-parent-pin", "0" * 40, repo, "1", failure=b"40 lowercase")
     assert not run("shallow-first-parent", "HEAD", repo, "1", failure=b"Check")
     print("Verified first-parent pages against git rev-list")
+    for suffix in ("", "^-1", "~1001", "^2x", "^@"):
+        assert not run("ancestor", absent, repo, "suffix=" + suffix, failure=b"Use a suffix")
+    assert not run("ancestor", absent, repo, "suffix=^", failure=b"ref is missing")
+    assert not run("ancestor-pin", "1" * 40, repo, "suffix=^", failure=b"object is missing")
+    assert not run("ancestor-pin", "HEAD", repo, "suffix=^", failure=b"40 lowercase")
+    for command in ("check-ancestor", "shallow-ancestor"):
+        assert not run(command, "HEAD", repo, "suffix=^", failure=b"Check")
+    assert not run("ancestor", "HEAD", repo, "^", failure=b"Check")
+    assert not run("ancestor", "HEAD", repo, "suffix=^", "extra", failure=b"Check")
+    print("Verified ancestor selection against git rev-parse")
     assert not run("local-tag", "HEAD", repo, "extra", failure=b"Check")
     assert not run("local-tag-pin", "0" * 40, repo, failure=b"40 lowercase")
     print("Verified tag metadata against git cat-file")

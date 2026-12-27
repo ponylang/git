@@ -92,6 +92,7 @@ actor Main
         (op == "local-info") or (op == "local-info-pin")
       let history = (op == "first-parent") or (op == "first-parent-pin")
       if inspecting or exporting or history or
+        (op == "ancestor") or (op == "ancestor-pin") or
         (op == "indexed") or (op == "indexed-pin") or
         (op == "file") or (op == "file-pin") or
         (op == "entries") or (op == "entries-pin") or
@@ -105,7 +106,7 @@ actor Main
         let tip: (String | git.ObjectId) =
           match op
           | "local-tag-pin" | "local-times-pin" | "local-info-pin" | "file-pin"
-          | "added-pin" | "includes-pin" | "first-parent-pin"
+          | "added-pin" | "includes-pin" | "first-parent-pin" | "ancestor-pin"
           | "entries-pin" | "object-pin" | "indexed-export-dir-pin" =>
             try git.ObjectId.from_hex(name)?
             else
@@ -117,6 +118,20 @@ actor Main
         if op == "object-pin" then
           let obj = git.OpenRepository.read_object(dir, tip as git.ObjectId)
           _object_body(env, obj)
+          return
+        end
+        if (op == "ancestor") or (op == "ancestor-pin") then
+          let arg = args(4)?
+          if not arg.at("suffix=") then error end
+          let result = git.OpenRepository.resolve_ancestor(dir, tip, arg.trim(7))
+          match \exhaustive\ result
+          | let id: git.ObjectId => env.out.print(id.hex)
+          | None => env.out.print("")
+          | git.InvalidRequest =>
+            env.err.print("Use a suffix such as ^2~1 with up to 1000 steps.")
+            env.exitcode(1)
+          | let err: git.GitError => _fail(env, err)
+          end
           return
         end
         if reading_tag then
