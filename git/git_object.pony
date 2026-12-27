@@ -17,14 +17,51 @@ class val GitObject
   new val _create(object_id: ObjectId, item: _Object) ? =>
     id = object_id
     body = item.body
-    kind =
-      match item.kind
-      | 1 => CommitKind
-      | 2 => TreeKind
-      | 3 => BlobKind
-      | 4 => TagKind
-      else error
+    kind = _ObjectKind(item.kind)?
+
+  new val from_body(kind': ObjectKind, body': String) ? =>
+    """
+    Supply the raw body without a header. The constructor computes
+    the Git object ID. Fail if the header and body together exceed
+    USize.max_value(). Use parse to inspect the body separately.
+    """
+    id = ObjectId.from_body(kind', body')?
+    kind = kind'
+    body = body'
+
+  new val from_loose(bytes: String) ? =>
+    """
+    Decode one zlib stream and check the Git header and body size.
+    Reject trailing bytes. Accept up to 64 MiB of input, 200,000
+    DEFLATE blocks and 128 MiB after inflation, including the header.
+    Compare id with the expected ID before using the object.
+    """
+    let item = _Loose(bytes, _Budget)?
+    id = ObjectId._create(item.id)
+    kind = _ObjectKind(item.kind)?
+    body = item.body
+
+  fun loose_bytes(): (String | InvalidData) =>
+    """
+    Encode the object for storage as a loose object. The compressed
+    bytes can differ from another encoding of the same object.
+    Return InvalidData if the header and body exceed 128 MiB together
+    or the compressed output exceeds 64 MiB.
+    """
+    _loose_bytes(_ByteLimits.decoded(), _ByteLimits.encoded())
+
+  fun _loose_bytes(decoded: USize, encoded: USize): (String | InvalidData) =>
+    try
+      let header = _ObjectHeader(_KindCode(kind), body.size())?
+      if body.size() > (decoded -? header.size()) then error end
+      recover val
+        let out = String
+        _Deflate.append(out, header + body, encoded)?
+        out
       end
+    else
+      InvalidData
+    end
 
   fun parse()
     : (CommitInfo | TagInfo | Array[Entry] val | String | InvalidData)
@@ -49,4 +86,23 @@ class val GitObject
       end
     else
       InvalidData
+    end
+
+primitive _KindCode
+  fun apply(kind: ObjectKind): U8 =>
+    match \exhaustive\ kind
+    | CommitKind => 1
+    | TreeKind => 2
+    | BlobKind => 3
+    | TagKind => 4
+    end
+
+primitive _ObjectKind
+  fun apply(code: U8): ObjectKind ? =>
+    match code
+    | 1 => CommitKind
+    | 2 => TreeKind
+    | 3 => BlobKind
+    | 4 => TagKind
+    else error
     end

@@ -109,3 +109,73 @@ class \nodoc\ iso _TestParseObject is UnitTest
 
   fun _read(repo: Repository, obj: _Object): GitObject ? =>
     repo.read_object(ObjectId._create(obj.id)) as GitObject
+
+class \nodoc\ iso _TestLooseObject is UnitTest
+  fun name(): String => "git/loose-object"
+
+  fun apply(h: TestHelper) ? =>
+    let data = String.from_array([0; 255; 1])
+    for kind in
+      [as ObjectKind: BlobKind; CommitKind; TreeKind; TagKind].values()
+    do
+      let item = GitObject.from_body(kind, data)?
+      let encoded = item.loose_bytes() as String
+      let found = GitObject.from_loose(encoded)?
+      h.assert_true(found.id == ObjectId.from_body(kind, data)?)
+      h.assert_true(found.id == item.id)
+      h.assert_true(found.kind is kind)
+      h.assert_eq[String](data, found.body)
+      if kind is BlobKind then
+        h.assert_eq[String](data, found.parse() as String)
+      else
+        h.assert_true(found.parse() is InvalidData)
+      end
+    end
+    let raw = "blob 0\x00"
+    let valid = _Zlib.store(raw)
+    let empty = GitObject.from_loose(valid)?
+    h.assert_true(empty.kind is BlobKind)
+    h.assert_eq[String]("", empty.body)
+    let n = (empty.loose_bytes() as String).size()
+    let size = raw.size()
+    let exact = empty._loose_bytes(size, n) as String
+    let decoded = GitObject.from_loose(exact)?
+    h.assert_true(decoded.id == empty.id)
+    h.assert_true(decoded.kind is BlobKind)
+    h.assert_eq[String]("", decoded.body)
+    h.assert_true(empty._loose_bytes(size - 1, 100) is InvalidData)
+    h.assert_true(empty._loose_bytes(size, n - 1) is InvalidData)
+    let one = GitObject.from_body(BlobKind, "x")?
+    h.assert_true(one._loose_bytes(size, 100) is InvalidData)
+    let truncated = valid.trim(0, valid.size() - 1)
+    for bad in
+      [ ""; valid + valid; truncated; truncated + "!"
+        _Zlib.store("blob 00\x00"); _Zlib.store("blob 1\x00")
+        _Zlib.store("blob 0"); _Zlib.store("file 0\x00")].values()
+    do
+      try
+        GitObject.from_loose(bad)?
+        h.fail("Accepted a malformed loose object")
+      end
+    end
+    // Insert empty nonfinal stored blocks after the zlib header.
+    // The original block still carries the body and ends the stream.
+    let block = String.from_array([0; 0; 0; 255; 255])
+    let prefix: String =
+      recover val
+        let out = String(1_000_002)
+        out.append(valid, 0, 2)
+        var i: USize = 0
+        while i < 199_999 do
+          out.append(block)
+          i = i + 1
+        end
+        out
+      end
+    let final_block = valid.trim(2)
+    let at_limit = GitObject.from_loose(prefix + final_block)?
+    h.assert_true(empty.id == at_limit.id)
+    try
+      GitObject.from_loose(prefix + block + final_block)?
+      h.fail("Accepted 200,001 DEFLATE blocks")
+    end

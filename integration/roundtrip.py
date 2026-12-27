@@ -187,10 +187,11 @@ def exercise(directory, program):
             ["git", *args], cwd=repo, input=data, env=env, timeout=15
         )
 
-    def run(*args, failure=None, cwd=directory, status=0, diagnostic=None, stderr=None):
+    def run(*args, failure=None, cwd=directory, status=0, diagnostic=None,
+            stderr=None, timeout=15):
         result = subprocess.run(
             [program, *args, "--ponymaxthreads=1"], cwd=cwd, env=env,
-            capture_output=True, timeout=15
+            capture_output=True, timeout=timeout
         )
         if failure is None:
             assert result.returncode == status, (args, result.stderr)
@@ -923,6 +924,7 @@ def exercise(directory, program):
     assert not run("remote-head", "extra", failure=b"Check")
     object_ids = entries(git, run, repo)
     hash_object(directory, git, run, object_ids)
+    loose_objects(directory, git, run, object_ids)
 
     git("update-ref", "refs/heads/alias", "HEAD")
     target = git("symbolic-ref", "HEAD")
@@ -1201,6 +1203,47 @@ def entries(git, run, repo):
     assert not run("peel-pin", bad, repo, failure=b"malformed")
     print("Verified parsed and peeled objects and immediate and recursive listings against Git")
     return (("blob", blob), ("tree", tree), ("commit", tip), ("tag", tag))
+
+
+def loose_objects(directory, git, run, object_ids):
+    source = directory / "loose-from-git"
+    dest = directory / "loose-from-pony"
+    for store in (source, dest):
+        git("init", "--bare", "-q", "--object-format=sha1", store)
+    encode, decode = "encode-loose", "decode-loose"
+    body = directory / "object.body"
+    data = directory / "object.zlib"
+    assert not run(decode, failure=b"Cannot decode object.zlib")
+    for kind, oid in object_ids:
+        content = git("cat-file", kind, oid)
+        name = oid.decode()
+        path = Path("objects") / name[:2] / name[2:]
+        saved = git("--git-dir", source, "hash-object", "-w", "-t", kind,
+                    "--stdin", data=content)
+        assert saved == oid + b"\n"
+        data.write_bytes((source / path).read_bytes())
+        assert run(decode) == kind.encode() + b" %d\n" % len(content) + content
+        body.write_bytes(content)
+        encoded = run(encode, kind)
+        stream = zlib.decompressobj()
+        expected = kind.encode() + b" %d\0" % len(content) + content
+        assert stream.decompress(encoded) == expected
+        assert stream.eof and not stream.unused_data
+        (dest / path).parent.mkdir(exist_ok=True)
+        (dest / path).write_bytes(encoded)
+        assert git("--git-dir", dest, "cat-file", kind, oid) == content
+    for prefix in ("check-", "shallow-"):
+        assert not run(prefix + encode, "blob", failure=b"Run encode-loose")
+        assert not run(prefix + decode, failure=b"Run decode-loose")
+    for args in ((), ("Blob",), ("blob", "extra")):
+        assert not run(encode, *args, failure=b"Run encode-loose")
+    assert not run(decode, "extra", failure=b"Run decode-loose")
+    data.write_bytes(encoded + b"!")
+    assert not run(decode, failure=b"Cannot decode object.zlib")
+    # A body at the input limit can exceed the output limit after compression.
+    body.write_bytes(hashlib.shake_128(b"loose").digest(67_108_864))
+    assert not run(encode, "blob", failure=b"compressed object exceeds 64 MiB", timeout=90)
+    print("Verified loose objects against Git and zlib")
 
 
 def hash_object(directory, git, run, object_ids):

@@ -14,6 +14,13 @@ class val _Object
     kind = k
     body = data
     depth = level
+    id = _Sha1(data, _ObjectHeader(k, data.size())?)?
+
+  fun matches(that: _Object): Bool =>
+    (kind == that.kind) and (body == that.body)
+
+primitive _ObjectHeader
+  fun apply(k: U8, size: USize): String ? =>
     let name =
       match k
       | 1 => "commit"
@@ -22,10 +29,7 @@ class val _Object
       | 4 => "tag"
       else error
       end
-    id = _Sha1(data, name + " " + data.size().string() + "\x00")?
-
-  fun matches(that: _Object): Bool =>
-    (kind == that.kind) and (body == that.body)
+    name + " " + size.string() + "\x00"
 
 class _Cursor
   let data: String
@@ -128,6 +132,11 @@ class val _Pending
     base = key
     code = data
 
+primitive _ByteLimits
+  fun decoded(): USize => 134_217_728
+
+  fun encoded(): USize => 67_108_864
+
 class _Budget
   embed streams: _Inflate
   var encoded: USize
@@ -135,8 +144,8 @@ class _Budget
   var objects: USize
 
   new create(
-    bytes: USize = 134_217_728,
-    compressed: USize = 67_108_864,
+    bytes: USize = _ByteLimits.decoded(),
+    compressed: USize = _ByteLimits.encoded(),
     count: USize = 100_000,
     blocks: USize = 200_000)
   =>

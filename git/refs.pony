@@ -23,14 +23,7 @@ class val ObjectId is Equatable[ObjectId]
     The ID does not establish that the object is well formed or that
     any repository contains it.
     """
-    let code: U8 =
-      match \exhaustive\ kind
-      | CommitKind => 1
-      | TreeKind => 2
-      | BlobKind => 3
-      | TagKind => 4
-      end
-    hex = _Hex(_Object(code, body)?.id)
+    hex = _Hex(_Object(_KindCode(kind), body)?.id)
 
   new val from_hex(text: String) ? =>
     """
