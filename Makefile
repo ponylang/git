@@ -33,6 +33,11 @@ docs:
 	cp -R git build/doc-source/
 	echo 'use "./https"' > build/doc-source/git/_modules.pony
 	pony-doc --output build build/doc-source/git
+	# Publication requires the git- prefix and a place in the module navigation.
+	cp guides/git-guide-*.md build/git-docs/docs/
+	grep -q 'git--index.md' build/git-docs/mkdocs.yml
+	sed '/git--index.md/r guides/nav.yml' build/git-docs/mkdocs.yml > build/nav.yml
+	mv build/nav.yml build/git-docs/mkdocs.yml
 
 lint:
 	pony-lint .
