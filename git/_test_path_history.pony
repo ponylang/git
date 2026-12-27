@@ -38,6 +38,38 @@ class \nodoc\ iso _TestPathHistory is UnitTest
       h.assert_true(view.path_history(path, 1) is InvalidRequest)
     end
 
+    let refname = "refs/tags/event"
+    let names =
+      recover val Map[String, ObjectId] .> update(refname, view.tip) end
+    let named = Repository._create(names, view._store())
+    let tagged = named.path_history(refname, "a/a", 1_000) as PathHistory
+    h.assert_eq[USize](1, tagged.changes.size())
+    h.assert_true(next == tagged.changes(0)?)
+    h.assert_true(tagged.next_commit is None)
+    let repo = ReadPack.repository(_WritePack(objects)?) as Repository
+    h.assert_true(repo.path_history(refname, "a", 1) is MissingRef)
+    h.assert_true(repo.path_history(view.tip, "a", 1) is Unsupported)
+    h.assert_true(repo.path_history(refname, "a", 0) is InvalidRequest)
+    h.assert_true(repo.path_history(refname, "a", 1_001) is InvalidRequest)
+    h.assert_true(repo.path_history(refname, "../a", 1) is InvalidRequest)
+    let start_page = repo.path_history(view.commit, "a", 1) as PathHistory
+    h.assert_eq[USize](0, start_page.changes.size())
+    let cursor = start_page.next_commit as ObjectId
+    h.assert_true(next == cursor)
+    let last_page = repo.path_history(cursor, "a", 3) as PathHistory
+    h.assert_true(last_page.next_commit is None)
+    h.assert_eq[USize](3, last_page.changes.size())
+    for (i, expected) in rest.changes.pairs() do
+      h.assert_true(expected == last_page.changes(i)?)
+    end
+    let sparse = ReadPack.repository(_WritePack([tree; tip; merge])?)
+      as Repository
+    let edge = sparse.path_history(view.commit, "a", 1) as PathHistory
+    h.assert_eq[USize](0, edge.changes.size())
+    h.assert_true((edge.next_commit as ObjectId) == next)
+    h.assert_true(sparse.path_history(view.commit, "a/a", 1) is MissingObject)
+    h.assert_true(sparse.path_history(view.commit, "a", 2) is MissingObject)
+
     let shallow = _Fixture.snapshot(tip, recover val [tree; tip] end)?
     h.assert_true(shallow.path_history("a", 1) is MissingObject)
     let partial = _Fixture.snapshot(tip, recover val [tree; tip; merge] end)?

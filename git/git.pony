@@ -70,8 +70,8 @@ Use Snapshot.info to inspect commits in memory.
 Read dates with CommitInfo.author_time and CommitInfo.committer_time.
 Follow the first parent with Snapshot.first_parent_log
 or OpenRepository.first_parent_log.
-Find changes to a literal path with Snapshot.path_history or
-OpenRepository.path_history.
+Find changes to a literal path with Repository.path_history,
+Snapshot.path_history or OpenRepository.path_history.
 Use ReadPack for a single self-contained pack and a pinned object ID.
 
 For a remote repository, start with Discover.upload. Select a ref with

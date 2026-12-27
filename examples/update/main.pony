@@ -64,8 +64,9 @@ actor Main
         _make_tree(env)
         return
       end
-      if op == "pack-log" then
-        if (args.size() != 4) or (args(1)? != op) then error end
+      if (op == "pack-log") or (op == "pack-path-history") then
+        let count: USize = if op == "pack-log" then 4 else 5 end
+        if (args.size() != count) or (args(1)? != op) then error end
         let id =
           try git.ObjectId.from_hex(args(2)?)?
           else
@@ -80,7 +81,11 @@ actor Main
         end
         match \exhaustive\ _pack_repository(env)
         | let repo: git.Repository =>
-          _print_log(env, repo.first_parent_log(id, limit))
+          if op == "pack-log" then
+            _print_log(env, repo.first_parent_log(id, limit))
+          else
+            _print_path_history(env, repo.path_history(id, args(4)?, limit))
+          end
         | let err: git.GitError => _fail(env, err)
         | None => None
         end
@@ -368,22 +373,7 @@ actor Main
           if filtered then
             let result =
               git.OpenRepository.path_history(dir, tip, args(5)?, limit)
-            match \exhaustive\ result
-            | let changes: git.PathHistory =>
-              let output = recover iso String end
-              for id in changes.changes.values() do
-                output .> append(id.hex) .> push(10)
-              end
-              match changes.next_commit
-              | let next: git.ObjectId =>
-                output .> append("next=") .> append(next.hex) .> push(10)
-              end
-              env.out.write(consume output)
-            | git.InvalidRequest =>
-              env.err.print("Use a valid repository-relative path.")
-              env.exitcode(1)
-            | let err: git.GitError => _fail(env, err)
-            end
+            _print_path_history(env, result)
             return
           end
           _print_log(env, git.OpenRepository.first_parent_log(dir, tip, limit))
@@ -1085,6 +1075,24 @@ actor Main
   fun _history_ids(env: Env, value: (Array[git.ObjectId] val | git.GitError)) =>
     match \exhaustive\ value
     | let ids: Array[git.ObjectId] val => _print_ids(env, ids)
+    | let err: git.GitError => _fail(env, err)
+    end
+
+  fun _print_path_history(env: Env, result: (git.PathHistory | git.GitError)) =>
+    match \exhaustive\ result
+    | let changes: git.PathHistory =>
+      let output = recover iso String end
+      for id in changes.changes.values() do
+        output .> append(id.hex) .> push(10)
+      end
+      match changes.next_commit
+      | let next: git.ObjectId =>
+        output .> append("next=") .> append(next.hex) .> push(10)
+      end
+      env.out.write(consume output)
+    | git.InvalidRequest =>
+      env.err.print("Use a valid repository-relative path.")
+      env.exitcode(1)
     | let err: git.GitError => _fail(env, err)
     end
 
