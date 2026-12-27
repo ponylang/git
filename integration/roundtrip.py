@@ -1,5 +1,6 @@
 """Exercise the example against Git's stateless servers without a network."""
 
+import hashlib
 import os
 from pathlib import Path
 import subprocess
@@ -7,7 +8,7 @@ import sys
 import tempfile
 import zlib
 
-from indexed import exercise_indexed
+from indexed import as_link, exercise_indexed
 
 
 if not __debug__:
@@ -807,6 +808,11 @@ def exercise(directory, program):
     git("init", "-q", "--bare", "--object-format=sha1", "--initial-branch=main")
     entries(git, run, repo)
 
+    repo = directory / "index-repo"
+    repo.mkdir()
+    git("init", "-q", "--initial-branch=main", "--object-format=sha1")
+    staging_index(git, run, repo)
+
     repo = directory / "bases.git"
     repo.mkdir()
     git("init", "-q", "--bare", "--object-format=sha1", "--initial-branch=main")
@@ -894,6 +900,65 @@ def entries(git, run, repo):
     for cmd in ("check-entries", "shallow-entries-pin"):
         assert not run(cmd, tip, repo, "dir=", failure=b"Check")
     print("Verified local directory listings against Git")
+
+
+def staging_index(git, run, repo):
+    dot = repo / ".git"
+    index = dot / "index"
+
+    def verify(version):
+        git("update-index", "--index-version=" + str(version))
+        data = index.read_bytes()
+        assert data[:8] == b"DIRC" + version.to_bytes(4, "big")
+        expected = git("ls-files", "--stage", "-z")
+        assert run("index", dot) == expected
+
+    assert not run("index", dot)
+    git("read-tree", "--empty")
+    verify(2)
+    blob = git("hash-object", "-w", "--stdin", data=b"file").strip()
+    parent = git("commit-tree", git("mktree").strip(), data=b"initial").strip()
+    rows = [
+        b"100755 " + blob + b"\tbin/run",
+        b"120000 " + blob + b"\tlink",
+        b"160000 " + parent + b"\tmodule",
+        b"100644 " + blob + b"\tlong/" + (b"x" * 180),
+        b"100644 " + blob + b"\traw/\xff\n\t",
+    ]
+    git("update-index", "-z", "--index-info", data=b"\0".join(rows) + b"\0")
+    git("write-tree")
+    verify(2)
+    git("update-index", "--skip-worktree", "bin/run")
+    git("update-index", "--assume-unchanged", "link")
+    (repo / "future").write_bytes(b"intent")
+    git("add", "-N", "future")
+    verify(3)
+    conflicts = b"".join(
+        b"100644 " + blob + b" %d\tconflict\0" % stage for stage in (1, 2, 3))
+    git("update-index", "-z", "--index-info", data=conflicts)
+    verify(4)
+    good = index.read_bytes()
+    with as_link(index):
+        assert not run("index", dot, failure=b"Cannot read")
+    with as_link(dot):
+        assert not run("index", dot, failure=b"Cannot read")
+    index.write_bytes(good[:-1] + bytes([good[-1] ^ 1]))
+    assert not run("index", dot, failure=b"malformed")
+    index.write_bytes(good[:-20] + bytes(20))
+    assert not run("index", dot, failure=b"Unsupported")
+    for extra in (0, 1):
+        size = (16 << 20) + extra - 40
+        header = b"DIRC" + (2).to_bytes(4, "big") + bytes(4)
+        body = header + b"TEST" + size.to_bytes(4, "big") + bytes(size)
+        index.write_bytes(body + hashlib.sha1(body).digest())
+        assert not run("index", dot, failure=b"malformed" if extra else None)
+    index.write_bytes(good)
+    for command in ("check-index", "shallow-index"):
+        assert not run(command, dot, failure=b"Check")
+    assert not run("index", dot, "extra", failure=b"Check")
+    git("update-index", "--split-index")
+    assert not run("index", dot, failure=b"Unsupported")
+    print("Verified staging indexes against Git")
 
 
 def merge_bases(git, run, repo, env):

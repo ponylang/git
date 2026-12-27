@@ -29,7 +29,7 @@ Build both HTTPS examples with `make https-example ssl=openssl_3.0.x` for OpenSS
 
 ### Local repositories
 
-Use a filesystem that can reliably list the repository directories. On [affected Pony versions](https://github.com/ponylang/ponyc/issues/9034), a directory read error can hide a loose ref. A lookup can then return an older packed ID without reporting an error.
+Use a filesystem that can reliably list the repository directories. On [affected Pony versions](https://github.com/ponylang/ponyc/issues/9034), a directory read error can hide a loose ref. A lookup can then return an older packed ID without reporting an error. An incomplete listing can also hide the index and make the staging area appear empty.
 
 For a local checkout, pass the `.git` directory to `OpenRepository`. For a bare repository, pass its root. Use `Repository.snapshot("HEAD")` or supply a full ref name. Use `Repository.at_id` to read a locked revision. To edit files on an existing branch, select it by its full name. A pinned or tagged snapshot can supply the parent for a [new branch](#creating-a-branch-from-a-snapshot).
 
@@ -38,6 +38,20 @@ If you only need names and IDs, call `OpenRepository.refs(dir)`. It returns the 
 A direct ID can name a missing object. For an annotated tag, it names the tag object. Use `Repository.snapshot` when you need the commit. The [update example](examples/update/) prints one direct ID with `update local-id HEAD .git`. Replace `HEAD` with a full ref name to read another ID. Reject arguments starting with `-pony` or `--pony` before launch. Check for exit 0 and a full 40-digit lowercase hexadecimal ID followed by a newline.
 
 Use a trusted, stable Git directory with loose or packed refs. `OpenRepository(dir)` scans loose objects and self-contained packs with matching index filenames. It does not use the index contents or run hooks. All object files share the pack limits below. You can still use `OpenRepository.refs(dir)` when the objects exceed these limits. Both methods reject misplaced headers in `packed-refs`. Each peeled ID must immediately follow a ref record. The reader limits metadata to 8 MiB and checks the total of 250,000 directory entries after each directory listing. Linked worktrees, alternates, reftable and concurrent changes are outside this contract. Reopen the directory after changes.
+
+#### Reading the staging index
+
+Use `git.OpenRepository.index(dir)` to read the saved index in a trusted, stable Git directory. Grant `FileRead`, `FileStat` and `FileLookup`. This reads the file named `index` in that directory. It ignores configuration and `GIT_INDEX_FILE`. It does not open the working tree, refs or objects. A missing index gives an empty array.
+
+The result is an immutable array of `IndexEntry` values or a `GitError`. Each entry has a repository-relative byte path, octal mode, object ID and stage. Entries appear in byte order by path, then by stage. A normal entry has stage 0. During a conflict, stages 1, 2 and 3 represent the base, our side and their side. Some stages can be absent.
+
+Check `intent_to_add` before treating an entry as staged content. The reader also exposes `assume_valid` and `skip_worktree`. These flags describe the saved index. They do not tell you whether a file has changed.
+
+The reader accepts [Git index versions 2 through 4](https://git-scm.com/docs/gitformat-index) with SHA-1 checksums. It skips optional extensions. Split indexes, sparse directory entries, required extensions and omitted checksums give `Unsupported`. An empty path also gives `Unsupported` because a split index can omit paths. Other malformed records and checksum mismatches give `InvalidData`.
+
+Allow at most 250,000 names in the Git directory and 100,000 entries in the index. Both the input and the combined expanded paths have a 16 MiB limit. Each path can contain up to 4,096 bytes and 64 components.
+
+On Unix, run `build/release/update index .git >index.bin` in a private workspace. Reject arguments starting with `-pony` or `--pony` before launch. The example writes the same fields as `git ls-files --stage -z` and omits the flags. Each record contains the mode, ID and stage separated by spaces, then a tab, the raw path and a NUL byte. Keep these bytes out of CI logs. Check the exit status. A failed write can truncate the output even at exit 0. Use the library directly for a complete listing.
 
 #### Reading one local snapshot
 
