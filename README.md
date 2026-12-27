@@ -63,6 +63,16 @@ Allow at most 250,000 names in the Git directory and 100,000 entries in the inde
 
 On Unix, run `build/release/update index .git >index.bin` in a private workspace. Reject arguments starting with `-pony` or `--pony` before launch. The example writes the same fields as `git ls-files --stage -z` and omits the flags. Each record contains the mode, ID and stage separated by spaces, then a tab, the raw path and a NUL byte. Keep these bytes out of CI logs. Check the exit status. A failed write can truncate the output even at exit 0. Use the library directly for a complete listing.
 
+#### Computing the staged tree ID
+
+Call `git.OpenRepository.staged_tree_id(dir)` to get the root tree ID for the staging index. Compare it with `CommitInfo.tree` to check whether the staged tree matches a commit. The result is an `ObjectId` or a `GitError`. The method reads only the index. It does not write trees or check whether the staged objects exist.
+
+The [index rules](#reading-the-staging-index) apply. A missing index gives the empty tree ID. Conflicts give `Unsupported`. The calculation skips intent-to-add entries. It includes entries marked assume-valid or skip-worktree, symbolic links and submodules. A file and a directory at the same included path give `InvalidData`. The same error applies if the index describes more than 100,000 trees including the root. Count each directory even if two directories have identical contents.
+
+Empty directories have no index entries. Git can preserve their IDs through the optional tree cache. This method ignores that cache. If a commit includes an empty directory, its tree ID can differ even when `diff_staged` reports no changes.
+
+Run the [update example](examples/update/) with `staged-tree-id .git`. Reject arguments starting with `-pony` or `--pony` before launch. Require exit 0 and one 40-digit lowercase hexadecimal ID followed by a newline.
+
 #### Comparing staged changes
 
 Use `git.OpenRepository.diff_staged(dir, base)` to compare a commit with the saved index. Pass an `ObjectId` for a commit or an annotated tag that leads to a commit. Pass `None` to compare with an empty tree before the first commit. The reader skips refs and the working tree. A missing index means every base file appears as a deletion.

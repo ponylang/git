@@ -31,6 +31,26 @@ primitive OpenRepository
     """
     recover val _Local(dir).index_bytes(target) end
 
+  fun staged_tree_id(dir: FilePath): (ObjectId | GitError) =>
+    """
+    Compute the tree ID for the staging index. Use the rights and
+    limits of index. Skip intent-to-add entries and include all other
+    stage-zero entries. A missing index gives the empty tree ID.
+    Conflicts give Unsupported. A file and directory at the same path
+    or more than 100,000 trees including the root give InvalidData.
+
+    Ignore the optional tree cache. Empty directories have no entries.
+    If a commit contains empty subdirectories, the result can differ from
+    CommitInfo.tree even when diff_staged reports no changes.
+
+    Read only the index. The named objects can be absent. This method
+    does not write any tree objects or change the staging index.
+    """
+    match \exhaustive\ _Local(dir).merged_index()
+    | let items: Array[IndexEntry] val => _StagedTree(items)()
+    | let err: GitError => err
+    end
+
   fun index(dir: FilePath): (Array[IndexEntry] val | GitError) =>
     """
     Read the staging index of a stable, trusted SHA-1 Git directory.
@@ -606,14 +626,21 @@ class _Local
     | let err: GitError => err
     end
 
-  fun ref diff_staged(base: (ObjectId | None))
-    : (Array[TreeChange] | GitError)
-  =>
+  fun ref merged_index(): (Array[IndexEntry] val | GitError) =>
     match \exhaustive\ index()
     | let items: Array[IndexEntry] val =>
       for item in items.values() do
         if item.stage != 0 then return Unsupported end
       end
+      items
+    | let err: GitError => err
+    end
+
+  fun ref diff_staged(base: (ObjectId | None))
+    : (Array[TreeChange] | GitError)
+  =>
+    match \exhaustive\ merged_index()
+    | let items: Array[IndexEntry] val =>
       match base
       | let id: ObjectId =>
         match \exhaustive\ _indexed(id)

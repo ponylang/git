@@ -72,6 +72,12 @@ primitive _Path
     end
 
 primitive _Tree
+  fun append(body: String iso, mode: String, name: String, raw: String)
+    : String iso^
+  =>
+    body .> append(mode) .> push(' ') .> append(name) .> push(0) .> append(raw)
+    consume body
+
   fun limit(): USize => 100_000
 
   fun apply(obj: _Object, remaining: USize = _Tree.limit())

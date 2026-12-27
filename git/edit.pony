@@ -261,16 +261,12 @@ class _Builder
       if bytes > _budget then error end
       keys.push(e._key())
     end
-    let body = recover iso String(bytes) end
+    var body = recover iso String(bytes) end
     for key in Sort[Array[String], String](keys).values() do
       let name =
         if _Suffix(key, "/") then key.trim(0, key.size() - 1) else key end
       let e = entries(name)?
-      body.append(e.mode)
-      body.push(' ')
-      body.append(name)
-      body.push(0)
-      body.append(e.id._raw()?)
+      body = _Tree.append(consume body, e.mode, name, e.id._raw()?)
     end
     _save(2, consume body)?
 
