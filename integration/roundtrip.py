@@ -827,7 +827,31 @@ def exercise(directory, program):
     repo = directory / "listing.git"
     repo.mkdir()
     git("init", "-q", "--bare", "--object-format=sha1", "--initial-branch=main")
+    advertise("upload-pack", "upload.refs")
+    assert not run("remote-head")
+    for op in ("shallow-remote-head", "check-remote-head"):
+        assert not run(op, failure=b"Check")
+    assert not run("remote-head", "extra", failure=b"Check")
     entries(git, run, repo)
+
+    git("update-ref", "refs/heads/alias", "HEAD")
+    target = git("symbolic-ref", "HEAD")
+    advertise("upload-pack", "upload.refs")
+    assert run("remote-head") == target
+    hidden = git("-c", "uploadpack.hideRefs=refs/heads/main",
+                 "upload-pack", "--stateless-rpc", "--advertise-refs", ".")
+    assert b" " + target not in hidden
+    (directory / "upload.refs").write_bytes(hidden)
+    assert run("remote-head") == target
+    invalid = hidden.replace(b"symref=HEAD:refs/heads/main",
+                             b"symref=HEAD:refs/heads/ma..")
+    assert invalid != hidden
+    (directory / "upload.refs").write_bytes(invalid)
+    assert not run("remote-head", failure=b"malformed")
+    git("update-ref", "--no-deref", "HEAD", "HEAD")
+    advertise("upload-pack", "upload.refs")
+    assert not run("remote-head")
+    print("Verified symbolic HEAD, a hidden target, unborn HEAD and detached HEAD")
 
     repo = directory / "index-repo"
     repo.mkdir()

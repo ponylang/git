@@ -1,5 +1,6 @@
 """
 Set or clear the executable bit on a file with Put.with_executable.
+Use Remote.head_target to read the advertised name of HEAD.
 Use OpenRepository for a stable local Git directory.
 Use OpenRepository.entries to list one local directory.
 Build a new index with Snapshot.index_bytes or OpenRepository.index_bytes.

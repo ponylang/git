@@ -243,6 +243,33 @@ class val Remote
     _ad = ad
     refs = ad.refs
 
+  fun head_target(): (String | None | InvalidData) =>
+    """
+    Return the full ref name that the server advertises for symbolic
+    HEAD. None means the server sent no mapping. This can happen even
+    when HEAD names a branch. Invalid or conflicting HEAD mappings
+    give InvalidData.
+
+    Treat the name as untrusted metadata. The server can omit HEAD
+    or the target from refs. Check the advertised IDs separately.
+    """
+    let prefix = "symref=HEAD:"
+    var target: (String | None) = None
+    for cap in _ad.caps.values() do
+      if cap == "symref=HEAD" then return InvalidData end
+      if cap.at(prefix) then
+        let name = cap.trim(prefix.size())
+        // The capability set already combines identical mappings.
+        if (target isnt None) or not _Names.valid(name) then
+          return InvalidData
+        end
+        target = name
+      end
+    end
+    match target
+    | let refname: String => refname.clone()
+    end
+
   fun fetch(name: String, depth: U16 = 0): (Fetch | MissingRef | Unsupported) =>
     """
     Fetch one advertised ID. Zero requests all history. Positive depths

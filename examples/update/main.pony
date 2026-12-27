@@ -13,7 +13,7 @@ actor Main
       let op = if shallow then command.trim(8) else command end
       let name =
         match op
-        | "want-all" | "bundle" | "want-refresh" => ""
+        | "want-all" | "bundle" | "want-refresh" | "remote-head" => ""
         else args(2)?
         end
       if op == "diff-staged" then
@@ -400,6 +400,15 @@ actor Main
         | let r: git.Remote => r
         | let err: git.GitError => _fail(env, err); return
         end
+      if op == "remote-head" then
+        if (args(1)? != op) or (args.size() != 2) then error end
+        match \exhaustive\ remote.head_target()
+        | let target: String => env.out.print(target)
+        | None => None
+        | git.InvalidData => _fail(env, git.InvalidData)
+        end
+        return
+      end
       if op == "want-refresh" then
         if check or shallow or (args.size() != 2) then error end
         let data = ReadInput.bundle(env)?

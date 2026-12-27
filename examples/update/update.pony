@@ -1,4 +1,5 @@
 """
+Read the advertised name of HEAD with Remote.head_target.
 Read the immediate HEAD name or detached ID with OpenRepository.head.
 List matching names with OpenRepository.matching_ids.
 Compute a tree ID with OpenRepository.staged_tree_id.
