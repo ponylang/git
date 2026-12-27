@@ -617,6 +617,20 @@ Each side can visit up to 100,000 entries and 128 MiB of tree data. Each visit c
 
 On Unix, run `build/release/update diff-pins "$BASE_ID" "$TIP_ID" .git` for a local repository. For a saved pack, set `UPDATE` to the absolute path of the executable. Put `objects.pack` in a fresh private directory. From that directory, run `"$UPDATE" pack-diff "$BASE_ID" "$TIP_ID" >changes.bin`. Before launch, check that each ID has 40 lowercase hexadecimal digits and is nonzero. Reject arguments starting with `-pony` or `--pony`. The example writes three NUL-terminated fields per change. The first two give the old and new entries. Each contains the mode, a space and the ID, or an empty field for an absent entry. The third contains the raw path. Keep these bytes out of CI logs. Check the exit status and verify the output. A failed write can truncate the output even at exit 0. Use the library when you need every change.
 
+#### Identifying exact renames
+
+Pass one complete [tree comparison](#comparing-two-commits) or [staged comparison](#comparing-staged-changes) to `git.ExactRenames(changes)`. Do this before you filter by path. If two deleted files have the same contents, filtering one out can make the remaining file look like the only possible source. The library cannot verify the origin or completeness of a list.
+
+The result is an immutable `Array[(git.TreeChange | git.ExactRename)] val` or `InvalidRequest`. Each `ExactRename` holds two original changes. Read the old path from `deletion.path` and the new path from `addition.path`. The pair takes the position of the addition. The deletion no longer appears separately. All other changes stay in order. The input stays unchanged.
+
+A match requires exactly one deletion and one addition with the same nonzero object ID and file type. A regular file can gain or lose the executable bit. Links match links and submodules match submodules. A change at a single path stays intact even when the file type changes. No file contents are necessary.
+
+A pair indicates a possible file move within the compared roots. It does not establish that a whole directory moved. Git can choose among duplicate sources and use similarity to find edited moves with `git diff -M`. `git.ExactRenames` leaves ambiguous groups and edited moves unpaired. Account for that difference when a CI rule makes exceptions for renamed files.
+
+Supply up to 200,000 changes in strictly increasing path byte order with at most 32 MiB of paths. Duplicate paths, out-of-order paths and excess input give `InvalidRequest`.
+
+On Unix, run `build/release/update exact-renames "$BASE_ID" "$TIP_ID" .git >changes` with the same inputs as `diff-pins`. Use a new private file and check the exit status. A failed write can truncate the listing even at exit 0. Use the library when you need every change. Each field ends with a NUL byte. A rename has three fields in order, `R100`, old path and new path. Other records contain a status and one path. The status is `A` for addition, `D` for deletion, `M` for modification or `T` for type change. Paths can contain control bytes. Keep the file out of logs.
+
 #### Comparing two directories by tree ID
 
 Use `repo.diff_trees(base, tip)` to compare two directories without opening commits. Pass two tree IDs from the same store. For example, compare the `Entry.id` values of two directories with mode `40000`. To list additions in a new directory, use `repo.diff_trees(None, tip)`. For deletions, pass `None` as the tip. Authorize access to the whole store.

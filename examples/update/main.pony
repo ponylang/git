@@ -303,8 +303,9 @@ actor Main
       let packed =
         (op == "pack-ahead-behind") or (op == "pack-range") or
           (op == "pack-diff")
-      if packed or (op == "diff-pins") or (op == "merge-bases") or
-        (op == "ahead-behind") or (op == "commit-range")
+      if packed or (op == "diff-pins") or (op == "exact-renames") or
+        (op == "merge-bases") or (op == "ahead-behind") or
+        (op == "commit-range")
       then
         let count: USize = if packed then 4 else 5 end
         if (args(1)? != op) or (args.size() != count) then error end
@@ -327,7 +328,9 @@ actor Main
             return
           end
           let dir = _indexed_dir(env, args(4)?)
-          if op == "diff-pins" then
+          if op == "exact-renames" then
+            _renames(env, git.OpenRepository.diff(dir, base, tip))
+          elseif op == "diff-pins" then
             _diff(env, git.OpenRepository.diff(dir, base, tip))
           elseif op == "ahead-behind" then
             _counts(env, git.OpenRepository.compare_history(dir, base, tip))
@@ -1666,6 +1669,38 @@ actor Main
         caps
       end
     FilePath(FileAuth(env.root), path, rights)
+
+  fun _renames(env: Env, result: (Array[git.TreeChange] val | git.GitError)) =>
+    match \exhaustive\ result
+    | let changes: Array[git.TreeChange] val =>
+      match \exhaustive\ git.ExactRenames(changes)
+      | let rows: Array[(git.TreeChange | git.ExactRename)] val =>
+        let out = recover iso String end
+        for row in rows.values() do
+          match \exhaustive\ row
+          | let move: git.ExactRename =>
+            out .> append("R100\x00") .> append(move.deletion.path) .> push(0)
+            out .> append(move.addition.path) .> push(0)
+          | let change: git.TreeChange =>
+            let status =
+              match (change.before, change.after)
+              | (None, _) => "A"
+              | (_, None) => "D"
+              | (let a: git.Entry, let b: git.Entry) =>
+                if (a.mode == b.mode) or
+                  (a.mode.at("100") and b.mode.at("100"))
+                then "M"
+                else "T"
+                end
+              end
+            out .> append(status) .> push(0) .> append(change.path) .> push(0)
+          end
+        end
+        env.out.write(consume out)
+      | git.InvalidRequest => _fail(env, git.InvalidRequest)
+      end
+    | let err: git.GitError => _fail(env, err)
+    end
 
   fun _diff(env: Env, result: (Array[git.TreeChange] val | git.GitError)) =>
     match \exhaustive\ result

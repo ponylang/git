@@ -1,5 +1,6 @@
 """
 Compare raw file bodies with DiffLines. Render hunks with DiffLines.unified.
+Identify unique exact file moves in a complete comparison with ExactRenames.
 Apply exact unified hunks to one file with ApplyHunks.
 Combine changes to different paths with MergeLeaves.
 Combine edits to one file with MergeLines.
