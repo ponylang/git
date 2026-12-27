@@ -1241,6 +1241,12 @@ def additions(directory, git, run, repo, env):
     git("update-ref", "refs/heads/main", merge)
     git("tag", "-a", "-m", "Tag", "event", side)
     annotation = git("rev-parse", "event").strip()
+    git("tag", "light", main)
+    git("-c", "advice.nestedTag=false", "tag", "-a", "-m", "Outer", "outer", annotation)
+    outer = git("rev-parse", "outer").strip()
+    git("tag", "-a", "-m", "Tree", "tree-tag", side + b"^{tree}")
+    tree_tag = git("rev-parse", "tree-tag").strip()
+
     def expected_info(oid):
         headers, message = git("cat-file", "commit", oid).split(b"\n\n", 1)
         fields = [line.split(b" ", 1)[1] for line in headers.split(b"\n")]
@@ -1258,6 +1264,14 @@ def additions(directory, git, run, repo, env):
         return bytes(expected)
 
     def check_info(source):
+        for name, oid in (("event", annotation), ("outer", outer), ("tree-tag", tree_tag)):
+            expected = git("cat-file", "tag", oid)
+            assert run("local-tag", "refs/tags/" + name, source) == expected
+            assert run("local-tag-pin", oid, source) == expected
+        assert run("local-tag", "refs/tags/light", source) == b""
+        assert run("local-tag-pin", main, source) == b""
+        assert not run("local-tag", "refs/tags/gone", source, failure=b"ref is missing")
+
         for oid in (root, main, side, merge):
             assert run("local-info-pin", oid, source) == expected_info(oid)
             assert run("local-times-pin", oid, source) == expected_times(oid)
@@ -1311,6 +1325,9 @@ def additions(directory, git, run, repo, env):
     assert not run("first-parent-pin", "0" * 40, repo, "1", failure=b"40 lowercase")
     assert not run("shallow-first-parent", "HEAD", repo, "1", failure=b"Check")
     print("Verified first-parent pages against git rev-list")
+    assert not run("local-tag", "HEAD", repo, "extra", failure=b"Check")
+    assert not run("local-tag-pin", "0" * 40, repo, failure=b"40 lowercase")
+    print("Verified tag metadata against git cat-file")
     for op in ("check-local-info", "shallow-local-info", "check-local-info-pin"):
         assert not run(op, "HEAD", repo, failure=b"Check")
     assert not run("local-info", "HEAD", repo, "extra", failure=b"Check")

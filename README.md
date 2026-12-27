@@ -130,6 +130,18 @@ To continue, check the last record's parents. An empty array means you reached t
 
 The [update example](examples/update/) accepts `first-parent HEAD .git 10` or `first-parent-pin ID .git 10`. It prints one commit ID per line. Reject arguments starting with `-pony` or `--pony` before launch. Require exit 0 and one to ten complete lines for these commands. Each line must contain 40 lowercase hexadecimal digits and a newline. A failed write can truncate the output on a line boundary even at exit 0. Use the library when you need the complete page or the parent IDs for the next page.
 
+#### Inspecting an annotated tag
+
+Use `git.OpenRepository.tag_info(dir, target)` to inspect a tag. A `String` always selects a ref. Pass `HEAD` or a full ref name. For a direct ID, pass an `ObjectId` such as `git.ObjectId.from_hex(hex)?`. `OpenRepository.tag_info` uses the same [directory rights and indexed read limits](#reading-one-local-snapshot) as `OpenRepository.info`. In memory, use `snapshot.tag_info()` for the direct tip or `snapshot.tag_info(id)` for another object in its store.
+
+The result is a `TagInfo`, `None` for a non-tag object such as the commit at a lightweight tag, or a `GitError`. A missing object gives `MissingObject`. The reader expects object, type and tag headers, an optional tagger header and a blank line before the message. Other layouts give `InvalidData`.
+
+Use `info.id` for the tag object ID and `info.target` for the ID recorded in the object. The reader does not follow the target. The declared `target_kind` can be `CommitKind`, `TreeKind`, `BlobKind` or `TagKind`. For a nested tag, pass the target ID to the same method to inspect the next object. Limit the number of calls. Each local call opens the pack indexes again. The 32-level limit on peeling does not apply to a sequence of separate reads. The declared kind can be wrong. The internal name can differ from the ref name.
+
+Treat the name, tagger and message as untrusted bytes. The message includes any signature. The library does not verify it. Use `info.tagger_time()` for the [date](#reading-commit-dates). It gives `None` for an absent tagger and `InvalidData` for a malformed date.
+
+On Unix, the [update example](examples/update/) accepts `local-tag refs/tags/v1 .git` or `local-tag-pin ID .git`. Reject arguments that start with `-pony` or `--pony` before launch. Check the exit status. The example writes the raw tag body for an annotated tag and nothing for other objects. Keep this output out of logs. A failed write can truncate the output even at exit 0. Use the library to distinguish a non-tag from missing output.
+
 #### Comparing two commits
 
 Use `git.DiffTrees(base, tip)` to compare two snapshots. They can come from different repositories. To compare two object IDs in one stable Git directory, use `git.OpenRepository.diff(dir, base_id, tip_id)`. Both IDs can name commits or annotated tags that lead to commits. Use `OpenRepository.refs` to look up IDs by name.
@@ -573,7 +585,7 @@ Other files can change between attempts. The command does not check whether the 
 
 The reader permits 100,000 advertised refs including HEAD. It permits 100,000 local refs excluding HEAD. Ref names can contain up to 1,024 bytes. The local reader descends up to 64 directories under `refs` and follows up to 16 symbolic ref links. Each tree can contain up to 100,000 entries.
 
-Decoding runs synchronously on the calling actor. The HTTPS client does this work on a network actor. Limit response sizes in the transport. The reader accepts at most 8 MiB of advertisement data, 64 MiB of pack data, 100,000 objects and 128 MiB of decoded data including delta instructions and results. It allows 200,000 DEFLATE blocks, 64 delta levels and 32 tag levels. Paths can have up to 64 components and 4,096 bytes. Export counts each occurrence of a tree or file against 128 MiB and permits 100,000 entries with a total of 16 MiB of relative paths. Edits allow 128 MiB for the original trees on edited paths and 64 MiB for the contents of all puts, rebuilt trees and the commit. This limit counts duplicate input before deduplication. SHA-1 identifies Git objects. Authenticate the server separately.
+Decoding runs synchronously on the calling actor. The HTTPS client does this work on a network actor. Limit response sizes in the transport. The reader accepts at most 8 MiB of advertisement data, 64 MiB of pack data, 100,000 objects and 128 MiB of decoded data including delta instructions and results. It allows 200,000 DEFLATE blocks, 64 delta levels and 32 tag levels when peeling. Paths can have up to 64 components and 4,096 bytes. Export counts each occurrence of a tree or file against 128 MiB and permits 100,000 entries with a total of 16 MiB of relative paths. Edits allow 128 MiB for the original trees on edited paths and 64 MiB for the contents of all puts, rebuilt trees and the commit. This limit counts duplicate input before deduplication. SHA-1 identifies Git objects. Authenticate the server separately.
 
 For `Snapshot.additions` and `OpenRepository.additions`, each side can read 100,000 entries and 128 MiB of tree data across all directory listings. The limits include ancestor listings and repeated visits to shared trees. The comparison can build up to 16 MiB of paths, counting the full path to each directory it descends into and each new leaf. It skips matching subtrees and does not read blobs.
 

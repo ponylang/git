@@ -53,7 +53,9 @@ actor Main
       let exporting =
         (op == "indexed-export-dir") or (op == "indexed-export-dir-pin")
       let dates = (op == "local-times") or (op == "local-times-pin")
-      let inspecting = dates or (op == "local-info") or (op == "local-info-pin")
+      let reading_tag = (op == "local-tag") or (op == "local-tag-pin")
+      let inspecting =
+        dates or reading_tag or (op == "local-info") or (op == "local-info-pin")
       let history = (op == "first-parent") or (op == "first-parent-pin")
       if inspecting or exporting or history or
         (op == "indexed") or (op == "indexed-pin") or
@@ -67,7 +69,7 @@ actor Main
         let dir = _indexed_dir(env, args(3)?)
         let tip: (String | git.ObjectId) =
           match op
-          | "local-times-pin" | "local-info-pin" | "file-pin"
+          | "local-tag-pin" | "local-times-pin" | "local-info-pin" | "file-pin"
           | "added-pin" | "includes-pin" | "first-parent-pin"
           | "indexed-export-dir-pin" =>
             try git.ObjectId.from_hex(name)?
@@ -77,6 +79,14 @@ actor Main
             end
           else name
           end
+        if reading_tag then
+          match \exhaustive\ git.OpenRepository.tag_info(dir, tip)
+          | let info: git.TagInfo => _tag_body(env, info)
+          | None => None
+          | let err: git.GitError => _fail(env, err)
+          end
+          return
+        end
         if inspecting then
           match \exhaustive\ git.OpenRepository.info(dir, tip)
           | let info: git.CommitInfo =>
@@ -446,6 +456,24 @@ actor Main
       let unchanged = not check and (err is git.NoChanges)
       env.exitcode(if unchanged then 2 else 1 end)
     end
+
+  fun _tag_body(env: Env, info: git.TagInfo) =>
+    let kind =
+      match \exhaustive\ info.target_kind
+      | git.CommitKind => "commit"
+      | git.TreeKind => "tree"
+      | git.BlobKind => "blob"
+      | git.TagKind => "tag"
+      end
+    let data = recover iso String end
+    data.>append("object ").>append(info.target.hex).>append("\ntype ")
+    data.>append(kind).>append("\ntag ").>append(info.name).>push(10)
+    match info.tagger
+    | let who: String => data.>append("tagger ").>append(who).>push(10)
+    end
+    data.push(10)
+    env.out.write(consume data)
+    env.out.write(info.message)
 
   fun _dates(env: Env, info: git.CommitInfo) =>
     match (info.author_time(), info.committer_time())

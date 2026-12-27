@@ -48,6 +48,7 @@ actor \nodoc\ Main is TestList
     test(_TestCompareHistory)
     test(_TestCommitInfo)
     test(_TestFirstParent)
+    test(_TestTagInfo)
     test(_TestCommitHeaders)
     test(_TestCommitTimes)
     test(_TestAdditions)

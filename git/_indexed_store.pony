@@ -138,6 +138,15 @@ class _IndexedStore
     _close()
     result
 
+  fun ref tag_info(id: ObjectId): (TagInfo | None | GitError) =>
+    let result =
+      match \exhaustive\ _prepare(_Index.limit())
+      | None => _TagInfo(this, id)
+      | let err: GitError => err
+      end
+    _close()
+    result
+
   fun ref info(id: ObjectId): (CommitInfo | GitError) =>
     let result =
       match \exhaustive\ _prepare(_Index.limit())
