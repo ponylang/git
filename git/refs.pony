@@ -99,9 +99,6 @@ class _Packets
     let body = _in.take(n - 4)?
     if _Suffix(body, "\n") then body.trim(0, body.size() - 1) else body end
 
-  fun ref flush() ? =>
-    if (read()? isnt None) or not done() then error end
-
 primitive _Packet
   fun apply(body: String): String =>
     header(body.size()) + body

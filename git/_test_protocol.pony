@@ -143,8 +143,13 @@ class \nodoc\ iso _TestPush is UnitTest
     let ng = _Packet("ng " + name' + " stale\n")
     h.assert_true(push.finish(unpack + ok + "0000") is None)
     h.assert_true(push.finish(unpack + ng + "0000") is Rejected)
+    h.assert_true(push.finish(unpack + ok + "00000000") is None)
+    h.assert_true(push.finish(unpack + ng + "00000000") is Rejected)
     for bad in
-      [ as String: ""; unpack; unpack + ok; unpack + ok + "00000000"
+      [ as String: ""; unpack; unpack + ok; unpack + "00000000"
+        unpack + ok + "00000001"
+        unpack + ok + "0000000"; unpack + ok + "000000000000"
+        unpack + ok + "00000000x"; unpack + ok + "0000" + ng + "0000"
         unpack + _Packet("ng " + name' + " \n") + "0000"
         _Packet("unpack \n") + ng + "0000"
         unpack + _Packet("ok refs/tags/other\n") + "0000"

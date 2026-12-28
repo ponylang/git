@@ -157,9 +157,11 @@ class \nodoc\ iso _TestAtomicStatus is UnitTest
       let reply: String = unpack + body + "0000"
       if (body == (a + b)) or (body == (b + a)) then
         h.assert_true(push.finish(reply) is None)
+        h.assert_true(push.finish(reply + "0000") is None)
         h.assert_true(push.finish(fail + body + "0000") is UnknownOutcome)
       else
         h.assert_true(push.finish(reply) is Rejected)
+        h.assert_true(push.finish(reply + "0000") is Rejected)
         h.assert_true(push.finish(fail + body + "0000") is Rejected)
       end
       h.assert_true(single.finish(reply) is UnknownOutcome)
@@ -168,7 +170,7 @@ class \nodoc\ iso _TestAtomicStatus is UnitTest
         h.assert_true(push.finish(reply.trim(0, i)) is UnknownOutcome)
         i = i + 1
       end
-      for suffix in ["0000"; "x"].values() do
+      for suffix in ["000"; "0001"; "00000000"; "0000x"; "x"].values() do
         h.assert_true(push.finish(reply + suffix) is UnknownOutcome)
       end
     end
@@ -179,7 +181,9 @@ class \nodoc\ iso _TestAtomicStatus is UnitTest
         x + _Packet("ng refs/tags/v10 ")
         _Packet("ng refs/tags/v1") + y].values()
     do
-      h.assert_true(push.finish(unpack + invalid + "0000") is UnknownOutcome)
+      for end' in ["0000"; "00000000"].values() do
+        h.assert_true(push.finish(unpack + invalid + end') is UnknownOutcome)
+      end
     end
     h.assert_true(
       push.finish(_Packet("unpack ") + x + y + "0000") is UnknownOutcome)
