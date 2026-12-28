@@ -121,7 +121,9 @@ class val Push
           if a != b then error end
           a
         end
-      input.flush()?
+      if input.read()? isnt None then error end
+      // GitHub can send a second flush after the status report.
+      if not input.done() and (input.rest() != "0000") then error end
       if not ok then Rejected
       elseif unpack == "unpack ok" then None
       else UnknownOutcome

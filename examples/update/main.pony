@@ -133,12 +133,13 @@ actor Main
             _invalid_id(env, "The commit ID")
             return
           end
-        let limit = match _page_limit(args(3)?)
-        | let n: USize => n
-        else
-          _invalid_limit(env)
-          return
-        end
+        let limit =
+          match _page_limit(args(3)?)
+          | let n: USize => n
+          else
+            _invalid_limit(env)
+            return
+          end
         match \exhaustive\ _pack_repository(env)
         | let repo: git.Repository =>
           if op == "pack-log" then
@@ -424,7 +425,8 @@ actor Main
         if nearest then
           let prefix =
             if count == 5 then args(4)?.trim(prefix_option.size()) else "" end
-          _tags(env,
+          _tags(
+            env,
             git.OpenRepository.nearest_first_parent_tags(dir, tip, prefix))
           return
         end
@@ -461,7 +463,8 @@ actor Main
         if (op == "ancestor") or (op == "ancestor-pin") then
           let arg = args(4)?
           if not arg.at("suffix=") then error end
-          let result = git.OpenRepository.resolve_ancestor(dir, tip, arg.trim(7))
+          let result =
+            git.OpenRepository.resolve_ancestor(dir, tip, arg.trim(7))
           match \exhaustive\ result
           | let id: git.ObjectId => env.out.print(id.hex)
           | None => env.out.print("")
@@ -494,9 +497,9 @@ actor Main
               return
             end
             let line = recover iso String end
-            line.>append(info.id.hex).>push(' ').>append(info.tree.hex)
+            line .> append(info.id.hex) .> push(' ') .> append(info.tree.hex)
             for parent in info.parents.values() do
-              line.>push(' ').>append(parent.hex)
+              line .> push(' ') .> append(parent.hex)
             end
             env.out.print(consume line)
             env.out.print(info.author)
@@ -507,14 +510,16 @@ actor Main
           return
         end
         if history or filtered then
-          let limit = match _page_limit(args(4)?)
-          | let n: USize => n
-          else
-            _invalid_limit(env)
-            return
-          end
+          let limit =
+            match _page_limit(args(4)?)
+            | let n: USize => n
+            else
+              _invalid_limit(env)
+              return
+            end
           if op == "origins-pin" then
-            let page = git.OpenRepository.line_origins(dir, tip, args(5)?, limit)
+            let page =
+              git.OpenRepository.line_origins(dir, tip, args(5)?, limit)
             _origins(env, dir, page, limit)
             return
           end
@@ -845,7 +850,8 @@ actor Main
       | "tag" => _send(env, check, snapshot.tag_commit(args(3)?) as git.Update)?
       | "annotate" =>
         let tag_name = args(3)?
-        let annotation = snapshot.annotate(tag_name, who, _tag_message(tag_name))
+        let annotation =
+          snapshot.annotate(tag_name, who, _tag_message(tag_name))
         _send(env, check, annotation as git.Update)?
       | "atomic" | "atomic-if" =>
         if ((op == "atomic") and (args.size() != 5)) or
@@ -1234,7 +1240,8 @@ actor Main
         env.exitcode(1)
       end
     else
-      env.err.print("Cannot read base, left or right. The limit is 16 MiB each.")
+      env.err.print(
+        "Cannot read base, left or right. The limit is 16 MiB each.")
       env.exitcode(1)
     end
 
@@ -1422,7 +1429,10 @@ actor Main
     | let err: git.GitError => _fail(env, err)
     end
 
-  fun _print_log(env: Env, result: (Array[git.CommitInfo] val | git.GitError)) =>
+  fun _print_log(
+    env: Env,
+    result: (Array[git.CommitInfo] val | git.GitError))
+  =>
     match \exhaustive\ result
     | let page: Array[git.CommitInfo] val =>
       let lines = recover iso String(page.size() * 41) end
@@ -1434,7 +1444,8 @@ actor Main
     end
 
   fun _invalid_limit(env: Env) =>
-    env.err.print("Use a limit from 1 to 1000 in decimal without leading zeros.")
+    env.err.print(
+      "Use a limit from 1 to 1000 in decimal without leading zeros.")
     env.exitcode(1)
 
   fun _replacement(env: Env, check: Bool, result: (git.Update | git.GitError))
@@ -1490,10 +1501,10 @@ actor Main
   fun _tag_body(env: Env, info: git.TagInfo) =>
     let kind = _kind_name(info.target_kind)
     let data = recover iso String end
-    data.>append("object ").>append(info.target.hex).>append("\ntype ")
-    data.>append(kind).>append("\ntag ").>append(info.name).>push(10)
+    data .> append("object ") .> append(info.target.hex) .> append("\ntype ")
+    data .> append(kind) .> append("\ntag ") .> append(info.name) .> push(10)
     match info.tagger
-    | let who: String => data.>append("tagger ").>append(who).>push(10)
+    | let who: String => data .> append("tagger ") .> append(who) .> push(10)
     end
     data.push(10)
     env.out.write(consume data)
@@ -1503,7 +1514,8 @@ actor Main
     match (info.author_time(), info.committer_time())
     | (let a: git.GitTime, let c: git.GitTime) =>
       for date in [a; c].values() do
-        env.out.print(date.seconds.string() + " " + date.offset_minutes.string())
+        env.out.print(
+          date.seconds.string() + " " + date.offset_minutes.string())
       end
     else _fail(env, git.InvalidData)
     end
@@ -1830,14 +1842,15 @@ actor Main
     env.exitcode(1)
 
   fun _invalid_directory(env: Env) =>
-    env.err.print("Use dir=PATH with a relative directory or dir= for the root.")
+    env.err.print(
+      "Use dir=PATH with a relative directory or dir= for the root.")
     env.exitcode(1)
 
   fun _indexed_dir(env: Env, path: String, seek: Bool = true): FilePath =>
     let rights =
       recover val
         let caps: FileCaps = FileCaps
-        caps.>set(FileRead).>set(FileStat).>set(FileLookup)
+        caps .> set(FileRead) .> set(FileStat) .> set(FileLookup)
         if seek then caps.set(FileSeek) end
         caps
       end
@@ -1877,7 +1890,7 @@ actor Main
             out .> append(move.addition.path) .> push(0)
           | let change: git.TreeChange =>
             let status =
-              match (change.before, change.after)
+              match \exhaustive\ (change.before, change.after)
               | (None, _) => "A"
               | (_, None) => "D"
               | (let a: git.Entry, let b: git.Entry) =>
@@ -1967,19 +1980,22 @@ actor Main
       end
     match command
     | "tree-leaves" =>
-      _leaves(env,
+      _leaves(
+        env,
         match \exhaustive\ store
         | let dir: FilePath => git.OpenRepository.tree_leaves(dir, id)
         | let repo: git.Repository => repo.tree_leaves(id)
         end)
     | "tree-entries" =>
-      _entries(env,
+      _entries(
+        env,
         match \exhaustive\ store
         | let dir: FilePath => git.OpenRepository.tree_entries(dir, id, path)
         | let repo: git.Repository => repo.tree_entries(id, path)
         end)
     | "tree-entry" =>
-      _entry(env,
+      _entry(
+        env,
         match \exhaustive\ store
         | let dir: FilePath =>
           git.OpenRepository.lookup_tree_entry(dir, id, path)
@@ -2026,8 +2042,8 @@ actor Main
 
   fun tag _record(out: String ref, item: git.Entry, path: String) =>
     if item.mode == "40000" then out.push('0') end
-    out.>append(item.mode).>push(' ').>append(item.id.hex).>push(9)
-    out.>append(path).>push(0)
+    out .> append(item.mode) .> push(' ') .> append(item.id.hex) .> push(9)
+    out .> append(path) .> push(0)
 
   fun _entries(env: Env, result: (Array[git.Entry] val | git.GitError)) =>
     match \exhaustive\ result
