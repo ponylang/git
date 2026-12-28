@@ -58,7 +58,7 @@ primitive _PickCommit
       end
     if trees.root.id == target.tree then return None end
     recover val
-      Array[git.GitObject].>push(commit).>append(trees.objects)
+      Array[git.GitObject] .> push(commit) .> append(trees.objects)
     end
 
   fun _read(dir: FilePath, id: git.ObjectId): (_PickInput | git.GitError) =>
