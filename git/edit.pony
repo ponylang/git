@@ -41,15 +41,27 @@ class val Put
 
 class val Remove
   """
-  Remove an existing regular or executable file.
+  Remove an existing file or symbolic link without following links.
   """
   let path: String
+  let _symlink: Bool
 
   new val create(path': String) =>
     """
-    Supply the slash-separated path to remove.
+    Supply the slash-separated path of a regular or executable file.
     """
     path = path'
+    _symlink = false
+
+  new val symlink(path': String) =>
+    """
+    Remove only a symbolic link at this path. Reject a regular file
+    even if it replaces a link between attempts.
+    """
+    path = path'
+    _symlink = true
+
+  fun _is_symlink(): Bool => _symlink
 
 class val Signature
   """
@@ -292,6 +304,13 @@ class _Builder
     let id = _tree(raw, changes)?
     if id == "" then _save(2, "")? else id end
 
+  fun _accepts(edit: Edit, mode: String): Bool =>
+    match edit
+    | let remove: Remove =>
+      if remove._is_symlink() then return mode == "120000" end
+    end
+    (mode == "100644") or (mode == "100755")
+
   fun ref _tree(raw: String, changes: _Changes): String ? =>
     let entries = _reader.entries(_old, raw)?
     for (name, change) in changes.nodes.pairs() do
@@ -315,7 +334,7 @@ class _Builder
         if not (previous is None) then
           let file = previous as Entry
           mode = file.mode
-          if (mode != "100644") and (mode != "100755") then error end
+          if not _accepts(edit, mode) then error end
           _previous.remember(file.id._raw()?)
         end
         match \exhaustive\ edit

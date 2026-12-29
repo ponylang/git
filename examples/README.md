@@ -8,7 +8,7 @@ Reads a file over [HTTPS](../guides/git-guide-https.md) with `Server.fetch` or `
 
 ## [update](update/)
 
-Reads [local repositories](../guides/git-guide-local.md) and [saved packs](../guides/git-guide-objects.md) and compares revisions. It uses `MergeLeaves` to [pick independent changes](../guides/git-guide-merging.md#picking-independent-changes) and `MergeLines` to [merge file contents](../guides/git-guide-lines.md#merging-file-contents). It also prepares [branch](../guides/git-guide-branches.md) and [tag](../guides/git-guide-publishing.md) updates for a separate HTTP client.
+Reads [local repositories](../guides/git-guide-local.md) and [saved packs](../guides/git-guide-objects.md) and compares revisions. It uses `MergeLeaves` to [pick independent changes](../guides/git-guide-merging.md#picking-independent-changes) and `MergeLines` to [merge file contents](../guides/git-guide-lines.md#merging-file-contents). Its `remove-symlink` command uses `Remove.symlink` to remove a link without changing its target. It also prepares [branch](../guides/git-guide-branches.md) and [tag](../guides/git-guide-publishing.md) updates for a separate HTTP client.
 
 ## [retry](retry/)
 

@@ -704,8 +704,11 @@ def exercise(directory, program):
     git("read-tree", "HEAD")
     git("update-index", "--index-info", data=b"0 " + b"0" * 40 + b"\tlink\n")
     tree = git("write-tree")
-    plain = git("commit-tree", tree.strip(), "-p", "HEAD", data=b"No links")
-    git("update-ref", main, plain.strip())
+    plain = git("commit-tree", tree.strip(), "-p", "HEAD", data=b"Remove link\n")
+    push("remove-symlink", main, "link")
+    assert git("rev-parse", "HEAD") == plain
+    assert not git("ls-tree", "HEAD", "link")
+    assert git("show", "HEAD:docs/VERSION") == value
     fetch(main)
     if sys.platform == "linux":
         run("limited-export", main, "limited", failure=b"partial directory")
