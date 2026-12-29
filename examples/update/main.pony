@@ -901,6 +901,10 @@ actor Main
         | let update: git.Update => _send(env, check, update)?
         | let err: git.GitError => _fail(env, err)
         end
+      | "remove-symlink" =>
+        if args.size() != 4 then error end
+        let link = git.Remove.symlink(args(3)?)
+        _replacement(env, check, snapshot.edit([link], who, "Remove link\n"))?
       | "edit-mode" | "edit" | "replay" =>
         let data =
           try ReadInput(env, "value", 67_108_864)?

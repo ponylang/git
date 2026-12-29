@@ -91,6 +91,36 @@ class \nodoc\ iso _TestEdit is UnitTest
     h.assert_true(s.edit([Remove("missing")], who, "x") is InvalidRequest)
     h.assert_true(s.edit([Put("note/x", "")], who, "x") is InvalidRequest)
     h.assert_true(s.edit([Put(".git/config", "")], who, "x") is InvalidRequest)
+    let link = Remove.symlink("note")
+    h.assert_true(s.edit([link], who, "x") is InvalidRequest)
+    let links = _Object(2, "120000 note\x00" + blob.id)?
+    let linked = _Fixture.commit(links, [head], "link")?
+    let view = _Fixture.snapshot(linked, recover val [linked; links; blob] end)?
+    h.assert_true(view.edit([Remove("note")], who, "x") is InvalidRequest)
+    h.assert_true(view.edit([put], who, "x") is InvalidRequest)
+    let through = Remove.symlink("note/child")
+    h.assert_true(view.edit([through], who, "x") is InvalidRequest)
+    let missing = Remove.symlink("missing")
+    h.assert_true(view.edit([missing], who, "x") is InvalidRequest)
+    let unlink = view.edit([link], who, "x") as Update
+    h.assert_eq[String](view.name, unlink.name)
+    let retry = view.replay(view, [link], who, "x") as Update
+    h.assert_eq[String](
+      (unlink.new_id as ObjectId).hex, (retry.new_id as ObjectId).hex)
+    let inner = _Object(2, "100644 child\x00" + blob.id)?
+    for (mode, target) in
+      [ ("100644", blob); ("100755", blob); ("40000", inner)
+        ("160000", head) ].values()
+    do
+      let other = _Object(2, mode + " note\x00" + target.id)?
+      let replaced = _Fixture.commit(other, [linked], "replace")?
+      let changed =
+        _Fixture.snapshot(
+          replaced,
+          recover val [replaced; other; linked; links; head; inner; blob] end)?
+      h.assert_true(changed.edit([link], who, "x") is InvalidRequest)
+      h.assert_true(changed.replay(view, [link], who, "x") is Conflict)
+    end
     let removal = s.edit([Remove("note")], who, "x") as Update
     h.assert_eq[String](s.name, removal.name)
     h.assert_true(s.tag_commit("refs/heads/no") is InvalidRequest)

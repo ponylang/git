@@ -32,7 +32,7 @@ For a full fetch, use `want`, `rotate` and `check-rotate`. If the server rejects
 
 If the reply is missing or malformed, fetch again. Run `update shallow-commit refs/heads/main` after a shallow fetch or `update commit refs/heads/main` after a full fetch. Compare the printed ID without its trailing newline with the proposed commit ID. A match confirms the commit is on the branch. A different tip leaves the result uncertain. Stop and check the branch history. Library callers can keep `Update.new_id` for the [ancestry check](git-guide-retries.md#retrying-a-push).
 
-For `Snapshot.edit`, `Snapshot.edit_new_branch` and `Snapshot.replay`, the writer can omit a blob when an edited regular or executable file already has those bytes in the expected parent. It requires the blob in the snapshot and checks only the paths in the edit. The input still counts toward the [edit limit](git-guide-limits.md#limits).
+For `Snapshot.edit`, `Snapshot.edit_new_branch` and `Snapshot.replay`, the writer can omit a blob when an edited regular file, executable file or symbolic link already has those bytes in the expected parent. It requires the blob in the snapshot and checks only the paths in the edit. The input still counts toward the [edit limit](git-guide-limits.md#limits).
 
 ## Publishing a version tag
 

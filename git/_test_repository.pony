@@ -278,6 +278,16 @@ class \nodoc\ iso _TestEditBlobs is UnitTest
     let revised = _Object(3, "edited")?
     let empty = _Object(3, "")?
     let bot = Signature("A", "a@b", 1)?
+    let links = _Object(2, "120000 link\x00" + source.id)?
+    let linked = _Fixture.commit(links, [], "link")?
+    let complete =
+      _Fixture.snapshot(linked, recover val [linked; links; source] end)?
+    let partial' = _Fixture.snapshot(linked, recover val [linked; links] end)?
+    let copy: Array[Edit] = [Remove.symlink("link"); Put("copy", source.body)]
+    let reuse = complete.edit(copy, bot, "copy") as Update
+    let include = partial'.edit(copy, bot, "copy") as Update
+    h.assert_false(_Sent(h, complete, reuse)?.contains(source.id))
+    h.assert_true(_Sent(h, partial', include)?.contains(source.id))
     for mode in ["100644"; "100755"].values() do
       let leaf = _Object(2, mode + " note\x00" + source.id)?
       // Map traversal can visit the destination before the source.
